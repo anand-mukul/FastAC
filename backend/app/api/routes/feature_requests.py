@@ -1,11 +1,11 @@
 """
-CodeMate AI — Phase 8 Feature Request Endpoints
+FastAC — Phase 8 Feature Request Endpoints
 Community feature suggestions, voting deduplication, official responses, and status lifecycles.
 """
 
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -18,7 +18,6 @@ from app.schemas.feedback import (
     FeatureRequestCommentResponse,
     FeatureRequestCreateRequest,
     FeatureRequestResponse,
-    FeatureRequestUpdateRequest,
 )
 from app.services.entitlement_service import get_current_user
 from app.services.rbac_service import (
@@ -63,7 +62,7 @@ async def create_feature_request(
         category=req.category,
         status=req.status,
         vote_count=req.vote_count,
-        admin_notes=req.admin_notes,
+        admin_notes=req.admin_notes if (user.role or "").upper() == "ADMIN" else None,
         has_voted=True,
         created_at=req.created_at,
         updated_at=req.updated_at,
@@ -120,7 +119,7 @@ async def list_feature_requests(
             category=r.category,
             status=r.status,
             vote_count=r.vote_count,
-            admin_notes=r.admin_notes,
+            admin_notes=r.admin_notes if (user.role or "").upper() == "ADMIN" else None,
             has_voted=r.id in user_votes,
             created_at=r.created_at,
             updated_at=r.updated_at,
@@ -169,7 +168,7 @@ async def get_feature_request_details(
         category=req.category,
         status=req.status,
         vote_count=req.vote_count,
-        admin_notes=req.admin_notes,
+        admin_notes=req.admin_notes if (admin.role or "").upper() == "ADMIN" else None,
         has_voted=has_voted,
         created_at=req.created_at,
         updated_at=req.updated_at,
@@ -308,7 +307,7 @@ async def admin_update_feature_request_status(
         category=req.category,
         status=req.status,
         vote_count=req.vote_count,
-        admin_notes=req.admin_notes,
+        admin_notes=req.admin_notes if (admin.role or "").upper() == "ADMIN" else None,
         has_voted=False,
         created_at=req.created_at,
         updated_at=req.updated_at,

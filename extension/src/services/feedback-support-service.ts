@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Feedback, Support & Admin API Service (feedback-support-service.ts)
+ * FastAC — Feedback, Support & Admin API Service (feedback-support-service.ts)
  */
 
 import { AuthService } from './auth-service';

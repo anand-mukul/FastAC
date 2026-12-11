@@ -1,10 +1,10 @@
 """
-CodeMate AI — Session Management Service (Layer 2 Concurrent Session Limits)
+FastAC — Session Management Service (Layer 2 Concurrent Session Limits)
 Manages rotating refresh tokens, hash verification, concurrent session quotas, and remote termination.
 """
 
-from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Tuple
+from datetime import timedelta
+from typing import Optional, Tuple
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
@@ -29,7 +29,6 @@ from app.models.enums import (
     AccountStatus,
     DeviceStatus,
 )
-from app.schemas.auth import ActiveSessionSummary
 
 
 class SessionService:

@@ -8,11 +8,8 @@ import {
   Globe,
   Clock,
   Trash2,
-  AlertCircle,
-  CheckCircle2,
   Loader2,
   ShieldAlert,
-  Lock,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { authApi, sessionsApi, CustomerSessionItem, parseErrorMessage } from "@/lib/api";
@@ -50,7 +47,7 @@ export default function CustomerSecurityPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchSessions();
+    void Promise.resolve().then(() => fetchSessions());
   }, [fetchSessions]);
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -249,7 +246,7 @@ export default function CustomerSecurityPage() {
                   <span>Active Browser Sessions</span>
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Browser sessions currently authenticated to your CodeMate account.
+                  Browser sessions currently authenticated to your FastAC account.
                 </CardDescription>
               </div>
 

@@ -2,22 +2,16 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import {
   ArrowLeft,
-  LifeBuoy,
   Send,
   RefreshCw,
-  Clock,
-  ShieldCheck,
-  User,
   AlertCircle,
-  CheckCircle2,
 } from "lucide-react";
 import {
   supportApi,
   SupportTicketDetailItem,
-  SupportMessageItem,
 } from "@/lib/api";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -26,7 +20,6 @@ import { toast } from "sonner";
 
 export default function CustomerTicketDetailPage() {
   const params = useParams();
-  const router = useRouter();
   const ticketId = params?.id as string;
 
   const [ticket, setTicket] = React.useState<SupportTicketDetailItem | null>(null);
@@ -50,7 +43,7 @@ export default function CustomerTicketDetailPage() {
   }, [ticketId]);
 
   React.useEffect(() => {
-    fetchTicket();
+    void Promise.resolve().then(() => fetchTicket());
   }, [fetchTicket]);
 
   const handleSendReply = async (e: React.FormEvent) => {
@@ -94,7 +87,7 @@ export default function CustomerTicketDetailPage() {
     );
   }
 
-  const isClosed = ticket.status.toLowerCase() === "closed" || ticket.status.toLowerCase() === "resolved";
+  const isClosed = ticket.status.toUpperCase() === "CLOSED" || ticket.status.toUpperCase() === "RESOLVED";
 
   return (
     <div className="space-y-6">
@@ -162,7 +155,7 @@ export default function CustomerTicketDetailPage() {
                         {isStaff ? "S" : "U"}
                       </div>
                       <span className="font-semibold text-foreground">
-                        {isStaff ? "CodeMate Support Staff" : "You (Customer)"}
+                        {isStaff ? "FastAC Support Staff" : "You (Customer)"}
                       </span>
                       {isStaff && (
                         <Badge variant="default" className="text-[9px] px-1.5 py-0 font-mono">

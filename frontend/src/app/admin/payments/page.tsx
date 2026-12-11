@@ -5,16 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import {
-  CreditCard,
-  DollarSign,
   RefreshCw,
   RotateCcw,
-  CheckCircle2,
-  XCircle,
-  Clock,
   MoreHorizontal,
   ExternalLink,
-  ShieldCheck,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -66,7 +60,7 @@ export default function AdminPaymentsPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchPayments();
+    void Promise.resolve().then(() => fetchPayments());
   }, [fetchPayments]);
 
   const handleProcessRefund = async () => {
@@ -88,14 +82,14 @@ export default function AdminPaymentsPage() {
 
   const columns: ColumnDef<AdminPaymentItem>[] = [
     {
-      accessorKey: "order_id",
+      accessorKey: "provider_order_id",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Order ID" />,
       cell: ({ row }) => {
         const p = row.original;
         return (
           <div className="flex flex-col">
-            <span className="font-mono font-medium text-foreground text-xs">{p.order_id}</span>
-            <span className="font-mono text-[10px] text-muted-foreground">{p.provider_payment_id || p.provider_order_id}</span>
+            <span className="font-mono font-medium text-foreground text-xs">{p.provider_order_id || p.order_id}</span>
+            <span className="font-mono text-[10px] text-muted-foreground">{p.provider_payment_id || "Awaiting capture"}</span>
           </div>
         );
       },
@@ -107,11 +101,11 @@ export default function AdminPaymentsPage() {
         const p = row.original;
         return (
           <div className="flex flex-col">
-            <Link
-              href={`/admin/users/${p.user_id}`}
+              <Link
+              href={`/admin/users/${p.user_id || ""}`}
               className="text-xs font-mono font-medium text-foreground hover:underline hover:text-primary transition-colors"
             >
-              {p.user_email || p.user_id.slice(0, 8)}
+              {p.user_email || (p.user_id || "").slice(0, 8)}
             </Link>
           </div>
         );
@@ -185,8 +179,9 @@ export default function AdminPaymentsPage() {
       id: "actions",
       cell: ({ row }) => {
         const p = row.original;
-        const isPaid = p.payment_status.toLowerCase() === "paid";
-        const isRefunded = p.payment_status.toLowerCase() === "refunded";
+        const normalized = (p.payment_status || "").toUpperCase();
+        const isPaid = normalized === "CAPTURED" || normalized === "PAID" || normalized === "AUTHORIZED";
+        const isRefunded = normalized === "REFUNDED";
 
         return (
           <DropdownMenu>
@@ -246,10 +241,10 @@ export default function AdminPaymentsPage() {
       <DataTable
         columns={columns}
         data={payments}
-        searchKey="order_id"
+        searchKey="provider_order_id"
         searchPlaceholder="Filter by order ID..."
         isLoading={loading}
-        exportFilename="codemate_payments_ledger.csv"
+        exportFilename="fastac_payments_ledger.csv"
       />
 
       {/* Refund Modal */}
@@ -261,7 +256,7 @@ export default function AdminPaymentsPage() {
               <span>Process Payment Refund</span>
             </DialogTitle>
             <DialogDescription>
-              Reconcile a refund for Order <span className="font-mono text-foreground">{refundTarget?.order_id}</span> via Razorpay.
+              Reconcile a refund for Order <span className="font-mono text-foreground">{refundTarget?.provider_order_id || refundTarget?.order_id}</span> via Razorpay.
             </DialogDescription>
           </DialogHeader>
 

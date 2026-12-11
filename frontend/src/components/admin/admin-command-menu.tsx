@@ -89,11 +89,6 @@ export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) 
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, onOpenChange]);
 
-  // Reset index when query changes
-  React.useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
-
   const handleSelect = (item: CommandItem) => {
     onOpenChange(false);
     router.push(item.href);
@@ -122,7 +117,10 @@ export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) 
           <Search className="size-4 shrink-0 text-muted-foreground mr-2.5" />
           <Input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIndex(0);
+            }}
             onKeyDown={handleInputKeyDown}
             placeholder="Type a command or jump to section..."
             className="h-12 border-0 bg-transparent text-sm focus-visible:ring-0 shadow-none px-0"
@@ -174,7 +172,7 @@ export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) 
 
         <div className="flex items-center justify-between border-t border-border px-3 py-2 text-[10px] text-muted-foreground bg-muted/30">
           <span>Navigate with ↑ / ↓, select with Enter</span>
-          <span className="font-mono">CodeMate Admin v1.0</span>
+          <span className="font-mono">FastAC Admin</span>
         </div>
       </DialogContent>
     </Dialog>

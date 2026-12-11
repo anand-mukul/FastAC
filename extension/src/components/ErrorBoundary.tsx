@@ -24,7 +24,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('[CodeMate AI UI Crash ErrorBoundary]:', error, errorInfo);
+    console.error('[FastAC UI Crash ErrorBoundary]:', error, errorInfo);
     this.setState({ errorInfo });
   }
 
@@ -46,7 +46,7 @@ export class ErrorBoundary extends Component<Props, State> {
           </h2>
 
           <p className="text-xs text-slate-400 max-w-xs mb-5 leading-relaxed">
-            CodeMate encountered an unexpected render issue. Your problem context and editor state remain safe.
+            FastAC encountered an unexpected render issue. Your problem context and editor state remain safe.
           </p>
 
           <button

@@ -1,5 +1,5 @@
 import { ClipboardStatus, ClipboardPermissionState } from '../types/clipboard';
-import { CodeMateError } from './clipboard-errors';
+import { FastACError } from './clipboard-errors';
 
 export class ClipboardPermissions {
   /**
@@ -12,7 +12,7 @@ export class ClipboardPermissions {
         permission: 'unknown',
         readSupported: false,
         writeSupported: false,
-        error: CodeMateError.getMessage('CLIPBOARD_UNAVAILABLE'),
+        error: FastACError.getMessage('CLIPBOARD_UNAVAILABLE'),
         errorCode: 'CLIPBOARD_UNAVAILABLE',
       };
     }

@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Customer Support Schemas
+FastAC — Phase 8 Customer Support Schemas
 Contracts for support ticket lifecycles, messages, and staff internal notes.
 """
 

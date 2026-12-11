@@ -1,5 +1,5 @@
 """
-CodeMate AI — Health & System Diagnostics Endpoints
+FastAC — Health & System Diagnostics Endpoints
 """
 
 import time
@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from app.schemas.common import HealthResponse, AIStatusResponse
 from app.ai.provider_manager import ProviderManager
 from app.core.config import settings
+from app.core.logging import logger
 from app.db.session import check_db_health
 
 router = APIRouter(tags=["Health & Status"])
@@ -64,9 +65,15 @@ async def ai_status(request: Request):
     Supports optional provider override query or header (e.g. ?provider=mock).
     Never exposes API keys or internal secrets.
     """
-    provider_override = request.query_params.get("provider") or request.headers.get("x-codemate-provider")
-    model_override = request.query_params.get("model") or request.headers.get("x-codemate-model")
-    api_key_override = request.headers.get("x-codemate-api-key")
+    provider_override = (
+        request.query_params.get("provider")
+        or request.headers.get("x-fastac-provider")
+    )
+    model_override = (
+        request.query_params.get("model")
+        or request.headers.get("x-fastac-model")
+    )
+    api_key_override = request.headers.get("x-fastac-api-key")
     provider = ProviderManager.get_provider(
         override=provider_override,
         model_override=model_override,
@@ -107,22 +114,23 @@ async def ai_catalog():
                 "enabled": True,
                 "badge": "Available",
                 "models": [
-                    "meta-llama/llama-3.3-70b-instruct:free",
-                    "qwen/qwen-2.5-coder-32b-instruct:free",
-                    "mistralai/mistral-7b-instruct:free",
+                    "openrouter/free",
+                    "cohere/north-mini-code:free",
+                    "deepseek/deepseek-chat",
+                    "anthropic/claude-3.5-sonnet",
                 ],
             },
             "anthropic": {
                 "name": "Claude",
                 "enabled": False,
-                "badge": "Coming Soon",
+                "badge": "Via OpenRouter / Coming Soon",
                 "models": ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022"],
             },
             "deepseek": {
                 "name": "DeepSeek",
-                "enabled": False,
-                "badge": "Coming Soon",
-                "models": ["deepseek-chat", "deepseek-reasoner"],
+                "enabled": bool(settings.DEEPSEEK_API_KEY and not settings.DEEPSEEK_API_KEY.startswith("your_")),
+                "badge": "Available" if (settings.DEEPSEEK_API_KEY and not settings.DEEPSEEK_API_KEY.startswith("your_")) else "BYOK / Key Required",
+                "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat"],
             },
             "xai": {
                 "name": "Grok",

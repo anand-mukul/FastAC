@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 7 Secret Scanner & Redaction Engine
+FastAC — Phase 7 Secret Scanner & Redaction Engine
 Detects and redacts sensitive credentials, tokens, private keys, and connection strings
 before project context is stored or transmitted to external AI providers.
 """

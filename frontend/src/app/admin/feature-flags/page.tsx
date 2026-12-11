@@ -3,20 +3,16 @@
 import * as React from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import {
-  Flag,
   RefreshCw,
   Sliders,
   CheckCircle2,
   XCircle,
-  MoreHorizontal,
-  Edit2,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -53,7 +49,7 @@ export default function AdminFeatureFlagsPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchFlags();
+    void Promise.resolve().then(() => fetchFlags());
   }, [fetchFlags]);
 
   const handleToggle = async (flag: FeatureFlagItem) => {
@@ -211,7 +207,7 @@ export default function AdminFeatureFlagsPage() {
         searchKey="name"
         searchPlaceholder="Filter feature flags by name..."
         isLoading={loading}
-        exportFilename="codemate_feature_flags.csv"
+        exportFilename="fastac_feature_flags.csv"
       />
 
       {/* Configure Dialog */}

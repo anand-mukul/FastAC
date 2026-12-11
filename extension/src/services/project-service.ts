@@ -1,11 +1,11 @@
 /**
- * CodeMate AI — Phase 7 Project Intelligence Service
+ * FastAC — Phase 7 Project Intelligence Service
  * Provides typed methods for multi-file project import, architecture analysis,
  * task planning, coordinated patch application, and diagnostic error repair.
  */
 
 import { AuthService } from './auth-service';
-import { CodeMateApiClient } from './api';
+import { FastACApiClient } from './api';
 
 export interface ProjectDTO {
   id: string;
@@ -128,7 +128,7 @@ export interface DiagnoseResponseDTO {
 
 export class ProjectService {
   private static getBaseUrl(): string {
-    return CodeMateApiClient.getBaseUrl();
+    return FastACApiClient.getBaseUrl();
   }
 
   private static async getAuthHeaders(): Promise<Record<string, string>> {

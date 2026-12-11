@@ -1,5 +1,5 @@
 # ==============================================================================
-# CodeMate AI Backend — Production Dockerfile
+# FastAC Backend — Production Dockerfile
 # Multi-stage lightweight Python container with non-root security user.
 # ==============================================================================
 
@@ -29,23 +29,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Create unprivileged system user
-RUN groupadd -g 10001 codemate && \
-    useradd -u 10001 -g codemate -s /bin/bash -m codemate
+RUN groupadd -g 10001 fastac && \
+    useradd -u 10001 -g fastac -s /bin/bash -m fastac
 
 # Copy python dependencies from builder
-COPY --from=builder /root/.local /home/codemate/.local
-ENV PATH=/home/codemate/.local/bin:$PATH
+COPY --from=builder /root/.local /home/fastac/.local
+ENV PATH=/home/fastac/.local/bin:$PATH
 ENV PYTHONPATH=/app
 
 # Copy application source code and migrations
-COPY --chown=codemate:codemate app/ /app/app/
-COPY --chown=codemate:codemate alembic/ /app/alembic/
-COPY --chown=codemate:codemate alembic.ini /app/alembic.ini
+COPY --chown=fastac:fastac app/ /app/app/
+COPY --chown=fastac:fastac alembic/ /app/alembic/
+COPY --chown=fastac:fastac alembic.ini /app/alembic.ini
 
 # Create persistent data directory for SQLite / local caches
-RUN mkdir -p /app/data && chown -R codemate:codemate /app/data
+RUN mkdir -p /app/data && chown -R fastac:fastac /app/data
 
-USER codemate
+USER fastac
 
 EXPOSE 8000
 

@@ -1,9 +1,9 @@
 /**
- * CodeMate AI — Standardized Error System
+ * FastAC — Standardized Error System (clipboard/clipboard-errors.ts)
  * Maps technical failure codes to user-friendly instructional messages.
  */
 
-export type CodeMateErrorCode =
+export type FastACErrorCode =
   | 'CLIPBOARD_PERMISSION_DENIED'
   | 'CLIPBOARD_EMPTY'
   | 'CLIPBOARD_UNAVAILABLE'
@@ -17,7 +17,7 @@ export type CodeMateErrorCode =
   | 'UNSUPPORTED_EDITOR'
   | 'UNKNOWN_ERROR';
 
-const ERROR_MESSAGES: Record<CodeMateErrorCode, string> = {
+const ERROR_MESSAGES: Record<FastACErrorCode, string> = {
   CLIPBOARD_PERMISSION_DENIED:
     'Clipboard access was denied. Please grant clipboard permissions in your browser or click to activate.',
   CLIPBOARD_EMPTY:
@@ -44,21 +44,20 @@ const ERROR_MESSAGES: Record<CodeMateErrorCode, string> = {
     'An unexpected error occurred. Please try again.',
 };
 
-export class CodeMateError extends Error {
-  public readonly code: CodeMateErrorCode;
+export class FastACError extends Error {
+  public readonly code: FastACErrorCode;
   public readonly userMessage: string;
 
-  constructor(code: CodeMateErrorCode, customMessage?: string) {
+  constructor(code: FastACErrorCode, customMessage?: string) {
     const message = customMessage || ERROR_MESSAGES[code] || ERROR_MESSAGES.UNKNOWN_ERROR;
     super(message);
-    this.name = 'CodeMateError';
+    this.name = 'FastACError';
     this.code = code;
     this.userMessage = message;
-    Object.setPrototypeOf(this, CodeMateError.prototype);
+    Object.setPrototypeOf(this, FastACError.prototype);
   }
 
-  public static getMessage(code: CodeMateErrorCode): string {
+  public static getMessage(code: FastACErrorCode): string {
     return ERROR_MESSAGES[code] || ERROR_MESSAGES.UNKNOWN_ERROR;
   }
 }
-

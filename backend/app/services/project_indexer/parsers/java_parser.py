@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 7 Java Source Declaration & Symbol Extractor
+FastAC — Phase 7 Java Source Declaration & Symbol Extractor
 NOTE ON IMPLEMENTATION: This is a high-speed, regex-based symbol and declaration extractor,
 NOT a full compiler AST parser. It extracts packages, imports, class/interface declarations,
 constructors, method signatures (return types, parameter types, annotations), Spring annotations,
@@ -8,15 +8,11 @@ and constructor injection dependencies from Java source code.
 
 import json
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 
 class JavaParser:
     """Parses Java source files and extracts structured symbol metadata."""
-
-    # Regex for stripping block & line comments while preserving line count
-    BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
-    LINE_COMMENT_RE = re.compile(r"//.*")
 
     # Core language constructs
     PACKAGE_RE = re.compile(r"^\s*package\s+([a-zA-Z0-9_\.]+)\s*;", re.MULTILINE)

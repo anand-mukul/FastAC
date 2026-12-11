@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 7 Coordinated Patch Engine
+FastAC — Phase 7 Coordinated Patch Engine
 Generates unified diffs, verifies original file hashes, applies safe multi-file edits,
 and maintains an audit rollback ledger.
 """

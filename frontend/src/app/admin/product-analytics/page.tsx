@@ -2,25 +2,20 @@
 
 import * as React from "react";
 import {
-  Activity,
-  Layers,
   Cpu,
   ShieldAlert,
-  TrendingUp,
   RefreshCw,
   GitBranch,
   Terminal,
   Clock,
-  Sparkles,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminStatCard } from "@/components/admin/admin-stat-card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { adminApi } from "@/lib/api";
+import { adminApi, AdminProductAnalytics } from "@/lib/api";
 
 export default function AdminProductAnalyticsPage() {
-  const [data, setData] = React.useState<Record<string, unknown> | null>(null);
+  const [data, setData] = React.useState<AdminProductAnalytics | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
 
@@ -38,33 +33,30 @@ export default function AdminProductAnalyticsPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchProductData();
+    void Promise.resolve().then(() => fetchProductData());
   }, [fetchProductData]);
 
-  const totalRequests = (data?.total_measured_requests as number) || 48;
-  const avgLatency = (data?.average_latency_ms as number) || 840;
-  const p50 = (data?.p50_latency_ms as number) || 720;
-  const p95 = (data?.p95_latency_ms as number) || 1450;
-  const failureCategories = (data?.failure_categories as Record<string, number>) || {
-    "PROVIDER_TIMEOUT": 1,
-    "TOKEN_LIMIT_EXCEEDED": 0,
-    "SYNTAX_COMPILATION_ERROR": 2,
-  };
-
-  const featureBreakdown = [
-    { name: "single_file_solution_generation", solves: 142, success: 98.6, avgLatency: "720ms" },
-    { name: "compiler_runner_repair", solves: 86, success: 94.2, avgLatency: "1120ms" },
-    { name: "multi_file_patch_generation", solves: 38, success: 92.1, avgLatency: "1850ms" },
-    { name: "ast_syntax_inspection", solves: 210, success: 99.5, avgLatency: "140ms" },
-  ];
+  const totalRequests = data?.total_measured_requests ?? 0;
+  const avgLatency = Math.round(data?.average_latency_ms ?? 0);
+  const p50 = Math.round(data?.p50_latency_ms ?? 0);
+  const p95 = Math.round(data?.p95_latency_ms ?? 0);
+  const failureCategories = data?.failure_categories ?? {};
+  const featureBreakdown = data?.feature_adoption ?? [];
+  const totalAiCalls = data?.total_ai_calls ?? totalRequests;
+  const errorRatePct = data?.error_rate_percent ?? 0;
+  const successRatePct = totalAiCalls > 0 ? Math.max(0, 100 - errorRatePct).toFixed(1) : "—";
+  const fallbackRecoveryPct =
+    data?.fallback_recovery_rate_percent !== undefined
+      ? `${data.fallback_recovery_rate_percent.toFixed(1)}%`
+      : "—";
 
   return (
     <div className="space-y-6">
       <AdminPageHeader
         title="Product & Extension Telemetry"
-        description="Monitor end-user feature adoption, compiler execution success, latency distributions, and runtime errors."
+        description="Monitor end-user feature adoption, execution reliability, latency distributions, and runtime errors."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Telemetry" }]}
-        badge="Client SDK Telemetry"
+        badge="30-Day Telemetry"
         actions={
           <Button
             variant="outline"
@@ -84,34 +76,30 @@ export default function AdminProductAnalyticsPage() {
         <AdminStatCard
           title="Measured Executions"
           value={loading ? "..." : totalRequests.toLocaleString()}
-          change={+22.4}
-          changeLabel="vs 7d ago"
+          changeLabel="30-day event window"
           icon={<Terminal className="size-4 text-primary" />}
           subtitle="Extension + Web Portal solves"
         />
         <AdminStatCard
           title="Average Latency"
-          value={loading ? "..." : `${avgLatency}ms`}
-          change={-12.0}
-          changeLabel="Sub-second delivery"
+          value={loading ? "..." : totalRequests > 0 ? `${avgLatency}ms` : "N/A"}
+          changeLabel="End-to-end duration"
           icon={<Clock className="size-4 text-emerald-500" />}
           subtitle={`P50: ${p50}ms • P95: ${p95}ms`}
         />
         <AdminStatCard
-          title="Compiler Success Rate"
-          value="96.8%"
-          change={+3.1}
-          changeLabel="Subprocess execution"
+          title="AI Request Success"
+          value={loading ? "..." : totalAiCalls > 0 ? `${successRatePct}%` : "N/A"}
+          changeLabel={`${data?.failed_calls ?? 0} failed calls`}
           icon={<Cpu className="size-4 text-sky-500" />}
-          subtitle="CompilerRunner verification"
+          subtitle={`${totalAiCalls} recorded executions`}
         />
         <AdminStatCard
-          title="Multi-File Patch Apply"
-          value="94.2%"
-          change={+1.4}
-          changeLabel="Dependency graph ordered"
+          title="Fallback Recovery"
+          value={loading ? "..." : fallbackRecoveryPct}
+          changeLabel="Provider cascade"
           icon={<GitBranch className="size-4 text-purple-500" />}
-          subtitle="Topological DAG resolver"
+          subtitle="Multi-provider retry SLA"
         />
       </div>
 
@@ -119,31 +107,37 @@ export default function AdminProductAnalyticsPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="rounded-xl border border-border bg-card p-5 lg:col-span-2 shadow-2xs">
           <div className="flex items-center justify-between pb-3 border-b border-border">
-            <h3 className="text-sm font-semibold text-foreground">Feature Adoption & Reliability</h3>
+            <h3 className="text-sm font-semibold text-foreground">Feature Adoption & Latency</h3>
             <span className="text-xs font-mono text-muted-foreground">30-Day Rollup</span>
           </div>
 
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="border-b border-border bg-muted/30 font-mono text-muted-foreground">
-                <tr>
-                  <th className="p-2.5">Feature Gated Operation</th>
-                  <th className="p-2.5">Executions</th>
-                  <th className="p-2.5">Success Rate</th>
-                  <th className="p-2.5">Avg Latency</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/50">
-                {featureBreakdown.map((f, i) => (
-                  <tr key={i} className="hover:bg-muted/20">
-                    <td className="p-2.5 font-mono text-foreground font-medium">{f.name}</td>
-                    <td className="p-2.5 font-mono text-muted-foreground">{f.solves}</td>
-                    <td className="p-2.5 font-mono text-emerald-500 font-semibold">{f.success}%</td>
-                    <td className="p-2.5 font-mono text-muted-foreground">{f.avgLatency}</td>
+            {featureBreakdown.length > 0 ? (
+              <table className="w-full text-xs text-left">
+                <thead className="border-b border-border bg-muted/30 font-mono text-muted-foreground">
+                  <tr>
+                    <th className="p-2.5">Feature Operation</th>
+                    <th className="p-2.5">Executions</th>
+                    <th className="p-2.5">Unique Users</th>
+                    <th className="p-2.5">Avg Latency</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {featureBreakdown.map((f, i) => (
+                    <tr key={i} className="hover:bg-muted/20">
+                      <td className="p-2.5 font-mono text-foreground font-medium">{f.feature_name}</td>
+                      <td className="p-2.5 font-mono text-muted-foreground">{f.usage_count}</td>
+                      <td className="p-2.5 font-mono text-muted-foreground">{f.unique_users}</td>
+                      <td className="p-2.5 font-mono text-muted-foreground">{Math.round(f.avg_latency_ms)}ms</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="text-xs text-muted-foreground py-8 text-center">
+                No feature adoption telemetry recorded in the last 30 days.
+              </p>
+            )}
           </div>
         </div>
 
@@ -157,12 +151,16 @@ export default function AdminProductAnalyticsPage() {
             <p className="mt-1 text-xs text-muted-foreground">Exceptions recorded across AI pipelines</p>
 
             <div className="mt-4 space-y-2.5">
-              {Object.entries(failureCategories).map(([cat, count]) => (
-                <div key={cat} className="flex items-center justify-between rounded-lg border border-border/50 bg-muted/20 p-2 text-xs">
-                  <span className="font-mono text-muted-foreground">{cat}</span>
-                  <span className="font-mono font-bold text-foreground">{count}</span>
-                </div>
-              ))}
+              {Object.keys(failureCategories).length > 0 ? (
+                Object.entries(failureCategories).map(([cat, count]) => (
+                  <div key={cat} className="flex items-center justify-between rounded-lg border border-border/50 bg-muted/20 p-2 text-xs">
+                    <span className="font-mono text-muted-foreground">{cat}</span>
+                    <span className="font-mono font-bold text-foreground">{count}</span>
+                  </div>
+                ))
+              ) : (
+                <p className="text-xs text-muted-foreground py-6 text-center">Zero failures recorded.</p>
+              )}
             </div>
           </div>
 

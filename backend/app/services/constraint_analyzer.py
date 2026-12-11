@@ -1,5 +1,5 @@
 """
-CodeMate AI — Constraint Analyzer Service
+FastAC — Constraint Analyzer Service
 Evaluates mathematical constraints and derives feasible computational complexity bounds.
 """
 

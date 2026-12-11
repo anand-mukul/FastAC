@@ -12,7 +12,7 @@ export default function CustomerDashboardLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const { user, token, isLoading } = useAuth();
+  const { token, isLoading } = useAuth();
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
 
   React.useEffect(() => {

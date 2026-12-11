@@ -1,5 +1,5 @@
 """
-CodeMate AI — AI Provider Abstraction Interface
+FastAC — AI Provider Abstraction Interface
 Defines the contract for all LLM providers (Mock, Google Gemini, OpenAI, etc.).
 """
 
@@ -14,6 +14,27 @@ class AIProvider(ABC):
     """
     Abstract Base Class defining the standard interface for LLM backends.
     """
+
+    last_usage: Optional[Dict[str, int]] = None
+
+    def _record_usage(
+        self,
+        prompt_tokens: Optional[int],
+        completion_tokens: Optional[int],
+        total_tokens: Optional[int] = None,
+    ) -> None:
+        """Captures provider-reported token counts for downstream telemetry."""
+        if prompt_tokens is None and completion_tokens is None and total_tokens is None:
+            self.last_usage = None
+            return
+        p = int(prompt_tokens or 0)
+        c = int(completion_tokens or 0)
+        t = int(total_tokens) if total_tokens is not None else (p + c)
+        self.last_usage = {
+            "prompt_tokens": p,
+            "completion_tokens": c,
+            "total_tokens": t,
+        }
 
     @property
     @abstractmethod

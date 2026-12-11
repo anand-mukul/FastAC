@@ -1,2 +1,2 @@
-"""CodeMate AI API"""
+"""FastAC API"""
 

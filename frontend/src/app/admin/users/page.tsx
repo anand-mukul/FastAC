@@ -9,11 +9,9 @@ import {
   UserCheck,
   UserX,
   Ban,
-  Shield,
   Eye,
   LogOut,
   RefreshCw,
-  Search,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -65,7 +63,7 @@ export default function AdminUsersPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchUsers();
+    void Promise.resolve().then(() => fetchUsers());
   }, [fetchUsers]);
 
   const handleAction = async () => {
@@ -168,7 +166,7 @@ export default function AdminUsersPage() {
 
         if (status === "suspended") {
           colorClass = "bg-amber-500/10 text-amber-500 border-amber-500/20";
-        } else if (status === "banned") {
+        } else if (status === "disabled" || status === "banned") {
           colorClass = "bg-rose-500/10 text-rose-500 border-rose-500/20";
         }
 
@@ -194,13 +192,13 @@ export default function AdminUsersPage() {
       },
     },
     {
-      accessorKey: "active_sessions_count",
+      accessorKey: "active_session_count",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Sessions" />,
       cell: ({ row }) => {
-        const count = (row.getValue("active_sessions_count") as number) || 0;
+        const count = row.original.active_session_count ?? row.original.active_sessions_count ?? 0;
         return (
           <span className="text-xs font-mono text-muted-foreground">
-            {count} {count === 1 ? "device" : "devices"}
+            {count} {count === 1 ? "session" : "sessions"}
           </span>
         );
       },
@@ -218,8 +216,9 @@ export default function AdminUsersPage() {
       id: "actions",
       cell: ({ row }) => {
         const u = row.original;
-        const isBanned = u.account_status.toLowerCase() === "banned";
-        const isSuspended = u.account_status.toLowerCase() === "suspended";
+        const normalizedStatus = u.account_status.toUpperCase();
+        const isBanned = normalizedStatus === "DISABLED" || normalizedStatus === "BANNED";
+        const isSuspended = normalizedStatus === "SUSPENDED";
 
         return (
           <DropdownMenu>
@@ -310,7 +309,7 @@ export default function AdminUsersPage() {
         searchKey="email"
         searchPlaceholder="Filter customers by email..."
         isLoading={loading}
-        exportFilename="codemate_users_export.csv"
+        exportFilename="fastac_users_export.csv"
         onRowClick={(row) => router.push(`/admin/users/${row.id}`)}
       />
 

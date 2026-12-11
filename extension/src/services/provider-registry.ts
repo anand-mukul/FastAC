@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Dynamic AI Provider Registry & Model Catalog
+ * FastAC — Dynamic AI Provider Registry & Model Catalog
  * 
  * Central registry of all supported AI providers, adapters, and model profiles.
  * Frontend components must consume this registry rather than hardcoding provider logic.

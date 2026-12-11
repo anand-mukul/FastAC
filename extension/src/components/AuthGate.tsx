@@ -111,7 +111,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
           <Code2 className="w-5 h-5" />
         </div>
         <div>
-          <h2 className="text-sm font-semibold text-white">Sign in to CodeMate</h2>
+          <h2 className="text-sm font-semibold text-white">Sign in to FastAC</h2>
           <p className="text-[11px] text-slate-400">Continue with your account to solve problems</p>
         </div>
       </div>

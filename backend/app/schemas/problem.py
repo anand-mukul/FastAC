@@ -1,5 +1,5 @@
 """
-CodeMate AI — Problem Input Schema and Validation
+FastAC — Problem Input Schema and Validation
 Validates, normalizes, and sanitizes incoming coding problem requests.
 """
 
@@ -137,6 +137,11 @@ class ProblemRequest(BaseModel):
         default=None,
         max_length=500,
         description="Direct URL to problem statement",
+    )
+    course_id: Optional[str] = Field(
+        default=None,
+        max_length=100,
+        description="Academic course or lab identifier (e.g., 'cu-pblj-sem5-2026')",
     )
 
     @field_validator("title", "problem_statement")

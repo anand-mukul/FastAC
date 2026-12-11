@@ -1,5 +1,5 @@
 """
-CodeMate AI — User Session Model (Layer 2 Concurrent Session Limits)
+FastAC — User Session Model (Layer 2 Concurrent Session Limits)
 Tracks active user sessions with refresh token hash, expiry, and remote termination.
 """
 

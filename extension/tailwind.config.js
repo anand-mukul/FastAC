@@ -8,7 +8,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        codemate: {
+        fastac: {
           dark: '#0a0f1d',
           surface: '#111827',
           card: '#1e293b',
@@ -21,7 +21,7 @@ export default {
           warning: '#f59e0b',
           danger: '#ef4444',
           muted: '#94a3b8',
-        }
+        },
       }
     },
   },

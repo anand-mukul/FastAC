@@ -1,10 +1,10 @@
 """
-CodeMate AI — Session Management Endpoints (Layer 2)
+FastAC — Session Management Endpoints (Layer 2)
 Provides active session listing, remote session termination, and global logout.
 """
 
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db

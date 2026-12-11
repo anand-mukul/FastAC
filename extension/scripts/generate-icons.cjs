@@ -1,4 +1,4 @@
-// CodeMate AI — High-Resolution Branded Icon Generator
+// FastAC — High-Resolution Branded Icon Generator
 // Generates crisp, production-grade PNG icons with smooth squircle background & code glyph
 const fs = require('fs');
 const path = require('path');
@@ -51,7 +51,7 @@ function createBrandedPNG(size) {
         bgB = Math.min(255, bgB + 50);
       }
 
-      // Stylized Glyph Drawing (Code Brackets "< />" or "M")
+      // Stylized Glyph Drawing (Code Brackets "< />")
       // Left bracket '<'
       const inLeftTop = (ny >= -0.22 && ny <= 0.0) && Math.abs((ny + 0.22) - (nx + 0.26) * 1.8) < (0.8 / Math.max(16, size / 2.5));
       const inLeftBot = (ny >= 0.0 && ny <= 0.22) && Math.abs((0.22 - ny) - (nx + 0.26) * 1.8) < (0.8 / Math.max(16, size / 2.5));
@@ -121,5 +121,5 @@ if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 [16, 32, 48, 128].forEach((size) => {
   const p = path.join(dir, `icon-${size}.png`);
   fs.writeFileSync(p, createBrandedPNG(size));
-  console.log(`[✓] Generated CodeMate AI Icon: ${size}x${size} -> ${p}`);
+  console.log(`[✓] Generated FastAC Icon: ${size}x${size} -> ${p}`);
 });

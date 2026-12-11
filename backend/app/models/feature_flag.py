@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Feature Flag Models
+FastAC — Phase 8 Feature Flag Models
 Provides dynamic server-controlled rollouts, target gating, and administrative change tracking.
 """
 

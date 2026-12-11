@@ -1,5 +1,5 @@
 """
-CodeMate AI — Compiler Runner Architecture
+FastAC — Compiler Runner Architecture
 SECURITY CLASSIFICATION: UNSANDBOXED DEVELOPMENT RUNNER — NOT APPROVED FOR PUBLIC PRODUCTION CODE EXECUTION
 
 WARNING & ARCHITECTURAL BOUNDARY:
@@ -18,12 +18,11 @@ import shutil
 import sys
 import tempfile
 import time
-from typing import Optional
 import logging
 
 from app.schemas.compiler import CompilationRequest, CompilationResult
 
-logger = logging.getLogger("codemate.compiler")
+logger = logging.getLogger("fastac.compiler")
 
 IS_SANDBOXED = False
 SANDBOX_CLASSIFICATION = "UNSANDBOXED DEVELOPMENT RUNNER — NOT APPROVED FOR PUBLIC PRODUCTION CODE EXECUTION"
@@ -104,7 +103,7 @@ class CompilerRunner:
             )
 
         # 2. Subprocess py_compile in clean tempdir
-        with tempfile.TemporaryDirectory(prefix="cm_py_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="fa_py_") as tmpdir:
             fname = req.entry_filename or "solution.py"
             fpath = os.path.join(tmpdir, fname)
             with open(fpath, "w", encoding="utf-8") as f:
@@ -190,7 +189,7 @@ class CompilerRunner:
                 compiler_used="static_scanner",
             )
 
-        with tempfile.TemporaryDirectory(prefix="cm_java_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="fa_java_") as tmpdir:
             # Detect class name from source code
             import re
             m = re.search(r"\bpublic\s+(?:class|interface|enum|record)\s+([A-Za-z0-9_]+)\b", req.source_code)
@@ -280,7 +279,7 @@ class CompilerRunner:
                 compiler_used="static_scanner",
             )
 
-        with tempfile.TemporaryDirectory(prefix="cm_cpp_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="fa_cpp_") as tmpdir:
             fname = req.entry_filename or "solution.cpp"
             fpath = os.path.join(tmpdir, fname)
             with open(fpath, "w", encoding="utf-8") as f:
@@ -353,7 +352,7 @@ class CompilerRunner:
                 compiler_used="static_scanner",
             )
 
-        with tempfile.TemporaryDirectory(prefix="cm_js_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="fa_js_") as tmpdir:
             fname = req.entry_filename or "solution.js"
             fpath = os.path.join(tmpdir, fname)
             with open(fpath, "w", encoding="utf-8") as f:

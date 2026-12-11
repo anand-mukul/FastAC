@@ -5,11 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import {
-  Layers,
   RefreshCw,
   XCircle,
-  Clock,
-  CheckCircle2,
   AlertTriangle,
   MoreHorizontal,
   ExternalLink,
@@ -60,7 +57,7 @@ export default function AdminSubscriptionsPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchSubscriptions();
+    void Promise.resolve().then(() => fetchSubscriptions());
   }, [fetchSubscriptions]);
 
   const handleCancelSubscription = async () => {
@@ -115,7 +112,7 @@ export default function AdminSubscriptionsPage() {
       cell: ({ row }) => {
         const status = (row.getValue("status") as string).toLowerCase();
         let color = "bg-emerald-500/10 text-emerald-500 border-emerald-500/20";
-        if (status === "canceled") {
+        if (status === "cancelled" || status === "canceled" || status === "expired") {
           color = "bg-rose-500/10 text-rose-500 border-rose-500/20";
         } else if (status === "past_due") {
           color = "bg-amber-500/10 text-amber-500 border-amber-500/20";
@@ -228,7 +225,7 @@ export default function AdminSubscriptionsPage() {
         searchKey="user_email"
         searchPlaceholder="Filter subscriptions by customer email..."
         isLoading={loading}
-        exportFilename="codemate_subscriptions_export.csv"
+        exportFilename="fastac_subscriptions_export.csv"
       />
 
       {/* Cancel Dialog */}

@@ -1,6 +1,6 @@
-# CodeMate AI — Backend & LLM Integration Engine
+# FastAC — Backend & LLM Integration Engine
 
-FastAPI-powered asynchronous intelligence layer providing competitive programming problem comprehension, algorithm selection, multi-language code generation, Big-O complexity analysis, and code optimization for the **CodeMate AI** Chrome Extension.
+FastAPI-powered asynchronous intelligence layer providing competitive programming problem comprehension, algorithm selection, multi-language code generation, Big-O complexity analysis, and code optimization for the **FastAC** Chrome Extension.
 
 ---
 

@@ -1,5 +1,5 @@
 """
-CodeMate AI — Entitlement & Access Control Dependencies (Layer 4)
+FastAC — Entitlement & Access Control Dependencies (Layer 4)
 FastAPI dependency injectors for verifying user auth, device state, feature permissions, and usage quotas.
 """
 
@@ -11,15 +11,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.core.security import decode_access_token
 from app.db.base import utc_now, ensure_utc
 from app.db.session import get_db
 from app.models.user import User
 from app.models.device import UserDevice
 from app.models.session import UserSession
-from app.models.subscription import Plan, Subscription, UsageRecord
-from app.models.enums import AccountStatus, DeviceStatus, SessionStatus, UserRole, PlanTier
+from app.models.subscription import UsageRecord
+from app.models.enums import AccountStatus, DeviceStatus, SessionStatus, UserRole
 from app.services.subscription_service import SubscriptionService
 
 PRIVILEGED_ROLES = {
@@ -84,10 +83,10 @@ async def get_current_user_and_session(
         )
 
     # Verify device status & token-device binding (Strict Anti-Account Sharing)
-    # Allow seamless web companion dashboard and extension pairing on the same machine
+    # Require a verified web_portal JWT claim rather than trusting unauthenticated header substrings
     is_web_scope = (
-        (x_device_id and ("web" in x_device_id.lower()))
-        or (token_device_id and ("web" in token_device_id.lower()))
+        token_device_id == "web_portal"
+        and (not x_device_id or x_device_id == "web_portal")
     )
     if not is_web_scope and x_device_id and token_device_id and x_device_id != token_device_id:
         raise HTTPException(
@@ -135,16 +134,12 @@ def require_feature_entitlement(feature_name: str):
     Platform administrators (ADMIN) bypass all feature gates with executive access.
     """
     async def _dependency(
-        credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
         user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ) -> User:
         # Executive bypass for platform administrators & privileged staff
         user_role = (user.role or "").upper()
         if user_role in PRIVILEGED_ROLES:
-            return user
-
-        if not credentials and settings.ENVIRONMENT != "production":
             return user
 
         sub, plan = await SubscriptionService.get_or_create_user_subscription(db, user.id)
@@ -171,7 +166,7 @@ def enforce_daily_quota(feature_name: str):
     Platform administrators (ADMIN) are exempt from request limits (infinite quota).
     """
     async def _dependency(
-        credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+        request: Request,
         user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ) -> User:
@@ -181,8 +176,21 @@ def enforce_daily_quota(feature_name: str):
         today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         if not is_admin_role:
-            if not credentials and settings.ENVIRONMENT != "production":
-                return user
+            from app.services.platform_settings import get_platform_settings
+            from app.services.upstash_service import UpstashRedisService
+
+            # Enforce global platform daily request ceiling when configured (BYOK requests bypass)
+            if not request.headers.get("x-fastac-api-key"):
+                plat_cfg = await get_platform_settings(db)
+                global_cap = int(plat_cfg.get("daily_ai_request_global_cap", 0) or 0)
+                if global_cap > 0 and UpstashRedisService._is_redis_configured():
+                    g_count = await UpstashRedisService.incr_with_ttl(f"fa:global_ai:{today_str}", ttl_seconds=86400)
+                    if g_count is not None and g_count > global_cap:
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            headers={"Retry-After": "3600"},
+                            detail="Platform daily AI request capacity reached. Please retry after 00:00 UTC or switch to BYOK.",
+                        )
 
             sub, plan = await SubscriptionService.get_or_create_user_subscription(db, user.id)
 
@@ -249,7 +257,7 @@ async def require_verified_email(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
-                "detail": "Email verification required. Please click the confirmation link sent to your inbox before accessing CodeMate AI services.",
+                "detail": "Email verification required. Please click the confirmation link sent to your inbox before accessing FastAC services.",
                 "code": "EMAIL_NOT_VERIFIED",
             },
         )
@@ -266,7 +274,7 @@ async def verify_byok_entitlement(
     if user_role in PRIVILEGED_ROLES:
         return
 
-    api_key = request.headers.get("x-codemate-api-key")
+    api_key = request.headers.get("x-fastac-api-key")
     if api_key:
         sub, plan = await SubscriptionService.get_or_create_user_subscription(db, user.id)
         entitlements = json.loads(plan.feature_entitlements) if plan.feature_entitlements else []
@@ -297,9 +305,9 @@ async def get_authorized_provider(
 
     sub, plan = await SubscriptionService.get_or_create_user_subscription(db, user.id)
 
-    provider_override = request.headers.get("x-codemate-provider")
-    model_override = request.headers.get("x-codemate-model")
-    api_key_override = request.headers.get("x-codemate-api-key")
+    provider_override = request.headers.get("x-fastac-provider")
+    model_override = request.headers.get("x-fastac-model")
+    api_key_override = request.headers.get("x-fastac-api-key")
 
     # Platform administrators & privileged staff get full model access & custom BYOK
     user_role = (user.role or "").upper()
@@ -317,13 +325,45 @@ async def get_authorized_provider(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Custom BYOK keys require the AutoPilot Pass. Free Tier uses OpenRouter zero-cost models.",
             )
+        from app.core.config import settings
+        if settings.ENVIRONMENT == "test" and (provider_override or "").lower().strip() == "mock":
+            return ProviderManager.get_provider(
+                override="mock",
+                model_override=model_override,
+                api_key_override=None,
+            )
+
         target_provider = (provider_override or "openrouter").lower().strip()
-        if target_provider not in ("openrouter",):
+        if target_provider in ("free", "managed"):
             target_provider = "openrouter"
-        target_model = model_override or "cohere/north-mini-code:free"
+        if target_provider != "openrouter":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "detail": f"Provider '{target_provider}' requires a paid plan. Free Tier only supports zero-cost OpenRouter models.",
+                    "code": "FEATURE_NOT_ENTITLED",
+                    "current_plan": plan.id,
+                },
+            )
+
+        free_allowlist = {"openrouter/free", "cohere/north-mini-code:free"}
+        if model_override:
+            clean_model = model_override.strip()
+            if clean_model not in free_allowlist and not clean_model.endswith(":free"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "detail": f"Model '{clean_model}' is not available on the Free Tier. Upgrade for premium models.",
+                        "code": "FEATURE_NOT_ENTITLED",
+                        "current_plan": plan.id,
+                    },
+                )
+            target_model = clean_model
+        else:
+            target_model = "cohere/north-mini-code:free"
 
         return ProviderManager.get_provider(
-            override=target_provider,
+            override="openrouter",
             model_override=target_model,
             api_key_override=None,
         )

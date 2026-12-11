@@ -1,10 +1,9 @@
 """
-CodeMate AI — Time and Space Complexity Analyzer
+FastAC — Time and Space Complexity Analyzer
 Validates and standardizes asymptotic complexity notations and explanations.
 """
 
 import re
-from typing import Tuple
 from app.schemas.solution import ComplexityAnalysis, ComplexityItem
 
 

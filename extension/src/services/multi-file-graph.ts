@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Multi-File Project Orchestrator
+ * FastAC — Multi-File Project Orchestrator
  * 
  * Manages stateful, sequential multi-file problem solving on CodeChef.
  * Integrates with the backend's Ephemeral Task Context Service (Upstash Redis, 15m TTL).
@@ -7,7 +7,7 @@
  */
 
 import { ExtensionMessagingService } from "./extension-messaging";
-import { CodeMateApiClient } from "./api";
+import { FastACApiClient } from "./api";
 
 // Stateful Multi-File Execution Interface
 export interface MultiFileState {
@@ -49,7 +49,7 @@ export class MultiFileProjectOrchestrator {
     }
     if (taskId) {
       try {
-        await CodeMateApiClient.request(`/api/tasks/${taskId}`, { method: "DELETE" }, 1);
+        await FastACApiClient.request(`/api/tasks/${taskId}`, { method: "DELETE" }, 1);
       } catch {}
     }
   }
@@ -78,7 +78,7 @@ export class MultiFileProjectOrchestrator {
       let totalSteps = dependencyOrder.length;
 
       try {
-        const initPromise = CodeMateApiClient.request<{
+        const initPromise = FastACApiClient.request<{
           task_id: string;
           target_framework: string;
           dependency_order: string[];
@@ -134,7 +134,7 @@ export class MultiFileProjectOrchestrator {
 
         if (currentTaskId) {
           try {
-            const stepRes = await CodeMateApiClient.request<{
+            const stepRes = await FastACApiClient.request<{
               task_id: string;
               step_index: number;
               target_file: string;
@@ -163,7 +163,7 @@ export class MultiFileProjectOrchestrator {
 
         // Direct fallback if step API failed or no task_id
         if (!stepCode) {
-          const genRes = await CodeMateApiClient.generateSolution({
+          const genRes = await FastACApiClient.generateSolution({
             title: `${problemTitle} - ${targetFile}`,
             problem_statement: `${problemStatement}\n\nTarget File to implement: ${targetFile}\nExisting Starter Code:\n${files[targetFile] || ""}`,
             starter_code: files[targetFile] || undefined,
@@ -222,7 +222,7 @@ export class MultiFileProjectOrchestrator {
         // D. Commit step to backend memory if task active
         if (currentTaskId) {
           try {
-            await CodeMateApiClient.request(`/api/tasks/${currentTaskId}/commit`, {
+            await FastACApiClient.request(`/api/tasks/${currentTaskId}/commit`, {
               method: "POST",
               body: JSON.stringify({
                 task_id: currentTaskId,

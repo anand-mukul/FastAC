@@ -9,8 +9,6 @@ import {
   RefreshCw,
   Zap,
   Check,
-  Activity,
-  AlertTriangle,
   Play,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
@@ -19,13 +17,11 @@ import { Badge } from "@/components/ui/badge";
 import {
   adminApi,
   AIProviderStatusResponse,
-  AIProviderInfo,
 } from "@/lib/api";
 import { toast } from "sonner";
 
 export default function AdminAIProvidersPage() {
   const [data, setData] = React.useState<AIProviderStatusResponse | null>(null);
-  const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
   const [switching, setSwitching] = React.useState<string | null>(null);
   const [testing, setTesting] = React.useState<string | null>(null);
@@ -49,13 +45,12 @@ export default function AdminAIProvidersPage() {
     } catch (err) {
       console.error("Failed to load AI providers:", err);
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   React.useEffect(() => {
-    fetchProviders();
+    void Promise.resolve().then(() => fetchProviders());
   }, [fetchProviders]);
 
   const handleSwitch = async (providerId: string) => {
@@ -142,8 +137,8 @@ export default function AdminAIProvidersPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-mono font-medium text-emerald-500 border border-emerald-500/20">
-              <div className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="inline-flex items-center gap-1.5 rounded bg-emerald-500/10 px-2.5 py-1 text-xs font-mono font-medium text-emerald-500 border border-emerald-500/20">
+              <div className="size-1.5 rounded-full bg-emerald-500" />
               Routing Active
             </span>
           </div>

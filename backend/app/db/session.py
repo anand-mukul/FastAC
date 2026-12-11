@@ -1,20 +1,22 @@
 """
-CodeMate AI — Database Session & Engine Configuration
+FastAC — Database Session & Engine Configuration
 Production-hardened async SQLAlchemy configuration with Write-Ahead Logging (WAL),
 connection pooling, foreign-key enforcement, plan synchronization, and promo code seeding.
 """
 
 import json
 from typing import AsyncGenerator, Dict, Any
-from sqlalchemy import delete, event, select, text, update
+from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
-from app.core.logging import logger
+from app.core.logging import get_logger, get_sanitized_db_info
 from app.db.base import Base, utc_now
 import app.models  # Ensure all models are registered on Base.metadata
-from app.models.subscription import Plan, PromoCode, Subscription
-from app.models.enums import BillingInterval, PlanTier
+from app.models.subscription import Plan
+from app.models.enums import BillingInterval
+
+logger = get_logger("fastac.db")
 
 # Detect available PostgreSQL drivers and build active async database URL
 def _resolve_database_url() -> tuple[str, bool]:
@@ -36,10 +38,11 @@ def _resolve_database_url() -> tuple[str, bool]:
         adapted = raw_url.replace("postgresql+asyncpg://", "postgresql+psycopg://")
         if not adapted.startswith("postgresql+psycopg://"):
             adapted = adapted.replace("postgresql://", "postgresql+psycopg://", 1)
-        logger.info("[Database] Using 'psycopg' async driver for PostgreSQL connection.")
+        logger.info("Using 'psycopg' async driver for PostgreSQL connection")
         return adapted, False
 
     # Neither driver is installed
+    sqlite_db_name = "fastac.db"
     logger.warning(
         "\n"
         "===============================================================================\n"
@@ -49,10 +52,10 @@ def _resolve_database_url() -> tuple[str, bool]:
         "    pip install asyncpg\n"
         "  OR (prebuilt binary):\n"
         "    pip install psycopg[binary]\n"
-        "Falling back gracefully to local SQLite (WAL) database (codemate.db) for now.\n"
+        f"Falling back gracefully to local SQLite (WAL) database ({sqlite_db_name}) for now.\n"
         "===============================================================================\n"
     )
-    return "sqlite+aiosqlite:///./codemate.db", True
+    return f"sqlite+aiosqlite:///./{sqlite_db_name}", True
 
 resolved_database_url, is_sqlite = _resolve_database_url()
 
@@ -68,13 +71,23 @@ if is_sqlite:
         "timeout": 60,  # 60s timeout for lock contention
     }
 else:
-    # Production PostgreSQL connection pooling
+    # Production PostgreSQL connection pooling & Neon TLS
+    import ssl
+    pg_connect_args: Dict[str, Any] = {}
+    if "+asyncpg" in resolved_database_url and (
+        "neon.tech" in resolved_database_url
+        or "sslmode=require" in (settings.DATABASE_URL or "").lower()
+        or "ssl=true" in (settings.DATABASE_URL or "").lower()
+    ):
+        pg_connect_args["ssl"] = ssl.create_default_context()
+
     engine_kwargs.update({
         "pool_size": settings.DB_POOL_SIZE,
         "max_overflow": settings.DB_MAX_OVERFLOW,
         "pool_recycle": settings.DB_POOL_RECYCLE,
         "pool_timeout": settings.DB_POOL_TIMEOUT,
         "pool_pre_ping": True,
+        **({"connect_args": pg_connect_args} if pg_connect_args else {}),
     })
 
 engine = create_async_engine(resolved_database_url, **engine_kwargs)
@@ -121,9 +134,9 @@ async def close_db() -> None:
     Gracefully drains and disposes the database connection pool on application shutdown.
     Prevents connection leaks and orphan processes.
     """
-    logger.info("[Database] Draining database connection pool...")
+    logger.info("Draining database connection pool...")
     await engine.dispose()
-    logger.info("[Database] Database connection pool disposed successfully.")
+    logger.info("Database connection pool disposed successfully")
 
 
 async def check_db_health() -> dict:
@@ -151,23 +164,21 @@ async def check_db_health() -> dict:
 
 async def init_db() -> None:
     """
-    Initializes database tables, creates schema, and synchronizes default plans & promo codes.
+    Synchronizes baseline canonical billing plans on application startup.
+    In local SQLite / test environments, ensures tables exist cleanly via metadata;
+    in PostgreSQL production deployments, schema changes are managed exclusively by Alembic.
     """
-    logger.info(f"[Database] Initializing database at: {settings.DATABASE_URL.split('@')[-1]}")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-        # Self-healing column migration for SQLite during local development & production updates
-        if is_sqlite:
-            def migrate_sqlite_columns(sync_conn):
-                res = sync_conn.execute(text("PRAGMA table_info(payments)"))
-                existing_cols = {row[1] for row in res.fetchall()}
-                if existing_cols and "coupon_code" not in existing_cols:
-                    sync_conn.execute(text("ALTER TABLE payments ADD COLUMN coupon_code VARCHAR(32)"))
-                if existing_cols and "discount_amount" not in existing_cols:
-                    sync_conn.execute(text("ALTER TABLE payments ADD COLUMN discount_amount INTEGER DEFAULT 0 NOT NULL"))
-
-            await conn.run_sync(migrate_sqlite_columns)
+    dialect, host_str, db_name = get_sanitized_db_info(settings.DATABASE_URL)
+    logger.info(
+        "Initializing database connection pool (engine=%s, host=%s, database=%s, pool_size=%d)",
+        dialect,
+        host_str,
+        db_name,
+        settings.DB_POOL_SIZE,
+    )
+    if is_sqlite or settings.ENVIRONMENT in ("test", "development"):
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
 
     # Seed or synchronize default plans: ONLY Free Tier and the TWO official paid plans (PLAN_CORE_PASS, PLAN_AUTOPILOT_PASS)
     async with async_session_factory() as session:
@@ -241,23 +252,13 @@ async def init_db() -> None:
                 existing.feature_entitlements = plan.feature_entitlements
                 existing.active = plan.active
 
-        # Ensure strictly the 3 canonical tiers exist and are active
+        # Ensure the 3 canonical tiers are active without destructive deletes
         canonical_plan_ids = ["FREE", "PLAN_CORE_PASS", "PLAN_AUTOPILOT_PASS"]
-        await session.execute(
-            delete(Plan).where(~Plan.id.in_(canonical_plan_ids))
-        )
         await session.execute(
             update(Plan)
             .where(Plan.id.in_(canonical_plan_ids))
             .values(active=True)
         )
-
-        # Clean up legacy predefined coupons so coupon management is 100% admin-managed
-        await session.execute(
-            delete(PromoCode).where(
-                PromoCode.code.in_(["STUDENT50", "CONTEST80", "CAMPUS100", "FREEPASS", "AMBASSADOR", "HACKATHON"])
-            )
-        )
         await session.commit()
         if seeded_count > 0:
-            logger.info(f"[Database] Synchronized {seeded_count} billing plan(s) successfully.")
+            logger.info("Synchronized %d billing plan(s) successfully", seeded_count)

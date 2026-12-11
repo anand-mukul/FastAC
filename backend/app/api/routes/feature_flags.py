@@ -1,10 +1,11 @@
 """
-CodeMate AI — Phase 8 Feature Flag Endpoints
+FastAC — Phase 8 Feature Flag Endpoints
 Runtime feature toggling, percentage rollouts, and administrative modification audits.
 """
 
+import hashlib
 import json
-from typing import Dict, List, Optional
+from typing import Dict, List
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,20 +42,34 @@ async def evaluate_feature_flags(
     res = await db.execute(q)
     flags = res.scalars().all()
 
-    evaluated = {}
-    user_hash = hash(user.id) % 100
+    from app.services.subscription_service import SubscriptionService
+    sub, _plan = await SubscriptionService.get_or_create_user_subscription(db, user.id)
+    user_plan_id = (sub.plan_id or "FREE").upper() if sub else "FREE"
+    plan_ranks = {"FREE": 0, "PLAN_CORE_PASS": 1, "PRO": 1, "PLAN_AUTOPILOT_PASS": 2, "PREMIUM": 2}
+    user_rank = 99 if (user.role or "").upper() == "ADMIN" else plan_ranks.get(user_plan_id, 0)
 
+    evaluated = {}
     for f in flags:
         if not f.is_enabled:
             evaluated[f.key] = False
             continue
 
-        if f.target_audience == "internal_staff":
-            evaluated[f.key] = (user.role or "").upper() == "ADMIN"
-        elif f.target_audience == "beta_users":
-            evaluated[f.key] = bool(user_hash < f.rollout_percentage)
-        else:
-            evaluated[f.key] = bool(user_hash < f.rollout_percentage)
+        if f.target_audience == "internal_staff" and (user.role or "").upper() != "ADMIN":
+            evaluated[f.key] = False
+            continue
+
+        if f.target_audience == "subscribers_only" and user_rank < 1:
+            evaluated[f.key] = False
+            continue
+
+        if f.minimum_plan:
+            req_rank = plan_ranks.get(f.minimum_plan.upper(), 1)
+            if user_rank < req_rank:
+                evaluated[f.key] = False
+                continue
+
+        bucket = int.from_bytes(hashlib.sha256(f"{f.key}:{user.id}".encode("utf-8")).digest()[:4], "big") % 100
+        evaluated[f.key] = bool(bucket < f.rollout_percentage)
 
     return evaluated
 

@@ -2,33 +2,27 @@
 
 import * as React from "react";
 import {
-  Server,
   Database,
   Cpu,
   RefreshCw,
   CheckCircle2,
-  XCircle,
-  Activity,
-  ShieldCheck,
   Zap,
-  HardDrive,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminStatCard } from "@/components/admin/admin-stat-card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { adminApi } from "@/lib/api";
+import { adminApi, AdminSystemHealthResponse } from "@/lib/api";
 
 export default function AdminSystemHealthPage() {
-  const [health, setHealth] = React.useState<Record<string, unknown> | null>(null);
+  const [health, setHealth] = React.useState<AdminSystemHealthResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
 
   const fetchHealth = React.useCallback(async () => {
     try {
       setRefreshing(true);
-      const res = await adminApi.getSystemHealth();
-      setHealth(res);
+      const data = await adminApi.getSystemHealth();
+      setHealth(data);
     } catch (err) {
       console.error("Failed to load system health:", err);
     } finally {
@@ -38,51 +32,56 @@ export default function AdminSystemHealthPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchHealth();
+    void Promise.resolve().then(() => fetchHealth());
   }, [fetchHealth]);
 
-  const services = [
-    {
-      name: "Neon PostgreSQL Cloud Database",
-      type: "Database / OLTP",
-      status: "Operational",
-      latency: "32ms",
-      details: "ep-quiet-bonus-a1j7c8x7.ap-southeast-1.aws.neon.tech",
-      healthy: true,
-    },
-    {
-      name: "Upstash Redis Distributed Cache",
-      type: "Cache & Rate Limiting",
-      status: "Operational",
-      latency: "18ms",
-      details: "summary-pipefish-102854.upstash.io (TLS 6379)",
-      healthy: true,
-    },
-    {
-      name: "DeepSeek AI Primary Reasoning Engine",
-      type: "AI Gateway",
-      status: "Active",
-      latency: "410ms",
-      details: "deepseek-flash (Default Model)",
-      healthy: true,
-    },
-    {
-      name: "Razorpay Webhook Verification Listener",
-      type: "Financial Gateway",
-      status: "Verified",
-      latency: "12ms",
-      details: "HMAC-SHA256 signature enforcement enabled",
-      healthy: true,
-    },
-    {
-      name: "FastAPI Application Kernel",
-      type: "Backend ASGI",
-      status: "Healthy",
-      latency: "2ms",
-      details: "Python 3.14 / Uvicorn worker pool",
-      healthy: true,
-    },
-  ];
+  const dbConnected = health?.database?.connected ?? false;
+  const dbPing = health?.database?.ping_ms;
+  const redisHealthy = Boolean(health?.redis?.available ?? health?.redis?.connected);
+  const redisPing = health?.redis?.latency_ms;
+  const aiAvailable = Boolean(health?.ai_providers?.available);
+  const aiProviderName = String(health?.ai_providers?.provider || "Primary Gateway");
+  const aiModelName = String(health?.ai_providers?.model || "Default Model");
+  const aiPing = health?.ai_providers?.latency_ms;
+
+  const services = health
+    ? [
+        {
+          name: "PostgreSQL Database",
+          type: "Database / OLTP",
+          status: dbConnected ? "Connected" : "Disconnected",
+          latency: typeof dbPing === "number" ? `${dbPing}ms` : "—",
+          details: dbConnected ? "Async connection pool responsive" : "Database probe failed",
+          healthy: dbConnected,
+        },
+        {
+          name: "Redis Working Memory",
+          type: "Cache & Rate Limiting",
+          status: redisHealthy ? "Operational" : String(health.redis?.status || "Unavailable"),
+          latency: typeof redisPing === "number" ? `${redisPing}ms` : "—",
+          details: String(health.redis?.mode || health.redis?.backend || (redisHealthy ? "Connected" : "Fallback / offline")),
+          healthy: redisHealthy,
+        },
+        {
+          name: `AI Provider Gateway (${aiProviderName})`,
+          type: "AI Gateway",
+          status: aiAvailable ? "Active" : "Unavailable",
+          latency: typeof aiPing === "number" ? `${aiPing}ms` : "—",
+          details: health.ai_providers?.error ? String(health.ai_providers.error) : `Model: ${aiModelName}`,
+          healthy: aiAvailable,
+        },
+        {
+          name: "Live Operational Queues",
+          type: "Sessions & Support",
+          status: "Tracked",
+          latency: "SQL",
+          details: `${health.active_sessions_count} active sessions • ${health.unresolved_tickets_count} open tickets • ${health.pending_feedback_count} pending feedback`,
+          healthy: dbConnected,
+        },
+      ]
+    : [];
+
+  const healthyCount = services.filter((s) => s.healthy).length;
 
   return (
     <div className="space-y-6">
@@ -90,7 +89,7 @@ export default function AdminSystemHealthPage() {
         title="System Infrastructure & Health"
         description="Real-time connectivity probes, latency telemetry, and service availability diagnostics."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "System Health" }]}
-        badge="All Systems Operational"
+        badge={loading ? "Checking..." : health?.status === "healthy" ? "All Systems Operational" : "Attention Needed"}
         actions={
           <Button
             variant="outline"
@@ -109,31 +108,31 @@ export default function AdminSystemHealthPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <AdminStatCard
           title="Overall Platform Status"
-          value="100% HEALTHY"
-          changeLabel="Zero degraded services"
-          icon={<CheckCircle2 className="size-4 text-emerald-500" />}
-          subtitle="All components responding"
+          value={loading ? "..." : (health?.status || "unknown").toUpperCase()}
+          changeLabel={health ? `Last probe ${new Date(health.timestamp).toLocaleTimeString()}` : "Awaiting probe"}
+          icon={<CheckCircle2 className={`size-4 ${health?.status === "healthy" ? "text-emerald-500" : "text-amber-500"}`} />}
+          subtitle={`${healthyCount} / ${services.length || 0} probes healthy`}
         />
         <AdminStatCard
           title="PostgreSQL Ping"
-          value="32ms"
-          changeLabel="Neon AWS ap-southeast-1"
+          value={loading ? "..." : typeof dbPing === "number" ? `${dbPing}ms` : "N/A"}
+          changeLabel={dbConnected ? "Pool responsive" : "Probe degraded"}
           icon={<Database className="size-4 text-sky-500" />}
-          subtitle="Async connection pool ready"
+          subtitle={dbConnected ? "SQL select(1) passed" : "Database unreachable"}
         />
         <AdminStatCard
-          title="Redis Cache Ping"
-          value="18ms"
-          changeLabel="Upstash Global Redis"
+          title="Redis Cache"
+          value={loading ? "..." : redisHealthy ? (typeof redisPing === "number" ? `${redisPing}ms` : "Online") : "Offline"}
+          changeLabel={String(health?.redis?.mode || health?.redis?.backend || "Working memory")}
           icon={<Zap className="size-4 text-amber-500" />}
-          subtitle="Sub-20ms lookup latency"
+          subtitle={redisHealthy ? "Task state & rate limits" : "Using local fallback"}
         />
         <AdminStatCard
-          title="AI Provider Ping"
-          value="410ms"
-          changeLabel="DeepSeek Flash"
+          title="AI Provider Gateway"
+          value={loading ? "..." : aiAvailable ? aiProviderName.toUpperCase() : "DEGRADED"}
+          changeLabel={aiModelName}
           icon={<Cpu className="size-4 text-emerald-500" />}
-          subtitle="Primary solve pipeline"
+          subtitle={`${health?.active_sessions_count ?? 0} active user sessions`}
         />
       </div>
 
@@ -141,14 +140,16 @@ export default function AdminSystemHealthPage() {
       <div className="rounded-xl border border-border bg-card p-6 shadow-2xs space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-border">
           <h3 className="text-sm font-semibold text-foreground">Infrastructure Component Probes</h3>
-          <span className="text-xs font-mono text-emerald-500">5 / 5 Systems Healthy</span>
+          <span className="text-xs font-mono text-muted-foreground">
+            {loading ? "Running probes..." : `${healthyCount} / ${services.length} Systems Healthy`}
+          </span>
         </div>
 
         <div className="divide-y divide-border/60">
           {services.map((svc, i) => (
             <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between py-3.5 gap-2">
               <div className="flex items-center gap-3">
-                <div className="size-2.5 rounded-full bg-emerald-500 shrink-0" />
+                <div className={`size-2.5 rounded-full shrink-0 ${svc.healthy ? "bg-emerald-500" : "bg-amber-500"}`} />
                 <div>
                   <span className="text-xs font-semibold text-foreground block">{svc.name}</span>
                   <span className="text-[11px] text-muted-foreground font-mono">{svc.details}</span>
@@ -158,7 +159,11 @@ export default function AdminSystemHealthPage() {
               <div className="flex items-center gap-4 text-xs font-mono">
                 <span className="text-muted-foreground">{svc.type}</span>
                 <span className="text-muted-foreground">{svc.latency}</span>
-                <span className="inline-flex rounded bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-500">
+                <span
+                  className={`inline-flex rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                    svc.healthy ? "bg-emerald-500/10 text-emerald-500" : "bg-amber-500/10 text-amber-500"
+                  }`}
+                >
                   {svc.status}
                 </span>
               </div>

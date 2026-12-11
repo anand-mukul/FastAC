@@ -1,11 +1,11 @@
 """
-CodeMate AI — Subscription & Entitlement Endpoints (Layer 4)
+FastAC — Subscription & Entitlement Endpoints (Layer 4)
 Exposes plan details, active subscription status, daily quota usage, and cancellation.
 """
 
 import json
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db

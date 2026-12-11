@@ -7,8 +7,6 @@ import {
   RefreshCw,
   Eye,
   FileCode,
-  Clock,
-  User,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -45,7 +43,7 @@ export default function AdminAuditLogsPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchLogs();
+    void Promise.resolve().then(() => fetchLogs());
   }, [fetchLogs]);
 
   const columns: ColumnDef<AdminAuditLogItem>[] = [
@@ -69,9 +67,10 @@ export default function AdminAuditLogsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Actor" />,
       cell: ({ row }) => {
         const l = row.original;
+        const actorId = l.admin_user_id || l.admin_id;
         return (
           <span className="font-mono text-xs text-muted-foreground">
-            {l.admin_email || `Admin (${l.admin_id.slice(0, 8)})`}
+            {l.admin_email || (actorId ? `Admin (${actorId.slice(0, 8)})` : "System")}
           </span>
         );
       },
@@ -158,7 +157,7 @@ export default function AdminAuditLogsPage() {
         searchKey="action"
         searchPlaceholder="Filter audit events by action..."
         isLoading={loading}
-        exportFilename="codemate_audit_logs.csv"
+        exportFilename="fastac_audit_logs.csv"
       />
 
       {/* JSON Detail Inspector Modal */}
@@ -178,7 +177,7 @@ export default function AdminAuditLogsPage() {
             <div className="grid grid-cols-2 gap-3 text-muted-foreground">
               <div>
                 <span className="text-[10px] uppercase font-mono block">Admin Actor</span>
-                <span className="font-mono text-foreground">{selectedLog?.admin_email || selectedLog?.admin_id}</span>
+                <span className="font-mono text-foreground">{selectedLog?.admin_email || selectedLog?.admin_user_id || selectedLog?.admin_id || "System"}</span>
               </div>
               <div>
                 <span className="text-[10px] uppercase font-mono block">IP Address</span>
@@ -189,7 +188,17 @@ export default function AdminAuditLogsPage() {
             <div className="space-y-1">
               <span className="text-[10px] uppercase font-mono text-muted-foreground block">Payload Details</span>
               <pre className="max-h-60 overflow-auto rounded-lg bg-muted/60 p-3 font-mono text-[11px] text-foreground border border-border">
-                {JSON.stringify(selectedLog?.details || {}, null, 2)}
+                {(() => {
+                  if (selectedLog?.details) return JSON.stringify(selectedLog.details, null, 2);
+                  if (selectedLog?.details_json) {
+                    try {
+                      return JSON.stringify(JSON.parse(selectedLog.details_json), null, 2);
+                    } catch {
+                      return selectedLog.details_json;
+                    }
+                  }
+                  return "{}";
+                })()}
               </pre>
             </div>
           </div>

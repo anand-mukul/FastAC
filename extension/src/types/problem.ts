@@ -7,6 +7,7 @@ export interface ProblemContext {
   url: string;
   language: string;
   difficulty?: string;
+  courseId?: string;
   isContest: boolean;
   isPractice: boolean;
   editorAttached: boolean;

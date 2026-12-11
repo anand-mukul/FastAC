@@ -1,2 +1,2 @@
-"""CodeMate AI AI Layer"""
+"""FastAC AI Layer"""
 

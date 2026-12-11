@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 User Feedback Endpoints
+FastAC — Phase 8 User Feedback Endpoints
 Enables users to submit ratings, bug reports, and suggestions, and staff to review them.
 """
 

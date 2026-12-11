@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Analytics Endpoints
+FastAC — Phase 8 Analytics Endpoints
 Ingests client product usage events and manages user analytics opt-out preferences.
 """
 
@@ -17,6 +17,7 @@ from app.services.analytics.event_schema import (
     AnalyticsPreferenceDTO,
 )
 from app.services.entitlement_service import get_current_user
+from app.services.rbac_service import AdminPermission, require_admin_permission
 
 
 router = APIRouter(prefix="/analytics", tags=["Product Analytics"])
@@ -85,20 +86,30 @@ async def update_analytics_preference(
 @router.post("/aggregate-daily")
 async def trigger_daily_analytics_rollup(
     target_date: str = None,
-    user: User = Depends(get_current_user),
+    admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Triggers on-demand calculation of daily aggregate analytics metrics.
     Admin / internal maintenance endpoint.
     """
+    import time
     from datetime import datetime, timezone
     from app.services.analytics.event_aggregator import EventAggregator
     from app.services.analytics.analytics_retention import AnalyticsRetentionService
+    from app.services.platform_settings import record_job_run
 
+    t0 = time.perf_counter()
     date_str = target_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     aggregated = await EventAggregator.aggregate_daily_metrics(db, date_str)
     purged = await AnalyticsRetentionService.purge_expired_events(db)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    await record_job_run(
+        "job_analytics_daily_rollup",
+        elapsed_ms,
+        "COMPLETED",
+        {"date": date_str, "metrics_aggregated": aggregated, "expired_events_purged": purged},
+    )
 
     return {
         "status": "success",

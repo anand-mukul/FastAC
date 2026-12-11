@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import {
   Users,
-  CreditCard,
   TrendingUp,
   Cpu,
   ShieldCheck,
@@ -12,7 +11,6 @@ import {
   Server,
   Activity,
   ArrowRight,
-  ExternalLink,
   Layers,
   Sparkles,
   DollarSign,
@@ -34,30 +32,31 @@ import {
   adminApi,
   AdminRevenueAnalytics,
   AdminAIDetailedCost,
+  AdminSystemHealthResponse,
 } from "@/lib/api";
 
 export default function AdminDashboardPage() {
   const [loading, setLoading] = React.useState(true);
   const [revenue, setRevenue] = React.useState<AdminRevenueAnalytics | null>(null);
   const [aiCost, setAiCost] = React.useState<AdminAIDetailedCost | null>(null);
-  const [health, setHealth] = React.useState<Record<string, unknown> | null>(null);
   const [overview, setOverview] = React.useState<Record<string, unknown> | null>(null);
+  const [systemHealth, setSystemHealth] = React.useState<AdminSystemHealthResponse | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
 
   const loadData = React.useCallback(async () => {
     try {
       setRefreshing(true);
-      const [revData, aiData, healthData, overviewData] = await Promise.allSettled([
+      const [revData, aiData, overviewData, healthData] = await Promise.allSettled([
         adminApi.getRevenueAnalytics(30),
         adminApi.getAIDetailedAnalytics(30),
-        adminApi.getSystemHealth(),
         adminApi.getOverview(),
+        adminApi.getSystemHealth(),
       ]);
 
       if (revData.status === "fulfilled") setRevenue(revData.value);
       if (aiData.status === "fulfilled") setAiCost(aiData.value);
-      if (healthData.status === "fulfilled") setHealth(healthData.value);
       if (overviewData.status === "fulfilled") setOverview(overviewData.value);
+      if (healthData.status === "fulfilled") setSystemHealth(healthData.value);
     } catch (err) {
       console.error("Failed loading admin overview:", err);
     } finally {
@@ -67,11 +66,11 @@ export default function AdminDashboardPage() {
   }, []);
 
   React.useEffect(() => {
-    loadData();
+    void Promise.resolve().then(() => loadData());
   }, [loadData]);
 
   // Aggregate user counts from overview
-  const totalUsers = (overview?.total_users as number) ?? 1;
+  const totalUsers = (overview?.total_users as number) ?? 0;
   const payingUsers = revenue?.total_paying_customers ?? 0;
   const activeSubs = revenue?.active_paid_subscriptions ?? 0;
   const grossRupees = revenue?.gross_collected_rupees ?? 0;
@@ -81,24 +80,20 @@ export default function AdminDashboardPage() {
   const aiCostInr = aiCost?.estimated_total_cost_inr ?? 0;
   const aiCostUsd = aiCost?.estimated_total_cost_usd ?? 0;
 
-  // Chart data formatting
-  const revenueChartData = revenue?.daily_revenue_timeline?.map((item) => ({
-    date: item.date.slice(5),
-    revenue: item.amount_rupees,
-    payments: item.payment_count,
-  })) || [
-    { date: "11-06", revenue: 0, payments: 0 },
-    { date: "11-07", revenue: 0, payments: 0 },
-    { date: "11-08", revenue: grossRupees, payments: 1 },
-  ];
+  // Chart data formatting (strictly from live backend telemetry)
+  const revenueChartData =
+    revenue?.daily_revenue_timeline?.map((item) => ({
+      date: item.date.slice(5),
+      revenue: item.amount_rupees,
+      payments: item.payment_count,
+    })) || [];
 
-  const modelBreakdownData = aiCost?.cost_by_model?.map((item) => ({
-    model: item.model.replace("deepseek-", "DS ").replace("gemini-", "Gemini "),
-    costInr: item.cost_inr,
-    costUsd: item.cost_usd,
-  })) || [
-    { model: "DS Flash", costInr: aiCostInr || 0.12, costUsd: aiCostUsd || 0.001 },
-  ];
+  const modelBreakdownData =
+    aiCost?.cost_by_model?.map((item) => ({
+      model: item.model.replace("deepseek-", "DS ").replace("gemini-", "Gemini "),
+      costInr: item.cost_inr,
+      costUsd: item.cost_usd,
+    })) || [];
 
   return (
     <div className="space-y-6">
@@ -124,32 +119,24 @@ export default function AdminDashboardPage() {
         <AdminStatCard
           title="Total Users"
           value={loading ? "..." : totalUsers.toLocaleString()}
-          change={+14.2}
-          changeLabel="vs 30d ago"
           icon={<Users className="size-4" />}
           subtitle={`${payingUsers} paid subscribers`}
         />
         <AdminStatCard
           title="Monthly Recurring Revenue"
           value={loading ? "..." : `₹${mrrRupees.toLocaleString()}`}
-          change={+28.5}
-          changeLabel="ARR ~₹${(mrrRupees * 12).toLocaleString()}"
           icon={<TrendingUp className="size-4 text-emerald-500" />}
-          subtitle={`₹${grossRupees.toLocaleString()} collected`}
+          subtitle={`ARR ~₹${Math.round(mrrRupees * 12).toLocaleString()} • ₹${grossRupees.toLocaleString()} gross`}
         />
         <AdminStatCard
           title="AI Provider Costs"
           value={loading ? "..." : `₹${aiCostInr.toFixed(2)}`}
-          change={-5.1}
-          changeLabel="DeepSeek active"
           icon={<Cpu className="size-4 text-sky-500" />}
           subtitle={`$${aiCostUsd.toFixed(4)} USD • ${aiTokens.toLocaleString()} tokens`}
         />
         <AdminStatCard
           title="Payment Success Rate"
           value={loading ? "..." : `${successRate.toFixed(1)}%`}
-          change={0}
-          changeLabel="Razorpay Webhooks"
           icon={<ShieldCheck className="size-4 text-emerald-500" />}
           subtitle={`${activeSubs} active paid plans`}
         />
@@ -218,7 +205,7 @@ export default function AdminDashboardPage() {
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="text-sm font-semibold text-foreground">AI Cost Breakdown</h3>
               <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
-                {aiCost?.active_primary_provider || "DeepSeek"}
+                {aiCost?.active_primary_provider || systemHealth?.ai_providers?.provider || "Gateway"}
               </span>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">Token expenditure by active reasoning model</p>
@@ -253,11 +240,11 @@ export default function AdminDashboardPage() {
           <div className="mt-4 rounded-lg bg-muted/40 p-3 text-xs space-y-1.5 border border-border/60">
             <div className="flex items-center justify-between text-muted-foreground">
               <span>Active Model:</span>
-              <span className="font-mono text-foreground">{aiCost?.active_primary_model || "deepseek-flash"}</span>
+              <span className="font-mono text-foreground">{aiCost?.active_primary_model || systemHealth?.ai_providers?.model || "Configured Model"}</span>
             </div>
             <div className="flex items-center justify-between text-muted-foreground">
               <span>Primary Engine:</span>
-              <span className="font-mono text-emerald-500 uppercase">{aiCost?.active_primary_provider || "deepseek"}</span>
+              <span className="font-mono text-emerald-500 uppercase">{aiCost?.active_primary_provider || systemHealth?.ai_providers?.provider || "gateway"}</span>
             </div>
           </div>
         </div>
@@ -284,34 +271,44 @@ export default function AdminDashboardPage() {
           <div className="mt-4 space-y-3">
             <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 p-2.5">
               <div className="flex items-center gap-2">
-                <div className="size-2 rounded-full bg-emerald-500" />
-                <span className="text-xs font-medium text-foreground">Neon PostgreSQL Database</span>
+                <div className={`size-2 rounded-full ${systemHealth?.database?.connected ? "bg-emerald-500" : "bg-amber-500"}`} />
+                <span className="text-xs font-medium text-foreground">PostgreSQL Database</span>
               </div>
-              <span className="font-mono text-[11px] text-emerald-500">Connected</span>
+              <span className={`font-mono text-[11px] ${systemHealth?.database?.connected ? "text-emerald-500" : "text-amber-500"}`}>
+                {loading ? "..." : systemHealth?.database?.connected ? `Connected (${systemHealth.database.ping_ms}ms)` : "Unavailable"}
+              </span>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 p-2.5">
               <div className="flex items-center gap-2">
-                <div className="size-2 rounded-full bg-emerald-500" />
-                <span className="text-xs font-medium text-foreground">Upstash Redis Cluster</span>
+                <div className={`size-2 rounded-full ${(systemHealth?.redis?.available ?? systemHealth?.redis?.connected) ? "bg-emerald-500" : "bg-amber-500"}`} />
+                <span className="text-xs font-medium text-foreground">Redis Working Memory</span>
               </div>
-              <span className="font-mono text-[11px] text-emerald-500">Operational</span>
+              <span className={`font-mono text-[11px] ${(systemHealth?.redis?.available ?? systemHealth?.redis?.connected) ? "text-emerald-500" : "text-amber-500"}`}>
+                {loading ? "..." : (systemHealth?.redis?.available ?? systemHealth?.redis?.connected) ? "Operational" : "Fallback / Offline"}
+              </span>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 p-2.5">
               <div className="flex items-center gap-2">
-                <div className="size-2 rounded-full bg-emerald-500" />
-                <span className="text-xs font-medium text-foreground">AI Provider Gateway (DeepSeek)</span>
+                <div className={`size-2 rounded-full ${systemHealth?.ai_providers?.available ? "bg-emerald-500" : "bg-amber-500"}`} />
+                <span className="text-xs font-medium text-foreground">
+                  AI Provider ({String(systemHealth?.ai_providers?.provider || aiCost?.active_primary_provider || "Gateway")})
+                </span>
               </div>
-              <span className="font-mono text-[11px] text-emerald-500">Active</span>
+              <span className={`font-mono text-[11px] ${systemHealth?.ai_providers?.available ? "text-emerald-500" : "text-amber-500"}`}>
+                {loading ? "..." : systemHealth?.ai_providers?.available ? "Active" : "Degraded"}
+              </span>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 p-2.5">
               <div className="flex items-center gap-2">
-                <div className="size-2 rounded-full bg-emerald-500" />
-                <span className="text-xs font-medium text-foreground">Razorpay Webhook Listener</span>
+                <div className="size-2 rounded-full bg-primary" />
+                <span className="text-xs font-medium text-foreground">Support & Feedback Queue</span>
               </div>
-              <span className="font-mono text-[11px] text-emerald-500">Verified</span>
+              <span className="font-mono text-[11px] text-foreground">
+                {loading ? "..." : `${systemHealth?.unresolved_tickets_count ?? 0} open tickets`}
+              </span>
             </div>
           </div>
         </div>

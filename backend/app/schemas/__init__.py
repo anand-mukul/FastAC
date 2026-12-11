@@ -1,2 +1,2 @@
-"""CodeMate AI Schemas"""
+"""FastAC Schemas"""
 

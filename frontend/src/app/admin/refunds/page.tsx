@@ -4,10 +4,8 @@ import * as React from "react";
 import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table";
 import {
-  RotateCcw,
   RefreshCw,
   ExternalLink,
-  ShieldAlert,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -35,19 +33,19 @@ export default function AdminRefundsPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchRefunds();
+    void Promise.resolve().then(() => fetchRefunds());
   }, [fetchRefunds]);
 
   const columns: ColumnDef<AdminPaymentItem>[] = [
     {
-      accessorKey: "order_id",
+      accessorKey: "provider_order_id",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Order ID" />,
       cell: ({ row }) => {
         const p = row.original;
         return (
           <div className="flex flex-col">
-            <span className="font-mono font-medium text-foreground text-xs">{p.order_id}</span>
-            <span className="font-mono text-[10px] text-muted-foreground">{p.provider_payment_id || p.provider_order_id}</span>
+            <span className="font-mono font-medium text-foreground text-xs">{p.provider_order_id || p.order_id}</span>
+            <span className="font-mono text-[10px] text-muted-foreground">{p.provider_payment_id || "—"}</span>
           </div>
         );
       },
@@ -59,10 +57,10 @@ export default function AdminRefundsPage() {
         const p = row.original;
         return (
           <Link
-            href={`/admin/users/${p.user_id}`}
+            href={`/admin/users/${p.user_id || ""}`}
             className="text-xs font-mono font-medium text-foreground hover:underline hover:text-primary transition-colors"
           >
-            {p.user_email || p.user_id.slice(0, 8)}
+            {p.user_email || (p.user_id || "").slice(0, 8)}
           </Link>
         );
       },
@@ -143,10 +141,10 @@ export default function AdminRefundsPage() {
       <DataTable
         columns={columns}
         data={refunds}
-        searchKey="order_id"
+        searchKey="provider_order_id"
         searchPlaceholder="Filter refunded orders..."
         isLoading={loading}
-        exportFilename="codemate_refunds_ledger.csv"
+        exportFilename="fastac_refunds_ledger.csv"
       />
     </div>
   );

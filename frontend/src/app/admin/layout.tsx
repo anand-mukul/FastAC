@@ -16,29 +16,33 @@ export default function AdminLayout({
 }) {
   const router = useRouter();
   const { user, token, isLoading, isAdmin } = useAuth();
-  const [isCollapsed, setIsCollapsed] = React.useState(false);
+  const isCollapsed = React.useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("fastac-sidebar-pref", cb);
+      window.addEventListener("storage", cb);
+      return () => {
+        window.removeEventListener("fastac-sidebar-pref", cb);
+        window.removeEventListener("storage", cb);
+      };
+    },
+    () => typeof window !== "undefined" && localStorage.getItem("fastac_admin_sidebar_collapsed") === "true",
+    () => false
+  );
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
 
-  // Restore sidebar preference from localStorage
-  React.useEffect(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("codemate_admin_sidebar_collapsed");
-      if (saved === "true") {
-        setIsCollapsed(true);
-      }
-    }
-  }, []);
-
   const handleToggleCollapse = () => {
-    setIsCollapsed((prev) => {
-      const next = !prev;
-      if (typeof window !== "undefined") {
-        localStorage.setItem("codemate_admin_sidebar_collapsed", String(next));
-      }
-      return next;
-    });
+    if (typeof window !== "undefined") {
+      localStorage.setItem("fastac_admin_sidebar_collapsed", String(!isCollapsed));
+      window.dispatchEvent(new Event("fastac-sidebar-pref"));
+    }
   };
+
+  React.useEffect(() => {
+    if (!isLoading && !token) {
+      router.replace("/login?returnUrl=/admin");
+    }
+  }, [isLoading, token, router]);
 
   // Auth & RBAC Check
   if (isLoading) {
@@ -53,9 +57,6 @@ export default function AdminLayout({
   }
 
   if (!token) {
-    if (typeof window !== "undefined") {
-      router.push("/login?redirect=/admin");
-    }
     return null;
   }
 

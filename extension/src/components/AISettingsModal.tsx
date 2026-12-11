@@ -156,13 +156,13 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
 
     setSelectedProvider(targetProvider);
     setSelectedModel(targetModel);
-    onSelectProvider(targetProvider);
 
     await StorageService.saveSettings({
       aiMode: mode,
       activeProvider: targetProvider,
       selectedModel: targetModel,
     });
+    onSelectProvider(targetProvider);
     await onRefreshStatus();
   };
 
@@ -190,13 +190,13 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
   const handleSelectModel = async (modelId: string, providerId: AIProviderId) => {
     setSelectedModel(modelId);
     setSelectedProvider(providerId);
-    onSelectProvider(providerId);
 
     await StorageService.saveSettings({
       selectedModel: modelId,
       activeProvider: providerId,
       aiMode,
     });
+    onSelectProvider(providerId);
   };
 
   const handleSaveByokKey = async () => {
@@ -228,7 +228,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
       const sanitizeMessage = (raw: string | undefined): string => {
         if (!raw) return 'Check key and permissions';
         return raw
-          .replace(/https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?/gi, 'CodeMate AI service')
+          .replace(/https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?/gi, 'FastAC service')
           .replace(/\bport \d+\b/gi, 'service port')
           .replace(/\bbackend\/\.env\b/gi, 'Settings')
           .replace(/Python server/gi, 'backend service');
@@ -246,7 +246,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Connection failed';
       const cleanMsg = rawMsg
-        .replace(/https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?/gi, 'CodeMate AI service')
+        .replace(/https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?/gi, 'FastAC service')
         .replace(/\bport \d+\b/gi, 'service port')
         .replace(/\bbackend\/\.env\b/gi, 'Settings')
         .replace(/Python server/gi, 'backend service');
@@ -392,7 +392,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 {!isFreeUser
-                  ? 'High-performance models included with your pass. Managed and optimized by CodeMate for coding.'
+                  ? 'High-performance models included with your pass. Managed and optimized by FastAC for coding.'
                   : 'Included cloud models require an active Core pass (₹21/day) or AutoPilot pass (₹61/week).'}
               </p>
 

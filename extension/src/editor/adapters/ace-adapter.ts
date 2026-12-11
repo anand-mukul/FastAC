@@ -64,7 +64,7 @@ export class AceEditorAdapter extends BaseEditorAdapter {
           return ed;
         }
       } catch (err) {
-        console.warn('[CodeMate AI] ace.edit invocation warning:', err);
+        console.warn('[FastAC] ace.edit invocation warning:', err);
       }
     }
 
@@ -105,7 +105,7 @@ export class AceEditorAdapter extends BaseEditorAdapter {
         return true;
       }
     } catch (e) {
-      console.warn('[CodeMate AI] Undo invocation failed:', e);
+      console.warn('[FastAC] Undo invocation failed:', e);
     }
     return false;
   }
@@ -120,7 +120,7 @@ export class AceEditorAdapter extends BaseEditorAdapter {
         return true;
       }
     } catch (e) {
-      console.warn('[CodeMate AI] Redo invocation failed:', e);
+      console.warn('[FastAC] Redo invocation failed:', e);
     }
     return false;
   }

@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Feedback & Feature Request Schemas
+FastAC — Phase 8 Feedback & Feature Request Schemas
 Contracts for submitting feedback, proposing features, and community voting.
 """
 

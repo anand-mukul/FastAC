@@ -1,5 +1,5 @@
 """
-CodeMate AI — Razorpay Payment & Webhook Integration Service
+FastAC — Razorpay Payment & Webhook Integration Service
 Enforces server-calculated pricing, HMAC SHA-256 signature verification, and idempotent webhook processing.
 """
 
@@ -7,21 +7,22 @@ import hmac
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
-from typing import List, Optional, Tuple
+from datetime import datetime
+from typing import List, Optional
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 
 from app.core.config import settings
-from app.core.logging import logger
+from app.core.logging import get_logger, format_exception_detail
 from app.db.base import utc_now
+
+logger = get_logger("fastac.payments")
 from app.models.user import User
-from app.models.subscription import Plan, Subscription, Payment, WebhookEvent
+from app.models.subscription import Subscription, Payment, WebhookEvent, PromoCode, PromoRedemption
 from app.models.enums import PaymentStatus, WebhookProcessingStatus, SubscriptionStatus
 from app.schemas.payment import (
     CreateOrderResponse,
-    PaymentHistoryItem,
     SubscriptionResponse,
     WebhookProcessingResult,
 )
@@ -77,7 +78,10 @@ class PaymentService:
 
         # Generate order identifier (using Razorpay client if real key provided, or test mock order)
         order_id = f"order_{uuid.uuid4().hex[:14]}"
-        if settings.RAZORPAY_KEY_ID and not settings.RAZORPAY_KEY_ID.startswith("rzp_test_codemate_sandbox"):
+        if (
+            settings.RAZORPAY_KEY_ID
+            and not settings.RAZORPAY_KEY_ID.startswith("rzp_test_fastac_sandbox")
+        ):
             try:
                 import razorpay
                 client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
@@ -90,16 +94,19 @@ class PaymentService:
                 rzp_order = client.order.create(data=order_payload)
                 order_id = rzp_order["id"]
             except Exception as e:
-                logger.warning(f"[Razorpay] Live order creation fallback to test mode: {e}")
+                logger.warning("Live Razorpay order creation fallback to test mode: %s", format_exception_detail(e))
 
         # Record payment order in database
         payment_record = Payment(
             user_id=user.id,
+            plan_id=plan.id,
             provider="razorpay",
             provider_order_id=order_id,
             amount=final_price,
             currency=plan.currency,
             payment_status=PaymentStatus.CREATED.value,
+            coupon_code=applied_code,
+            discount_amount=discount_paise,
         )
         db.add(payment_record)
         await db.commit()
@@ -142,18 +149,35 @@ class PaymentService:
                 detail="Payment order not found for user.",
             )
 
+        # Idempotency guard: block replay extensions on already captured orders
+        if (payment.payment_status or "").upper() == PaymentStatus.CAPTURED.value:
+            if payment.provider_payment_id == razorpay_payment_id:
+                return await SubscriptionService.get_subscription_summary(db, user.id)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Payment order has already been captured.",
+            )
+
+        # Prevent plan-swap attacks: bind strictly to the server-persisted plan_id on the order
+        if payment.plan_id and plan_id and payment.plan_id.upper() != plan_id.upper():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Plan mismatch detected against original payment order.",
+            )
+        authoritative_plan_id = payment.plan_id or plan_id
+
         # Verify HMAC SHA256 signature
         expected_sig = cls.calculate_signature(
             razorpay_order_id, razorpay_payment_id, settings.RAZORPAY_KEY_SECRET
         )
 
-        # Allow test mock signature strictly in non-production development/test mode
+        # Sandbox signature accepted strictly in automated test environment
         is_valid = hmac.compare_digest(expected_sig, razorpay_signature)
-        if not is_valid and settings.ENVIRONMENT != "production" and razorpay_signature == "sandbox_test_signature_valid":
+        if not is_valid and settings.ENVIRONMENT == "test" and razorpay_signature == "sandbox_test_signature_valid":
             is_valid = True
 
         if not is_valid:
-            logger.error(f"[Razorpay] Signature mismatch for order {razorpay_order_id}")
+            logger.error("Cryptographic signature mismatch for order %s", razorpay_order_id)
             payment.payment_status = PaymentStatus.FAILED.value
             await db.commit()
             raise HTTPException(
@@ -167,14 +191,35 @@ class PaymentService:
         payment.payment_status = PaymentStatus.CAPTURED.value
         payment.verified_at = now
 
-        # Activate subscription
+        # Record promo redemption & increment counter if a coupon was applied
+        if payment.coupon_code:
+            promo = (await db.execute(select(PromoCode).where(PromoCode.code == payment.coupon_code))).scalars().first()
+            if promo:
+                existing_red = (
+                    await db.execute(
+                        select(PromoRedemption).where(
+                            and_(PromoRedemption.promo_code_id == promo.id, PromoRedemption.user_id == user.id)
+                        )
+                    )
+                ).scalars().first()
+                if not existing_red:
+                    promo.times_redeemed = (promo.times_redeemed or 0) + 1
+                    db.add(
+                        PromoRedemption(
+                            promo_code_id=promo.id,
+                            user_id=user.id,
+                            discount_applied_paise=payment.discount_amount or 0,
+                            final_price_paise=payment.amount,
+                        )
+                    )
+
+        # Activate subscription using strictly authoritative plan_id
         sub = await SubscriptionService.activate_subscription(
             db=db,
             user_id=user.id,
-            plan_id=plan_id,
+            plan_id=authoritative_plan_id,
             provider="razorpay",
             provider_sub_id=f"sub_{razorpay_payment_id}",
-            duration_days=30,
         )
 
         payment.subscription_id = sub.id
@@ -201,8 +246,8 @@ class PaymentService:
         expected_sig = cls.calculate_webhook_signature(raw_body, settings.RAZORPAY_WEBHOOK_SECRET)
         is_valid = hmac.compare_digest(expected_sig, signature_header)
 
-        # Sandbox testing bypass strictly in non-production development/test mode
-        if not is_valid and settings.ENVIRONMENT != "production" and signature_header == "sandbox_valid_webhook_signature":
+        # Sandbox testing bypass strictly in automated test environment
+        if not is_valid and settings.ENVIRONMENT == "test" and signature_header == "sandbox_valid_webhook_signature":
             is_valid = True
 
         if not is_valid:
@@ -225,7 +270,7 @@ class PaymentService:
         existing_event = event_res.scalars().first()
 
         if existing_event and (existing_event.processing_status or "").upper() == WebhookProcessingStatus.PROCESSED.value:
-            logger.info(f"[Webhook] Duplicate event {event_id} ignored (idempotent).")
+            logger.info("Duplicate webhook event %s ignored (idempotent)", event_id)
             return WebhookProcessingResult(
                 status="duplicate",
                 event_id=event_id,
@@ -256,15 +301,40 @@ class PaymentService:
             pay_q = select(Payment).where(Payment.provider_order_id == order_id)
             pay_res = await db.execute(pay_q)
             pay_rec = pay_res.scalars().first()
-            if pay_rec:
+            if pay_rec and (pay_rec.payment_status or "").upper() != PaymentStatus.CAPTURED.value:
                 pay_rec.payment_status = PaymentStatus.CAPTURED.value
                 pay_rec.provider_payment_id = payment_id
                 pay_rec.verified_at = now
-                notes = payload_entity.get("notes", {})
-                plan_id = notes.get("plan_id") or pay_rec.plan_id or "PLAN_CORE_PASS"
-                await SubscriptionService.activate_subscription(
-                    db, user_id=pay_rec.user_id, plan_id=plan_id, provider="razorpay"
+                if pay_rec.coupon_code:
+                    promo = (await db.execute(select(PromoCode).where(PromoCode.code == pay_rec.coupon_code))).scalars().first()
+                    if promo:
+                        existing_red = (
+                            await db.execute(
+                                select(PromoRedemption).where(
+                                    and_(PromoRedemption.promo_code_id == promo.id, PromoRedemption.user_id == pay_rec.user_id)
+                                )
+                            )
+                        ).scalars().first()
+                        if not existing_red:
+                            promo.times_redeemed = (promo.times_redeemed or 0) + 1
+                            db.add(
+                                PromoRedemption(
+                                    promo_code_id=promo.id,
+                                    user_id=pay_rec.user_id,
+                                    discount_applied_paise=pay_rec.discount_amount or 0,
+                                    final_price_paise=pay_rec.amount,
+                                )
+                            )
+                notes = payload_entity.get("notes", {}) or {}
+                authoritative_plan_id = pay_rec.plan_id or notes.get("plan_id") or "PLAN_CORE_PASS"
+                sub = await SubscriptionService.activate_subscription(
+                    db,
+                    user_id=pay_rec.user_id,
+                    plan_id=authoritative_plan_id,
+                    provider="razorpay",
+                    provider_sub_id=f"sub_{payment_id}" if payment_id else None,
                 )
+                pay_rec.subscription_id = sub.id
 
         elif event_type == "payment.failed" and order_id:
             pay_q = select(Payment).where(Payment.provider_order_id == order_id)

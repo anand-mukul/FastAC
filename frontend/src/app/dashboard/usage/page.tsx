@@ -3,54 +3,48 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  Activity,
-  Zap,
-  Clock,
-  Sparkles,
   RefreshCw,
-  Cpu,
   Shield,
-  Layers,
   ArrowRight,
 } from "lucide-react";
-import { useAuth } from "@/lib/auth-context";
-import { subscriptionApi, SubscriptionSummary, PLAN_FREE } from "@/lib/api";
+import { healthApi, PublicReadyStatus, subscriptionApi, SubscriptionSummary } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 
 export default function CustomerUsagePage() {
-  const { user } = useAuth();
   const [sub, setSub] = React.useState<SubscriptionSummary | null>(null);
-  const [loading, setLoading] = React.useState(true);
+  const [readyStatus, setReadyStatus] = React.useState<PublicReadyStatus | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
 
   const fetchUsage = React.useCallback(async () => {
     try {
       setRefreshing(true);
-      const data = await subscriptionApi.getMySubscription();
-      setSub(data);
+      const [subData, statusData] = await Promise.all([
+        subscriptionApi.getMySubscription(),
+        healthApi.getReadyStatus(),
+      ]);
+      setSub(subData);
+      setReadyStatus(statusData);
     } catch (err) {
       console.error("Failed to load subscription usage:", err);
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   React.useEffect(() => {
-    fetchUsage();
+    void Promise.resolve().then(() => fetchUsage());
   }, [fetchUsage]);
 
-  const used = sub?.daily_ai_solves_used ?? 0;
+  const used = sub?.usage_today ?? sub?.daily_ai_solves_used ?? 0;
   const limit = sub?.ai_usage_limit ?? 5;
-  const remaining = Math.max(0, limit - used);
+  const remaining = sub?.remaining_quota_today ?? Math.max(0, limit - used);
   const pct = Math.min(100, Math.round((used / (limit || 1)) * 100));
 
-  const featureEstimates = [
-    { name: "Single-File Problem Solves", share: "55%", description: "Direct algorithm code generation from challenge descriptions" },
-    { name: "Syntax AST & Error Repair", share: "25%", description: "Compiler runner subprocess diagnostics & automatic patch repair" },
-    { name: "Code Optimization & Complexity", share: "12%", description: "Time and space complexity profiling and runtime optimization" },
-    { name: "Multi-File Dependency Reasoning", share: "8%", description: "Inter-module contract graph analysis & multi-file patches" },
+  const featureCapabilities = [
+    { name: "Single-File Problem Solves", badge: "All Plans", description: "Direct algorithm code generation from challenge descriptions" },
+    { name: "Syntax AST & Error Repair", badge: "Core+ Pass", description: "Subprocess diagnostics and targeted patch repair" },
+    { name: "Code Optimization & Complexity", badge: "Core+ Pass", description: "Time and space complexity profiling and runtime optimization" },
+    { name: "Multi-File Dependency Reasoning", badge: "AutoPilot Pass", description: "Inter-module contract graph analysis and multi-file patches" },
   ];
 
   return (
@@ -101,10 +95,12 @@ export default function CustomerUsagePage() {
         <div className="rounded-xl border border-border bg-card p-4 shadow-2xs space-y-2">
           <span className="text-xs text-muted-foreground font-medium">Active Reasoning Engine</span>
           <div className="flex items-baseline gap-2">
-            <span className="text-lg font-bold font-mono text-primary uppercase">DeepSeek</span>
+            <span className="text-lg font-bold font-mono text-primary uppercase">
+              {readyStatus?.provider || "Gateway Ready"}
+            </span>
           </div>
           <span className="text-[11px] text-muted-foreground block font-mono">
-            deepseek-flash (Zero Latency Queue)
+            {readyStatus?.model || "Configured Model"}
           </span>
         </div>
 
@@ -161,14 +157,14 @@ export default function CustomerUsagePage() {
         </div>
 
         <div className="divide-y divide-border/60">
-          {featureEstimates.map((f, idx) => (
+          {featureCapabilities.map((f, idx) => (
             <div key={idx} className="flex flex-col sm:flex-row sm:items-center justify-between py-3 gap-1">
               <div>
                 <span className="font-medium text-xs text-foreground block">{f.name}</span>
                 <span className="text-[11px] text-muted-foreground">{f.description}</span>
               </div>
               <span className="font-mono text-xs text-primary font-semibold self-start sm:self-auto">
-                {f.share}
+                {f.badge}
               </span>
             </div>
           ))}
@@ -182,7 +178,7 @@ export default function CustomerUsagePage() {
           <span>Privacy & Code Confidentiality Standard</span>
         </div>
         <p className="text-[11px] leading-relaxed">
-          CodeMate AI does not persist, index, or train models on your private problem prompts, test cases, or source code. Solves are processed transiently in-memory and all analytics metrics reflect request counts and token telemetry only.
+          FastAC does not persist, index, or train models on your private problem prompts, test cases, or source code. Solves are processed transiently in-memory and all analytics metrics reflect request counts and token telemetry only.
         </p>
       </div>
     </div>

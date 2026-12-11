@@ -1,17 +1,11 @@
 """
-CodeMate AI — Phase 7 Project Intelligence Schemas
+FastAC — Phase 7 Project Intelligence Schemas
 Pydantic V2 models for project import, file tree, planning, patches, and diagnostic repair.
 """
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class ProjectCreateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    framework: Optional[str] = "generic"
-    primary_language: Optional[str] = "java"
 
 
 class ProjectFileResponse(BaseModel):
@@ -146,11 +140,6 @@ class EphemeralCompleteFileRequest(BaseModel):
     completed_files_context: Optional[Dict[str, str]] = None
     selected_language: Optional[str] = None
     project_id: Optional[str] = None
-    problem_statement: str
-    problem_title: Optional[str] = "Project Task"
-    blueprint: Optional[Dict[str, Any]] = None
-    completed_files_context: Optional[Dict[str, str]] = None
-    selected_language: Optional[str] = None
 
 
 class EphemeralCompleteFileResponse(BaseModel):

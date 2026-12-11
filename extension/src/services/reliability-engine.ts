@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Adaptive Activity & Reliability Engine (services/reliability-engine.ts)
+ * FastAC — Adaptive Activity & Reliability Engine (services/reliability-engine.ts)
  * 
  * Production-grade shared reliability service providing:
  * 1. Request Scheduler (concurrency management, duplicate suppression, idempotency keys)
@@ -36,6 +36,9 @@ export interface ReliabilityMetrics {
   backendOnline: boolean;
   activeProvider: string;
   lastLatencyMs: number;
+  lastModelUsed?: string;
+  lastProviderUsed?: string;
+  lastFallbackUsed?: boolean;
   inFlightRequests: number;
   totalRequests: number;
   totalRetries: number;
@@ -44,7 +47,7 @@ export interface ReliabilityMetrics {
   recentErrors: Array<{ timestamp: number; message: string; code?: string; endpoint?: string }>;
 }
 
-const WORKFLOW_STORAGE_KEY = 'codemate_active_workflow_v1';
+const WORKFLOW_STORAGE_KEY = 'fastac_active_workflow_v1';
 
 export class ReliabilityEngine {
   // Concurrency & in-flight tracking
@@ -62,6 +65,7 @@ export class ReliabilityEngine {
     REPLACE_EDITOR: 3000,
   };
   private static lastActionTimestamps: Map<ReliabilityActionType, number> = new Map();
+  private static cooldownIntervals: Map<ReliabilityActionType, ReturnType<typeof setInterval>> = new Map();
 
   // Metrics & telemetry
   private static metrics: ReliabilityMetrics = {
@@ -122,17 +126,23 @@ export class ReliabilityEngine {
     this.metrics.cooldownRemainingSeconds = Math.ceil(duration / 1000);
     this.notifyListeners();
 
-    // Tick down remaining seconds
+    // Clear any existing interval for this action to prevent pile-up
+    const existing = this.cooldownIntervals.get(action);
+    if (existing) clearInterval(existing);
+
     const interval = setInterval(() => {
       const { remainingMs } = this.checkCooldown(action);
       this.metrics.cooldownRemainingSeconds = Math.ceil(remainingMs / 1000);
       this.notifyListeners();
       if (remainingMs <= 0) {
         clearInterval(interval);
+        this.cooldownIntervals.delete(action);
         this.metrics.cooldownRemainingSeconds = 0;
         this.notifyListeners();
       }
     }, 1000);
+
+    this.cooldownIntervals.set(action, interval);
   }
 
   // ============================================================================
@@ -251,6 +261,12 @@ export class ReliabilityEngine {
             const latency = Date.now() - startTime;
             this.metrics.lastLatencyMs = latency;
             this.metrics.backendOnline = true;
+            if (res.data && typeof res.data === 'object' && (res.data as any)._meta) {
+              const meta = (res.data as any)._meta;
+              if (meta.model) this.metrics.lastModelUsed = meta.model;
+              if (meta.provider) this.metrics.lastProviderUsed = meta.provider;
+              this.metrics.lastFallbackUsed = Boolean(meta.fallbackUsed);
+            }
             if (action) this.triggerCooldown(action);
             this.notifyListeners();
 

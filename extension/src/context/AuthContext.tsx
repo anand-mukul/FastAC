@@ -1,19 +1,14 @@
-/**
- * CodeMate AI — Authentication & SaaS State Context
- * Provides global reactive state for current user, subscription tier, devices, and sessions.
- */
-
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import {
   UserProfile,
   SubscriptionSummary,
-  SubscriptionPlan,
   UserDevice,
   UserSession,
+  SubscriptionPlan,
 } from '../types/auth';
 import { AuthService } from '../services/auth-service';
 
-interface AuthContextType {
+export interface AuthContextType {
   user: UserProfile | null;
   subscription: SubscriptionSummary | null;
   devices: UserDevice[];
@@ -33,6 +28,58 @@ interface AuthContextType {
   clearError: () => void;
 }
 
+const CANONICAL_FALLBACK_PLANS: SubscriptionPlan[] = [
+  {
+    id: 'FREE',
+    name: 'Free Tier',
+    description: '5 requests / day • Practice & analysis hints',
+    price: 0,
+    currency: 'INR',
+    billing_interval: 'lifetime',
+    device_limit: 1,
+    concurrent_session_limit: 1,
+    ai_usage_limit: 5,
+    feature_entitlements: ['analyze', 'explain', 'generate'],
+    active: true,
+  },
+  {
+    id: 'PLAN_CORE_PASS',
+    name: 'Core Pass',
+    description: 'Daily Pass • Standard AI models, 25 requests/day on 1 device',
+    price: 2100, // ₹21
+    currency: 'INR',
+    billing_interval: 'day',
+    device_limit: 1,
+    concurrent_session_limit: 1,
+    ai_usage_limit: 25,
+    feature_entitlements: ['analyze', 'explain', 'generate', 'optimize', 'fix', 'one_click_insert'],
+    active: true,
+  },
+  {
+    id: 'PLAN_AUTOPILOT_PASS',
+    name: 'AutoPilot Pass',
+    description: 'Weekly Pass • Direct insertion, practice assistant & BYOK integration',
+    price: 6100, // ₹61
+    currency: 'INR',
+    billing_interval: 'week',
+    device_limit: 3,
+    concurrent_session_limit: 2,
+    ai_usage_limit: 100,
+    feature_entitlements: [
+      'analyze',
+      'explain',
+      'generate',
+      'optimize',
+      'fix',
+      'autopilot',
+      'one_click_insert',
+      'byok',
+      'project_intelligence',
+    ],
+    active: true,
+  },
+];
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -40,7 +87,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [subscription, setSubscription] = useState<SubscriptionSummary | null>(null);
   const [devices, setDevices] = useState<UserDevice[]>([]);
   const [sessions, setSessions] = useState<UserSession[]>([]);
-  const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
+  const [plans, setPlans] = useState<SubscriptionPlan[]>(CANONICAL_FALLBACK_PLANS);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,7 +98,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const sub = await AuthService.getSubscription();
       setSubscription(sub);
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ codemate_subscription_v1: sub });
+        chrome.storage.local.set({ fastac_subscription_v1: sub });
       }
     } catch {
       // Ignored if unauthenticated or offline
@@ -77,52 +124,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const refreshAuth = useCallback(async () => {
-    setIsLoading(true);
     try {
-      const token = await AuthService.getAccessToken();
-      if (!token) {
-        setUser(null);
-        setSubscription(null);
-        return;
-      }
-
       const profile = await AuthService.getProfile();
       setUser(profile);
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ codemate_user_v1: profile });
+        chrome.storage.local.set({ fastac_user_v1: profile });
       }
       await Promise.all([refreshSubscription(), refreshDevices(), refreshSessions()]);
-    } catch (err: any) {
-      // Only clear user on definitive 401 Unauthorized, never on transient network timeouts
-      if (err?.status === 401) {
-        setUser(null);
-        setSubscription(null);
-        await AuthService.clearTokens();
-      }
+    } catch {
+      setUser(null);
+      setSubscription(null);
+      setDevices([]);
+      setSessions([]);
     } finally {
       setIsLoading(false);
     }
-  }, [refreshSubscription, refreshDevices, refreshSessions]);
+  }, []); // Empty deps — refreshSubscription/refreshDevices/refreshSessions all have [] deps
 
   useEffect(() => {
-    // Optimistic restoration from storage
+    // Initial silent hydration from local cache
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get(['codemate_user_v1', 'codemate_subscription_v1'], (st) => {
-        if (st?.codemate_user_v1) {
-          setUser(st.codemate_user_v1);
+      chrome.storage.local.get(
+        ['fastac_user_v1', 'fastac_subscription_v1'],
+        (st) => {
+          const cachedUser = st?.fastac_user_v1;
+          const cachedSub = st?.fastac_subscription_v1;
+          if (cachedUser) setUser(cachedUser);
+          if (cachedSub) setSubscription(cachedSub);
         }
-        if (st?.codemate_subscription_v1) {
-          setSubscription(st.codemate_subscription_v1);
-        }
-      });
+      );
     }
     refreshAuth();
-    AuthService.getPlans().then(setPlans).catch(() => {});
+    AuthService.getPlans()
+      .then((p) => {
+        if (Array.isArray(p) && p.length > 0) {
+          setPlans(p);
+        }
+      })
+      .catch(() => {});
 
     // Reactive listener for storage updates (e.g. login sync from web frontend)
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
       const handleStorageChange = (changes: { [key: string]: chrome.storage.StorageChange }, areaName: string) => {
-        if (areaName === 'local' && (changes.codemate_auth_tokens_v1 || changes.codemate_user_v1)) {
+        if (
+          areaName === 'local' &&
+          (changes.fastac_auth_tokens_v1 ||
+            changes.fastac_user_v1)
+        ) {
           refreshAuth();
         }
       };
@@ -131,7 +179,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         chrome.storage.onChanged.removeListener(handleStorageChange);
       };
     }
-  }, [refreshAuth]);
+  }, []); // Empty deps — refreshAuth is stable ([] deps)
 
   const login = async (email: string, pwd: string) => {
     setIsLoading(true);
@@ -140,7 +188,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const tokens = await AuthService.login(email, pwd);
       setUser(tokens.user);
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ codemate_user_v1: tokens.user });
+        chrome.storage.local.set({ fastac_user_v1: tokens.user });
       }
       await Promise.all([refreshSubscription(), refreshDevices(), refreshSessions()]);
     } catch (err: any) {
@@ -159,7 +207,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const profile = await AuthService.loginWithToken(token);
       setUser(profile);
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ codemate_user_v1: profile });
+        chrome.storage.local.set({ fastac_user_v1: profile });
       }
       await Promise.all([refreshSubscription(), refreshDevices(), refreshSessions()]);
     } catch (err: any) {
@@ -176,7 +224,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
     try {
       await AuthService.register(email, pwd, name);
-      // Automatically log in after registration
       await login(email, pwd);
     } catch (err: any) {
       const msg = err.data?.detail || err.message || 'Registration failed';
@@ -186,8 +233,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(false);
     }
   };
-
-
 
   const logout = async () => {
     setIsLoading(true);

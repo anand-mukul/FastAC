@@ -1,5 +1,5 @@
 """
-CodeMate AI — Provider Manager Factory
+FastAC — Provider Manager Factory
 Initializes and serves the configured AIProvider based on registry, environment, database settings, and dynamic admin overrides.
 """
 
@@ -41,7 +41,12 @@ class ProviderManager:
         return _configured_default_model
 
     @classmethod
-    def set_default_provider_name(cls, provider_name: str, model_name: Optional[str] = None) -> None:
+    def set_default_provider_name(
+        cls,
+        provider_name: str,
+        model_name: Optional[str] = None,
+        clear_override: bool = True,
+    ) -> None:
         """
         Dynamically updates the default AI provider and model.
         Instantly takes effect for subsequent unpinned requests.
@@ -49,7 +54,8 @@ class ProviderManager:
         global _configured_default_provider, _configured_default_model, _active_provider
         _configured_default_provider = provider_name.lower().strip()
         _configured_default_model = model_name
-        _active_provider = None  # Clear any cached instance
+        if clear_override:
+            _active_provider = None  # Clear any cached instance
         logger.info(
             f"ProviderManager: Default AI provider switched to '{_configured_default_provider}' "
             f"(model: {_configured_default_model or 'default'})"
@@ -81,6 +87,9 @@ class ProviderManager:
         if target == "mock":
             if _active_provider is not None:
                 return _active_provider
+            if settings.ENVIRONMENT == "test":
+                from app.ai.mock_provider import MockAIProvider
+                return MockAIProvider(model_name=resolved_model or "mock-deterministic-v1")
             raise ValueError("Mock AI Provider has been permanently decommissioned for production.")
 
         if target == "deepseek":
@@ -93,7 +102,7 @@ class ProviderManager:
             return OpenRouterProvider(api_key=api_key_override, model_name=clean_model)
 
         if target == "openai":
-            if not api_key_override and not settings.OPENAI_API_KEY and not settings.AI_API_KEY:
+            if not api_key_override and not settings.OPENAI_API_KEY:
                 raise ValueError("OpenAI provider requested but OPENAI_API_KEY is not configured.")
             return OpenAIProvider(api_key=api_key_override, model_name=resolved_model)
 

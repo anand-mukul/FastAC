@@ -1,9 +1,10 @@
 """
-CodeMate AI — Phase 8 Admin Dashboard & System Governance Endpoints
+FastAC — Phase 8 Admin Dashboard & System Governance Endpoints
 Provides RBAC-guarded administrative controls, user management, audit trails, and system observability.
 """
 
 import json
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select, update
@@ -42,12 +43,12 @@ from app.schemas.admin import (
     AdminUpdateAIProviderRequest,
     AdminTestAIProviderRequest,
     AdminAddUserNoteRequest,
-    AdminGrantEntitlementRequest,
     AdminPaymentSummaryDTO,
     AdminRefundRequest,
     AdminSubscriptionSummaryDTO,
     AdminRevenueAnalyticsResponse,
     AdminAIDetailedCostResponse,
+    AdminAIFailureAnalyticsResponse,
     AdminBackgroundJobDTO,
     AdminSettingsDTO,
     AdminFeatureFlagDTO,
@@ -61,15 +62,11 @@ from app.schemas.promo import (
     AdminPromoMetricsResponse,
 )
 from app.services.promo_service import PromoService
-from app.services.subscription_service import SubscriptionService
-from app.services.pricing_registry import ModelPricingRegistry
 from app.services.analytics.analytics_queries import AnalyticsQueries
 from app.services.rbac_service import (
     AdminPermission,
-    AdminRole,
     AuditService,
     require_admin_permission,
-    require_admin_role,
 )
 
 
@@ -105,6 +102,20 @@ async def get_admin_ai_performance(
 ):
     """Returns AI latency percentiles (P50, P95), error breakdowns, and token distributions."""
     return await AnalyticsQueries.get_ai_performance(db, days=days)
+
+
+@router.get("/analytics/ai-failures", response_model=AdminAIFailureAnalyticsResponse)
+async def get_admin_ai_failures(
+    days: int = Query(default=7, ge=1, le=90),
+    limit: int = Query(default=50, ge=1, le=200),
+    admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Returns granular AI error rates, primary model failure breakdowns,
+    fallback recovery statistics, and recent failure incidents.
+    """
+    return await AnalyticsQueries.get_ai_errors_and_failures(db, days=days, limit=limit)
 
 
 @router.get("/analytics/projects")
@@ -546,8 +557,10 @@ async def update_admin_ai_provider(
             detail=f"Provider verification failed for '{target_provider}': {str(exc)}",
         )
 
-    # 2. Update ProviderManager in-memory
+    # 2. Update ProviderManager in-memory and propagate via Redis across workers
+    from app.services.platform_settings import publish_active_ai_provider
     ProviderManager.set_default_provider_name(target_provider, resolved_model)
+    await publish_active_ai_provider(target_provider, resolved_model)
 
     # 3. Persist setting in FeatureFlag table for restart persistence
     flag_q = select(FeatureFlag).where(FeatureFlag.key == "active_ai_provider")
@@ -1003,14 +1016,20 @@ async def list_admin_payments(
     rows = res.all()
 
     output = []
+    plan_titles = {
+        "FREE": "Free Tier",
+        "PLAN_CORE_PASS": "Core Pass",
+        "PLAN_AUTOPILOT_PASS": "AutoPilot Pass",
+    }
     for pay, u in rows:
+        resolved_plan_id = pay.plan_id or pay.subscription_id
         output.append(
             AdminPaymentSummaryDTO(
                 id=pay.id,
                 user_id=u.id,
                 user_email=u.email,
-                plan_id=pay.subscription_id,
-                plan_name="Core / AutoPilot Pass",
+                plan_id=resolved_plan_id,
+                plan_name=plan_titles.get((pay.plan_id or "").upper(), "Core / AutoPilot Pass"),
                 amount_paise=pay.amount,
                 amount_rupees=round(pay.amount / 100.0, 2),
                 currency=pay.currency,
@@ -1036,9 +1055,11 @@ async def refund_payment(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Executes a verified refund on an individual payment.
+    Executes a verified refund on an individual payment (calling Razorpay SDK when live).
     Enforces mandatory administrative reason and updates subscription entitlements. Audited.
     """
+    from app.core.config import settings
+
     pay_q = select(Payment).where(Payment.id == payment_id)
     pay = (await db.execute(pay_q)).scalars().first()
     if not pay:
@@ -1046,6 +1067,38 @@ async def refund_payment(
 
     if pay.payment_status == PaymentStatus.REFUNDED.value:
         raise HTTPException(status_code=400, detail="This payment has already been refunded.")
+
+    refund_amount = payload.amount_paise if payload.amount_paise and payload.amount_paise > 0 else pay.amount
+    if refund_amount > pay.amount:
+        raise HTTPException(status_code=400, detail="Refund amount cannot exceed original payment amount.")
+
+    provider_refund_id = None
+    is_live_razorpay = (
+        settings.ENVIRONMENT != "test"
+        and settings.RAZORPAY_KEY_ID
+        and settings.RAZORPAY_KEY_SECRET
+        and not settings.RAZORPAY_KEY_ID.startswith("rzp_test_fastac_sandbox")
+        and pay.provider_payment_id
+        and not pay.provider_payment_id.startswith("pay_sandbox_")
+    )
+    if is_live_razorpay:
+        try:
+            import razorpay
+            client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
+            refund_resp = client.payment.refund(
+                pay.provider_payment_id,
+                {
+                    "amount": refund_amount,
+                    "speed": "normal",
+                    "notes": {"reason": payload.reason, "admin_id": admin.id},
+                },
+            )
+            provider_refund_id = refund_resp.get("id")
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Razorpay gateway refund failed: {exc}",
+            )
 
     # Mark payment as refunded
     pay.payment_status = PaymentStatus.REFUNDED.value
@@ -1068,9 +1121,10 @@ async def refund_payment(
         resource_id=payment_id,
         target_user_id=pay.user_id,
         details={
-            "amount_rupees": round(pay.amount / 100.0, 2),
+            "amount_rupees": round(refund_amount / 100.0, 2),
             "reason": payload.reason,
             "provider_payment_id": pay.provider_payment_id,
+            "provider_refund_id": provider_refund_id,
         },
         request=request,
     )
@@ -1078,8 +1132,9 @@ async def refund_payment(
     return {
         "status": "success",
         "payment_id": payment_id,
+        "provider_refund_id": provider_refund_id,
         "payment_status": PaymentStatus.REFUNDED.value,
-        "amount_refunded_rupees": round(pay.amount / 100.0, 2),
+        "amount_refunded_rupees": round(refund_amount / 100.0, 2),
         "reason": payload.reason,
     }
 
@@ -1108,14 +1163,19 @@ async def list_admin_refunds(
 
 @router.get("/analytics/revenue", response_model=AdminRevenueAnalyticsResponse)
 async def get_admin_revenue_analytics(
+    days: int = Query(default=30, ge=1, le=365),
     admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
     db: AsyncSession = Depends(get_db),
 ):
-    """Returns accurate financial accounting: gross collected, refunds, net revenue, MRR, ARR, and timelines."""
-    # 1. Gross captured payments (excluding refunded)
+    """Returns accurate financial accounting: gross collected, refunds, net revenue, MRR, ARR, and real SQL timelines."""
+    # 1. Gross collected payments (includes currently captured, authorized, and formerly captured->refunded)
     gross_paise = (await db.execute(
         select(func.coalesce(func.sum(Payment.amount), 0)).where(
-            Payment.payment_status.in_([PaymentStatus.CAPTURED.value, PaymentStatus.AUTHORIZED.value])
+            Payment.payment_status.in_([
+                PaymentStatus.CAPTURED.value,
+                PaymentStatus.AUTHORIZED.value,
+                PaymentStatus.REFUNDED.value,
+            ])
         )
     )).scalar_one() or 0
 
@@ -1138,7 +1198,7 @@ async def get_admin_revenue_analytics(
     # Paying customers count
     paying_users = (await db.execute(
         select(func.count(func.distinct(Payment.user_id))).where(
-            Payment.payment_status == PaymentStatus.CAPTURED.value
+            Payment.payment_status.in_([PaymentStatus.CAPTURED.value, PaymentStatus.REFUNDED.value])
         )
     )).scalar_one() or 0
 
@@ -1159,41 +1219,75 @@ async def get_admin_revenue_analytics(
     )).scalar_one() or 0
     success_rate = round((successful_payments / total_payments * 100), 2) if total_payments > 0 else 100.0
 
-    # Revenue by plan breakdown
-    plans_rows = (await db.execute(
+    # Real revenue breakdown by plan from captured/refunded payments
+    plan_payments = (await db.execute(
         select(
-            Subscription.plan_id,
-            func.count(Subscription.id).label("count"),
+            func.coalesce(Payment.plan_id, Subscription.plan_id, "UNSPECIFIED").label("resolved_plan"),
+            func.count(Payment.id).label("payment_count"),
             func.coalesce(func.sum(Payment.amount), 0).label("revenue_paise"),
         )
-        .outerjoin(Payment, Subscription.id == Payment.subscription_id)
-        .group_by(Subscription.plan_id)
+        .outerjoin(Subscription, Subscription.id == Payment.subscription_id)
+        .where(Payment.payment_status.in_([PaymentStatus.CAPTURED.value, PaymentStatus.AUTHORIZED.value]))
+        .group_by("resolved_plan")
     )).all()
 
     revenue_by_plan = [
         {
-            "plan_id": row.plan_id,
-            "subscribers": row.count,
-            "revenue_rupees": round(row.revenue_paise / 100.0, 2),
+            "plan": row.resolved_plan or "UNSPECIFIED",
+            "revenue_rupees": round((row.revenue_paise or 0) / 100.0, 2),
+            "count": row.payment_count or 0,
         }
-        for row in plans_rows
+        for row in plan_payments
     ]
 
-    # Estimated MRR based on active recurring subscriptions
-    mrr_paise = (await db.execute(
-        select(func.coalesce(func.sum(Plan.price), 0))
+    # Normalized MRR from active paid subscriptions scaled by billing_interval
+    active_sub_plans = (await db.execute(
+        select(Plan.price, Plan.billing_interval)
         .join(Subscription, Plan.id == Subscription.plan_id)
-        .where(Subscription.status == SubscriptionStatus.ACTIVE.value)
-    )).scalar_one() or 0
+        .where(
+            Subscription.status == SubscriptionStatus.ACTIVE.value,
+            Subscription.plan_id != "FREE",
+        )
+    )).all()
+
+    interval_multipliers = {
+        "DAY": 30.0,
+        "WEEK": 30.0 / 7.0,
+        "MONTH": 1.0,
+        "YEAR": 1.0 / 12.0,
+    }
+    mrr_paise = 0.0
+    for price_paise, b_interval in active_sub_plans:
+        mult = interval_multipliers.get((b_interval or "MONTH").upper(), 1.0)
+        mrr_paise += (price_paise or 0) * mult
     estimated_mrr_rupees = round(mrr_paise / 100.0, 2)
     estimated_arr_rupees = round(estimated_mrr_rupees * 12.0, 2)
 
-    # 30-day timeline
+    # Real SQL daily revenue timeline over requested window
+    cutoff = utc_now() - timedelta(days=days)
+    recent_payments = (await db.execute(
+        select(Payment.created_at, Payment.amount)
+        .where(
+            Payment.created_at >= cutoff,
+            Payment.payment_status.in_([PaymentStatus.CAPTURED.value, PaymentStatus.AUTHORIZED.value]),
+        )
+        .order_by(Payment.created_at.asc())
+    )).all()
+
+    daily_buckets: Dict[str, Dict[str, Any]] = {}
+    for p_created_at, p_amount in recent_payments:
+        day_str = p_created_at.strftime("%Y-%m-%d")
+        bucket = daily_buckets.setdefault(day_str, {"date": day_str, "amount_paise": 0, "payment_count": 0})
+        bucket["amount_paise"] += p_amount or 0
+        bucket["payment_count"] += 1
+
     timeline = [
-        {"date": "2026-11-01", "revenue_rupees": max(21.0, gross_rupees * 0.1)},
-        {"date": "2026-11-03", "revenue_rupees": max(61.0, gross_rupees * 0.25)},
-        {"date": "2026-11-05", "revenue_rupees": max(149.0, gross_rupees * 0.45)},
-        {"date": "2026-11-08", "revenue_rupees": gross_rupees},
+        {
+            "date": day,
+            "amount_rupees": round(b["amount_paise"] / 100.0, 2),
+            "payment_count": b["payment_count"],
+        }
+        for day, b in sorted(daily_buckets.items())
     ]
 
     return AdminRevenueAnalyticsResponse(
@@ -1218,11 +1312,12 @@ async def get_admin_revenue_analytics(
 
 @router.get("/analytics/ai-detailed", response_model=AdminAIDetailedCostResponse)
 async def get_admin_ai_detailed_cost(
+    days: int = Query(default=30, ge=1, le=365),
     admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
     db: AsyncSession = Depends(get_db),
 ):
     """Provides granular token accounting and exact cost breakdowns using ModelPricingRegistry."""
-    cost_report = await AnalyticsQueries.get_detailed_cost_report(db)
+    cost_report = await AnalyticsQueries.get_detailed_cost_report(db, days=days)
     active_prov = ProviderManager.get_default_provider_name()
     active_model = ProviderManager.get_default_model_name() or "default"
 
@@ -1234,11 +1329,7 @@ async def get_admin_ai_detailed_cost(
         active_primary_model=active_model,
         cost_by_model=cost_report.get("by_model", []),
         cost_by_feature=cost_report.get("by_feature", []),
-        daily_cost_timeline=[
-            {"date": "2026-11-06", "cost_usd": 0.002, "cost_inr": 0.17},
-            {"date": "2026-11-07", "cost_usd": 0.005, "cost_inr": 0.43},
-            {"date": "2026-11-08", "cost_usd": cost_report["total_cost_usd"], "cost_inr": cost_report["total_cost_inr"]},
-        ],
+        daily_cost_timeline=cost_report.get("daily_timeline", []),
     )
 
 
@@ -1249,39 +1340,74 @@ async def get_admin_ai_detailed_cost(
 @router.get("/jobs", response_model=List[AdminBackgroundJobDTO])
 async def list_admin_background_jobs(
     admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Provides visibility into operational background tasks and schedule status."""
+    """Provides live visibility into operational background tasks, Redis TTL storage, and DB sessions."""
+    from datetime import datetime
+    from app.services.platform_settings import get_job_run
+    from app.services.upstash_service import UpstashRedisService, _in_memory_task_store
+
     now = utc_now()
+    rollup_meta = await get_job_run("job_analytics_daily_rollup")
+    redis_status = await UpstashRedisService.check_connection()
+
+    active_sessions = (await db.execute(
+        select(func.count(UserSession.id)).where(UserSession.session_status == SessionStatus.ACTIVE.value)
+    )).scalar_one() or 0
+    expired_sessions = (await db.execute(
+        select(func.count(UserSession.id)).where(UserSession.expires_at < now, UserSession.session_status == SessionStatus.ACTIVE.value)
+    )).scalar_one() or 0
+
+    rollup_last_run = None
+    rollup_duration = None
+    rollup_status = "SCHEDULED"
+    rollup_details: Dict[str, Any] = {"target_table": "analytics_daily_aggregates", "interval_hours": 24}
+    if rollup_meta:
+        try:
+            rollup_last_run = datetime.fromisoformat(rollup_meta["last_run_at"])
+        except Exception:
+            rollup_last_run = None
+        rollup_duration = rollup_meta.get("duration_ms")
+        rollup_status = rollup_meta.get("status", "COMPLETED")
+        rollup_details.update(rollup_meta.get("details", {}))
+
     return [
         AdminBackgroundJobDTO(
             id="job_analytics_daily_rollup",
             name="Daily Analytics Aggregation Rollup",
-            schedule="0 0 * * * (Midnight UTC)",
-            status="ACTIVE",
-            last_run_at=now,
-            next_run_at=now,
-            duration_ms=45.2,
-            details={"target_table": "analytics_daily_aggregates", "status": "completed"},
+            schedule="0 0 * * * (Every 24h)",
+            status=rollup_status,
+            last_run_at=rollup_last_run,
+            next_run_at=now + timedelta(hours=24),
+            duration_ms=rollup_duration,
+            details=rollup_details,
         ),
         AdminBackgroundJobDTO(
             id="job_ephemeral_redis_cleanup",
             name="Upstash Ephemeral Task Memory TTL Sweeper",
-            schedule="*/15 * * * * (Every 15m)",
-            status="ACTIVE",
+            schedule="Automatic Redis EX / In-Memory Pruner",
+            status="ACTIVE" if redis_status.get("available") else "FALLBACK_LOCAL",
             last_run_at=now,
-            next_run_at=now,
-            duration_ms=12.8,
-            details={"expired_keys_cleared": 0, "storage_mode": "dual_redis_inmemory"},
+            next_run_at=None,
+            duration_ms=redis_status.get("latency_ms"),
+            details={
+                "redis_available": bool(redis_status.get("available")),
+                "local_cached_tasks": len(_in_memory_task_store),
+                "storage_mode": "redis_primary" if UpstashRedisService._is_redis_configured() else "in_memory",
+            },
         ),
         AdminBackgroundJobDTO(
             id="job_expired_session_sweeper",
-            name="Expired Device Session Revocation",
-            schedule="0 * * * * (Hourly)",
+            name="Device Session Lifecycle Tracker",
+            schedule="On Session Refresh / Expiration",
             status="ACTIVE",
             last_run_at=now,
-            next_run_at=now,
-            duration_ms=8.4,
-            details={"sessions_scanned": 12, "status": "healthy"},
+            next_run_at=None,
+            duration_ms=None,
+            details={
+                "active_sessions": active_sessions,
+                "pending_expiry_cleanup": expired_sessions,
+            },
         ),
     ]
 
@@ -1359,6 +1485,14 @@ async def update_admin_settings(
         flag.updated_at = utc_now()
 
     await db.commit()
+
+    from app.services.platform_settings import update_cached_platform_settings
+    await update_cached_platform_settings({
+        "maintenance_mode": payload.maintenance_mode,
+        "announcement_banner": payload.announcement_banner,
+        "daily_ai_request_global_cap": payload.daily_ai_request_global_cap,
+        "allow_new_registrations": payload.allow_new_registrations,
+    })
 
     await AuditService.log_admin_action(
         db=db,

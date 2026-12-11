@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Phase 3 AI Backend Contracts & Data Transfer Objects (DTO)
+ * FastAC — Phase 3 AI Backend Contracts & Data Transfer Objects (DTO)
  */
 
 export interface ExampleCaseDTO {

@@ -1,5 +1,5 @@
 """
-CodeMate AI — Solution Generation, Optimization, and Error Diagnostic Schemas
+FastAC — Solution Generation, Optimization, and Error Diagnostic Schemas
 """
 
 from typing import Any, List, Optional
@@ -164,6 +164,18 @@ class SolutionResponse(BaseModel):
     def normalize_workspace_files(cls, v: Any) -> Any:
         if isinstance(v, dict):
             return [{"filename": k, "code": val} for k, val in v.items()]
+        if isinstance(v, list):
+            cleaned = []
+            for item in v:
+                if isinstance(item, str):
+                    cleaned.append({"filename": item, "code": ""})
+                elif isinstance(item, dict):
+                    fname = item.get("filename") or item.get("name") or "main"
+                    fcode = item.get("code") or item.get("content") or ""
+                    cleaned.append({"filename": fname, "code": fcode})
+                else:
+                    cleaned.append(item)
+            return cleaned
         return v
 
     @property

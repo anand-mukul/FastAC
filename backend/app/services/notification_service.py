@@ -1,5 +1,5 @@
 """
-CodeMate AI — Notification & Email Delivery Service (Resend SMTP & Mock Engine)
+FastAC — Notification & Email Delivery Service (Resend SMTP & Mock Engine)
 Supports high-deliverability transactional emails via Resend SMTP (Port 465 SSL & Port 587 STARTTLS)
 with branded responsive HTML templates, non-blocking async execution, and test mailbox tracking.
 """
@@ -11,7 +11,9 @@ import smtplib
 from typing import List, Optional, Tuple
 
 from app.core.config import settings
-from app.core.logging import logger
+from app.core.logging import get_logger, format_exception_detail
+
+logger = get_logger("fastac.notifications")
 
 # In-memory test mailbox for automated integration tests and debugging
 _sent_notifications: List[Tuple[str, str, str]] = []
@@ -73,10 +75,10 @@ class NotificationService:
                         server.login(settings.SMTP_USER or "resend", settings.SMTP_PASSWORD)
                     server.send_message(msg)
 
-            logger.info(f"[NotificationService] Successfully delivered email to '{to_email}' via {host}:{port}")
+            logger.info("Successfully delivered email to '%s' via %s:%s", to_email, host, port)
             return True
         except Exception as e:
-            logger.error(f"[NotificationService] SMTP delivery to '{to_email}' failed via {host}:{port} -> {e}")
+            logger.error("SMTP delivery to '%s' failed via %s:%s -> %s", to_email, host, port, format_exception_detail(e))
             return False
 
     @classmethod
@@ -92,7 +94,7 @@ class NotificationService:
         Falls back cleanly to mock mode in test and development environments.
         """
         _sent_notifications.append((to_email, subject, body))
-        logger.info(f"[NotificationService] Dispatched email to '{to_email}' with subject: '{subject}'")
+        logger.info("Dispatched email to '%s' with subject: '%s'", to_email, subject)
 
         is_smtp_configured = (
             settings.EMAIL_PROVIDER in ["smtp", "resend"]
@@ -112,14 +114,14 @@ class NotificationService:
             )
 
         # In development/test mock mode:
-        logger.debug(f"[NotificationService] [Mock Mode] Email preview for {to_email}: {body[:150]}...")
+        logger.debug("Mock mode email preview for %s: %s...", to_email, body[:150])
         return True
 
     @classmethod
     async def send_verification_email(cls, to_email: str, token: str) -> bool:
-        subject = "CodeMate AI — Verify your email address"
+        subject = "FastAC — Verify your email address"
         plain_body = (
-            f"Welcome to CodeMate AI!\n\n"
+            f"Welcome to FastAC!\n\n"
             f"Please verify your email address by submitting this verification token in your extension or web portal:\n\n"
             f"Verification Token: {token}\n\n"
             f"If you did not create this account, please ignore this email."
@@ -135,7 +137,7 @@ class NotificationService:
   <div style="max-width: 520px; margin: 0 auto; background-color: #0f172a; border: 1px solid #1e293b; border-radius: 16px; padding: 32px; color: #f8fafc;">
     <div style="text-align: center; margin-bottom: 24px;">
       <div style="display: inline-block; width: 44px; height: 44px; line-height: 44px; border-radius: 12px; background: linear-gradient(135deg, #6366f1, #a855f7); font-size: 22px; color: #ffffff;">⚡</div>
-      <h2 style="margin: 12px 0 4px; font-size: 20px; font-weight: 700; color: #ffffff;">Welcome to CodeMate AI</h2>
+      <h2 style="margin: 12px 0 4px; font-size: 20px; font-weight: 700; color: #ffffff;">Welcome to FastAC</h2>
       <p style="margin: 0; font-size: 13px; color: #94a3b8;">Your intelligent coding practice assistant for competitive programming.</p>
     </div>
 
@@ -152,7 +154,7 @@ class NotificationService:
     </div>
 
     <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin: 0;">
-      If you did not sign up for CodeMate AI, please ignore this email. Your email address remains secure.
+      If you did not sign up for FastAC, please ignore this email. Your email address remains secure.
     </p>
   </div>
 </body>
@@ -162,9 +164,9 @@ class NotificationService:
 
     @classmethod
     async def send_password_reset_email(cls, to_email: str, token: str) -> bool:
-        subject = "CodeMate AI — Password Reset Request"
+        subject = "FastAC — Password Reset Request"
         plain_body = (
-            f"A password reset request was received for your CodeMate AI account.\n\n"
+            f"A password reset request was received for your FastAC account.\n\n"
             f"Use the following secure token to reset your password:\n\n"
             f"Reset Token: {token}\n\n"
             f"This token expires in {settings.PASSWORD_RESET_TOKEN_EXPIRE_HOURS} hour(s).\n"
@@ -205,9 +207,9 @@ class NotificationService:
 
     @classmethod
     async def send_security_alert(cls, to_email: str, event_type: str, details: str) -> bool:
-        subject = f"CodeMate AI Security Alert: {event_type}"
+        subject = f"FastAC Security Alert: {event_type}"
         plain_body = (
-            f"Security activity detected on your CodeMate AI account:\n\n"
+            f"Security activity detected on your FastAC account:\n\n"
             f"Event: {event_type}\n"
             f"Details: {details}\n\n"
             f"If this was not you, please log in immediately and terminate active sessions."
@@ -232,7 +234,7 @@ class NotificationService:
     </p>
 
     <p style="font-size: 12px; color: #94a3b8; line-height: 1.5; margin: 0;">
-      If this was not you, please immediately log in to your CodeMate AI dashboard and revoke all active device sessions.
+      If this was not you, please immediately log in to your FastAC dashboard and revoke all active device sessions.
     </p>
   </div>
 </body>

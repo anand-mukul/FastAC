@@ -7,16 +7,10 @@ import {
   LifeBuoy,
   Plus,
   RefreshCw,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  MessageSquare,
   ArrowRight,
-  ExternalLink,
 } from "lucide-react";
 import { supportApi, SupportTicketDetailItem } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -41,7 +35,6 @@ const CATEGORIES = [
 export default function CustomerSupportPage() {
   const router = useRouter();
   const [tickets, setTickets] = React.useState<SupportTicketDetailItem[]>([]);
-  const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
 
   // New Ticket Modal State
@@ -60,13 +53,12 @@ export default function CustomerSupportPage() {
     } catch (err) {
       console.error("Failed to load customer tickets:", err);
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   React.useEffect(() => {
-    fetchTickets();
+    void Promise.resolve().then(() => fetchTickets());
   }, [fetchTickets]);
 
   const handleCreateTicket = async (e: React.FormEvent) => {

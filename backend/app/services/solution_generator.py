@@ -1,18 +1,18 @@
 """
-CodeMate AI — Solution Generation & Code Optimization Service
+FastAC — Solution Generation & Code Optimization Service
 Produces complete, executable, competitive programming solutions and refactors existing code.
 """
 
 import re
 from pathlib import Path
 from typing import Optional
-from fastapi import HTTPException, status
+from fastapi import Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.provider import AIProvider
 from app.ai.provider_manager import ProviderManager
-from app.ai.openrouter_provider import OpenRouterProvider
-from app.core.config import settings
 from app.core.security import sanitize_untrusted_text
 from app.schemas.problem import ProblemRequest
+from app.services.ai_gateway.gateway import AIGateway
 from app.schemas.solution import (
     SolutionResponse,
     OptimizationRequest,
@@ -50,7 +50,13 @@ class SolutionGeneratorService:
 
     @classmethod
     async def generate_solution(
-        cls, problem: ProblemRequest, provider: Optional[AIProvider] = None
+        cls,
+        problem: ProblemRequest,
+        provider: Optional[AIProvider] = None,
+        request: Optional[Request] = None,
+        response: Optional[Response] = None,
+        db: Optional[AsyncSession] = None,
+        user_id: Optional[str] = None,
     ) -> SolutionResponse:
         if provider is None:
             provider = ProviderManager.get_provider()
@@ -58,7 +64,14 @@ class SolutionGeneratorService:
         # Check if multi-file project with 2 or more files and NO single-file starter_code specified
         if problem.workspace_files and len(problem.workspace_files) > 1 and not (problem.starter_code and problem.starter_code.strip()):
             try:
-                return await cls.generate_multifile_solution(problem, provider=provider)
+                return await cls.generate_multifile_solution(
+                    problem,
+                    provider=provider,
+                    request=request,
+                    response=response,
+                    db=db,
+                    user_id=user_id,
+                )
             except Exception as mf_err:
                 logger.warning(f"Sequential multi-file pipeline warning: {mf_err}. Falling back to standard pipeline...")
 
@@ -67,6 +80,11 @@ class SolutionGeneratorService:
         safe_constraints = sanitize_untrusted_text(problem.constraints or "Standard bounds", max_chars=5000)
         safe_input_fmt = sanitize_untrusted_text(problem.input_format or "Standard input", max_chars=5000)
         safe_output_fmt = sanitize_untrusted_text(problem.output_format or "Standard output", max_chars=5000)
+        course_context = (
+            f"ACADEMIC LAB CONTEXT: University Course Module: {sanitize_untrusted_text(problem.course_id, max_chars=100)}\n"
+            if problem.course_id
+            else ""
+        )
 
         budget = ConstraintAnalyzer.evaluate_constraints(safe_constraints)
         graph_taxonomy = ConstraintAnalyzer.analyze_graph_taxonomy(safe_title, safe_statement)
@@ -135,7 +153,8 @@ class SolutionGeneratorService:
             f"Generate an optimal, complete solution for this competitive programming problem:\n\n"
             f"TITLE: {safe_title}\n"
             f"TARGET LANGUAGE: {problem.selected_language}\n"
-            f"PLATFORM: {problem.platform or 'CodeChef'}\n\n"
+            f"PLATFORM: {problem.platform or 'CodeChef'}\n"
+            f"{course_context}\n"
             f"PROBLEM STATEMENT:\n{safe_statement}\n\n"
             f"INPUT FORMAT:\n{safe_input_fmt}\n\n"
             f"OUTPUT FORMAT:\n{safe_output_fmt}\n\n"
@@ -153,41 +172,23 @@ class SolutionGeneratorService:
             f"- Output pure JSON adhering strictly to the SolutionResponse schema."
         )
 
-        solution: Optional[SolutionResponse] = None
-        try:
-            solution = await provider.generate_structured(
-                prompt=user_prompt,
-                response_schema=SolutionResponse,
-                system_prompt=system_prompt,
-            )
-        except TimeoutError:
-            import app.ai.provider_manager as pm
-            if getattr(pm, "_active_provider", None) is not None:
-                raise
-            logger.warning("Primary AI Provider timed out. Engaging resilient fallback generator...")
-        except Exception as e:
-            logger.warning(f"Primary AI Provider failed to generate solution ({e}). Engaging resilient fallback generator...")
+        is_free = False
+        if provider and hasattr(provider, "model_name"):
+            is_free = ":free" in str(provider.model_name).lower()
 
-        if solution is None:
-            from app.core.config import settings
-            if settings.OPENROUTER_API_KEY and not settings.OPENROUTER_API_KEY.startswith("your_"):
-                try:
-                    logger.info("Engaging OpenRouter secondary fallback...")
-                    from app.ai.openrouter_provider import OpenRouterProvider
-                    op = OpenRouterProvider(model_name=settings.OPENROUTER_MODEL or "openrouter/free")
-                    solution = await op.generate_structured(
-                        prompt=user_prompt,
-                        response_schema=SolutionResponse,
-                        system_prompt=system_prompt,
-                    )
-                except Exception as op_err:
-                    logger.warning(f"OpenRouter fallback also failed ({op_err}).")
-
-        if solution is None:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="All configured AI models failed to generate a solution. Please verify AI provider configuration or retry."
-            )
+        solution = await AIGateway.execute_structured(
+            prompt=user_prompt,
+            response_schema=SolutionResponse,
+            system_prompt=system_prompt,
+            primary_provider=provider,
+            is_free_tier=is_free,
+            user_id=user_id,
+            request=request,
+            response=response,
+            db=db,
+            feature_name="generate",
+            event_name="code_generated",
+        )
 
         # Normalize and validate Big-O complexity
         solution.complexity = ComplexityAnalyzer.validate_complexity(solution.complexity)
@@ -237,7 +238,13 @@ class SolutionGeneratorService:
 
     @classmethod
     async def generate_multifile_solution(
-        cls, problem: ProblemRequest, provider: AIProvider
+        cls,
+        problem: ProblemRequest,
+        provider: AIProvider,
+        request: Optional[Request] = None,
+        response: Optional[Response] = None,
+        db: Optional[AsyncSession] = None,
+        user_id: Optional[str] = None,
     ) -> SolutionResponse:
         """
         Universal Sequential Multi-File Completion Pipeline:
@@ -245,9 +252,6 @@ class SolutionGeneratorService:
         Processes files in architectural dependency order (Types -> Utils -> Services -> Components -> Apps)
         with shared memory to prevent token truncation, eliminate cross-contamination, and ensure clean builds.
         """
-        from app.schemas.solution import ComplexityAnalysis, ComplexityItem, WorkspaceFile
-        from app.services.project_indexer.language_detector import LanguageDetector
-
         raw_files = dict(problem.workspace_files or {})
         completed_files: dict[str, str] = {}
 
@@ -263,6 +267,11 @@ class SolutionGeneratorService:
         sorted_files = sort_workspace_files_topologically(raw_files)
         safe_statement = sanitize_untrusted_text(problem.problem_statement, max_chars=10000)
         safe_title = sanitize_untrusted_text(problem.title, max_chars=200)
+        course_context = (
+            f"ACADEMIC LAB CONTEXT: University Course Module: {sanitize_untrusted_text(problem.course_id, max_chars=100)}\n\n"
+            if problem.course_id
+            else ""
+        )
 
         # 4. Process each file sequentially with shared typed contracts
         for fname in sorted_files:
@@ -316,6 +325,7 @@ class SolutionGeneratorService:
             file_prompt = (
                 f"You are an expert {framework_desc} engineer.\n\n"
                 f"TASK: Complete ONLY the single project file '{fname}'.\n\n"
+                f"{course_context}"
                 f"PROBLEM / FEATURE REQUIREMENTS:\n{safe_title}\n{safe_statement}\n\n"
                 f"SHARED PROJECT CONTEXT (ALREADY RESOLVED FILES):\n{memory_context or 'None'}\n\n"
                 f"EXISTING FILE CONTENT FOR '{fname}':\n"
@@ -339,7 +349,17 @@ class SolutionGeneratorService:
             )
 
             try:
-                res = await provider.generate_text(file_prompt, system_prompt=system_prompt)
+                res = await AIGateway.execute_text(
+                    prompt=file_prompt,
+                    system_prompt=system_prompt,
+                    primary_provider=provider,
+                    user_id=user_id,
+                    request=request,
+                    response=response,
+                    db=db,
+                    feature_name="autopilot",
+                    event_name="code_generated",
+                )
                 extracted_code = cls._extract_code(res)
                 if extracted_code and len(extracted_code.strip()) > 20:
                     code = extracted_code.strip()
@@ -399,7 +419,13 @@ class SolutionGeneratorService:
 
     @classmethod
     async def optimize_solution(
-        cls, request: OptimizationRequest, provider: Optional[AIProvider] = None
+        cls,
+        request: OptimizationRequest,
+        provider: Optional[AIProvider] = None,
+        http_request: Optional[Request] = None,
+        response: Optional[Response] = None,
+        db: Optional[AsyncSession] = None,
+        user_id: Optional[str] = None,
     ) -> OptimizationResponse:
         if provider is None:
             provider = ProviderManager.get_provider()
@@ -426,10 +452,22 @@ class SolutionGeneratorService:
             f"Provide improved, complete source code in {request.current_language} and pure JSON matching OptimizationResponse."
         )
 
-        optimization = await provider.generate_structured(
+        is_free = False
+        if provider and hasattr(provider, "model_name"):
+            is_free = ":free" in str(provider.model_name).lower()
+
+        optimization: OptimizationResponse = await AIGateway.execute_structured(
             prompt=user_prompt,
             response_schema=OptimizationResponse,
             system_prompt=system_prompt,
+            primary_provider=provider,
+            is_free_tier=is_free,
+            user_id=user_id,
+            request=http_request,
+            response=response,
+            db=db,
+            feature_name="optimize",
+            event_name="code_optimized",
         )
 
         # Standardize complexities
@@ -440,7 +478,13 @@ class SolutionGeneratorService:
 
     @classmethod
     async def diagnose_and_fix_solution(
-        cls, request: SolutionFixRequest, provider: Optional[AIProvider] = None
+        cls,
+        request: SolutionFixRequest,
+        provider: Optional[AIProvider] = None,
+        http_request: Optional[Request] = None,
+        response: Optional[Response] = None,
+        db: Optional[AsyncSession] = None,
+        user_id: Optional[str] = None,
     ) -> SolutionFixResponse:
         """
         Diagnoses compilation errors, runtime exceptions, or wrong answer bugs
@@ -489,10 +533,22 @@ class SolutionGeneratorService:
             f"Return pure JSON adhering to the SolutionFixResponse schema."
         )
 
-        fix_response = await provider.generate_structured(
+        is_free = False
+        if provider and hasattr(provider, "model_name"):
+            is_free = ":free" in str(provider.model_name).lower()
+
+        fix_response: SolutionFixResponse = await AIGateway.execute_structured(
             prompt=user_prompt,
             response_schema=SolutionFixResponse,
             system_prompt=system_prompt,
+            primary_provider=provider,
+            is_free_tier=is_free,
+            user_id=user_id,
+            request=http_request,
+            response=response,
+            db=db,
+            feature_name="fix",
+            event_name="code_debugged",
         )
 
         return fix_response

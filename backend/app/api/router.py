@@ -1,5 +1,5 @@
 """
-CodeMate AI — Main API Router
+FastAC — Main API Router
 Mounts all versioned API endpoints under the /api prefix.
 """
 

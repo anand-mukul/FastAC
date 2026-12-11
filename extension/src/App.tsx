@@ -111,7 +111,7 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
         const status = await AISystemService.getStatus(s.aiMode === 'managed' ? undefined : activeProvider);
         setAiStatus(status);
       } catch (aiErr) {
-        console.warn('[CodeMate AI] AI provider status check warning:', aiErr);
+        console.warn('[FastAC] AI provider status check warning:', aiErr);
         setAiStatus(null);
       }
     } catch {
@@ -265,7 +265,7 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
             </div>
           )}
 
-          {/* Tab 2: CodeMate Assistant (Safe AutoPilot) */}
+          {/* Tab 2: FastAC Assistant (Safe AutoPilot) */}
           {activeSubView === 'autopilot' && (
             <div className="animate-fade-in">
               <SafeAutoPilot

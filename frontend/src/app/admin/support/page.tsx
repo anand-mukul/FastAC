@@ -6,26 +6,13 @@ import { ColumnDef } from "@tanstack/react-table";
 import {
   LifeBuoy,
   RefreshCw,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  MoreHorizontal,
   Eye,
-  MessageSquare,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -44,7 +31,11 @@ export default function AdminSupportPage() {
 
   // View & Status Modal
   const [activeTicket, setActiveTicket] = React.useState<SupportTicketDetailItem | null>(null);
+  const [loadingThread, setLoadingThread] = React.useState(false);
   const [updatingStatus, setUpdatingStatus] = React.useState(false);
+  const [replyText, setReplyText] = React.useState("");
+  const [isInternalNote, setIsInternalNote] = React.useState(false);
+  const [sendingReply, setSendingReply] = React.useState(false);
 
   const fetchTickets = React.useCallback(async () => {
     try {
@@ -60,20 +51,62 @@ export default function AdminSupportPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchTickets();
+    void Promise.resolve().then(() => fetchTickets());
   }, [fetchTickets]);
 
+  const handleViewTicket = async (ticket: SupportTicketDetailItem) => {
+    setActiveTicket(ticket);
+    setReplyText("");
+    setIsInternalNote(false);
+    try {
+      setLoadingThread(true);
+      const full = await supportApi.getTicket(ticket.id);
+      setActiveTicket(full);
+    } catch (err) {
+      console.error("Failed to fetch full ticket thread:", err);
+      toast.error("Failed to load full message thread");
+    } finally {
+      setLoadingThread(false);
+    }
+  };
+
+  const handleSendAdminMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTicket || replyText.trim().length < 2) return;
+    try {
+      setSendingReply(true);
+      if (isInternalNote) {
+        await supportApi.postInternalNote(activeTicket.id, replyText.trim());
+        toast.success("Internal staff note saved.");
+      } else {
+        await supportApi.replyTicket(activeTicket.id, replyText.trim());
+        toast.success("Public reply sent to customer.");
+      }
+      setReplyText("");
+      const updated = await supportApi.getTicket(activeTicket.id);
+      setActiveTicket(updated);
+      await fetchTickets();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to post message";
+      toast.error(msg);
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
   const handleUpdateStatus = async (ticketId: string, status: string) => {
+    const normalized = status.toUpperCase();
     try {
       setUpdatingStatus(true);
-      await supportApi.updateTicketStatus(ticketId, status);
-      toast.success(`Ticket marked as ${status.toUpperCase()}`);
+      await supportApi.updateTicketStatus(ticketId, normalized);
+      toast.success(`Ticket marked as ${normalized}`);
       if (activeTicket && activeTicket.id === ticketId) {
-        setActiveTicket({ ...activeTicket, status: status as any });
+        setActiveTicket({ ...activeTicket, status: normalized });
       }
       await fetchTickets();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update ticket status");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to update ticket status";
+      toast.error(msg);
     } finally {
       setUpdatingStatus(false);
     }
@@ -161,7 +194,7 @@ export default function AdminSupportPage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setActiveTicket(t)}
+            onClick={() => handleViewTicket(t)}
             className="h-7 gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             <Eye className="size-3.5" />
@@ -199,7 +232,7 @@ export default function AdminSupportPage() {
         searchKey="subject"
         searchPlaceholder="Filter support tickets by subject..."
         isLoading={loading}
-        exportFilename="codemate_support_tickets.csv"
+        exportFilename="fastac_support_tickets.csv"
       />
 
       {/* Ticket Details & Resolution Modal */}
@@ -218,12 +251,28 @@ export default function AdminSupportPage() {
 
           <div className="space-y-4 py-3 text-xs">
             <div className="max-h-56 overflow-y-auto space-y-2 rounded-lg bg-muted/30 p-3 border border-border/50">
-              {activeTicket?.messages && activeTicket.messages.length > 0 ? (
+              {loadingThread ? (
+                <p className="text-muted-foreground text-center py-4 animate-pulse">Loading ticket conversation...</p>
+              ) : activeTicket?.messages && activeTicket.messages.length > 0 ? (
                 activeTicket.messages.map((m) => (
-                  <div key={m.id} className="p-2.5 rounded bg-background border border-border/60 space-y-1">
-                    <div className="flex justify-between text-[10px] text-muted-foreground font-mono">
-                      <span className="font-semibold text-foreground uppercase">{m.sender_role}</span>
-                      <span>{new Date(m.created_at).toLocaleTimeString()}</span>
+                  <div
+                    key={m.id}
+                    className={`p-2.5 rounded border space-y-1 ${
+                      m.is_internal_note
+                        ? "bg-amber-500/10 border-amber-500/30"
+                        : "bg-background border-border/60"
+                    }`}
+                  >
+                    <div className="flex justify-between items-center text-[10px] text-muted-foreground font-mono">
+                      <span className="font-semibold text-foreground uppercase flex items-center gap-1.5">
+                        {m.sender_role}
+                        {m.is_internal_note && (
+                          <Badge variant="outline" className="text-[9px] px-1 py-0 border-amber-500/40 text-amber-500">
+                            INTERNAL NOTE
+                          </Badge>
+                        )}
+                      </span>
+                      <span>{new Date(m.created_at).toLocaleString()}</span>
                     </div>
                     <p className="text-foreground whitespace-pre-wrap">{m.message_text}</p>
                   </div>
@@ -232,6 +281,37 @@ export default function AdminSupportPage() {
                 <p className="text-muted-foreground text-center py-4">No message thread available.</p>
               )}
             </div>
+
+            <form onSubmit={handleSendAdminMessage} className="space-y-2 pt-1 border-t border-border">
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-foreground">
+                  {isInternalNote ? "Staff Internal Note (Hidden from customer)" : "Public Support Reply"}
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isInternalNote}
+                    onChange={(e) => setIsInternalNote(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span>Internal Note</span>
+                </label>
+              </div>
+              <textarea
+                rows={3}
+                placeholder={isInternalNote ? "Add private investigation note..." : "Write a reply visible to the customer..."}
+                value={replyText}
+                onChange={(e) => setReplyText(e.target.value)}
+                required
+                minLength={2}
+                className="w-full rounded-lg border border-border bg-background p-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden"
+              />
+              <div className="flex justify-end">
+                <Button type="submit" size="sm" disabled={sendingReply || replyText.trim().length < 2} className="h-7 text-xs">
+                  {sendingReply ? "Sending..." : isInternalNote ? "Save Internal Note" : "Send Reply"}
+                </Button>
+              </div>
+            </form>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
@@ -246,11 +326,11 @@ export default function AdminSupportPage() {
 
             <div className="space-y-2 pt-2 border-t border-border">
               <span className="font-semibold text-foreground block">Update Ticket Status</span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Button
                   size="sm"
-                  variant={activeTicket?.status === "in_progress" ? "default" : "outline"}
-                  onClick={() => activeTicket && handleUpdateStatus(activeTicket.id, "in_progress")}
+                  variant={activeTicket?.status?.toUpperCase() === "IN_PROGRESS" ? "default" : "outline"}
+                  onClick={() => activeTicket && handleUpdateStatus(activeTicket.id, "IN_PROGRESS")}
                   disabled={updatingStatus}
                   className="text-xs h-7"
                 >
@@ -258,8 +338,8 @@ export default function AdminSupportPage() {
                 </Button>
                 <Button
                   size="sm"
-                  variant={activeTicket?.status === "resolved" ? "default" : "outline"}
-                  onClick={() => activeTicket && handleUpdateStatus(activeTicket.id, "resolved")}
+                  variant={activeTicket?.status?.toUpperCase() === "RESOLVED" ? "default" : "outline"}
+                  onClick={() => activeTicket && handleUpdateStatus(activeTicket.id, "RESOLVED")}
                   disabled={updatingStatus}
                   className="text-xs h-7 text-emerald-500 hover:text-emerald-600"
                 >
@@ -267,8 +347,8 @@ export default function AdminSupportPage() {
                 </Button>
                 <Button
                   size="sm"
-                  variant={activeTicket?.status === "closed" ? "default" : "outline"}
-                  onClick={() => activeTicket && handleUpdateStatus(activeTicket.id, "closed")}
+                  variant={activeTicket?.status?.toUpperCase() === "CLOSED" ? "default" : "outline"}
+                  onClick={() => activeTicket && handleUpdateStatus(activeTicket.id, "CLOSED")}
                   disabled={updatingStatus}
                   className="text-xs h-7 text-muted-foreground"
                 >

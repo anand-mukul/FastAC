@@ -1,5 +1,5 @@
 """
-CodeMate AI — Database Package
+FastAC — Database Package
 """
 
 from app.db.base import Base

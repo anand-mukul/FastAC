@@ -11,7 +11,7 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[CodeMate Global Error]", error);
+    console.error("[FastAC Global Error]", error);
   }, [error]);
 
   return (

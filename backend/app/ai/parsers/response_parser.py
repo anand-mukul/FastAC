@@ -1,12 +1,12 @@
 """
-CodeMate AI — Robust JSON Response Parser & Model Deserializer
+FastAC — Robust JSON Response Parser & Model Deserializer
 Extracts, repairs, validates, and deserializes JSON from LLM outputs into Pydantic models.
 Includes advanced truncation recovery, state-machine JSON repair, and diagnostics.
 """
 
 import json
 import re
-from typing import Any, Dict, Optional, Type, TypeVar
+from typing import Optional, Type, TypeVar, List
 from pydantic import BaseModel, ValidationError
 from app.core.logging import logger
 
@@ -28,15 +28,6 @@ class ResponseParsingError(Exception):
         self.raw_preview = raw_preview
         self.error_category = error_category
         self.missing_fields = missing_fields or []
-
-    def to_diagnostic_dict(self) -> Dict[str, Any]:
-        return {
-            "error_category": self.error_category,
-            "is_truncated": self.is_truncated,
-            "message": str(self),
-            "missing_fields": self.missing_fields,
-            "raw_preview": self.raw_preview,
-        }
 
 
 def detect_truncation(text: str) -> bool:
@@ -60,6 +51,16 @@ def detect_truncation(text: str) -> bool:
         return True
 
     return False
+
+
+def sanitize_invalid_escapes(s: str) -> str:
+    """
+    Replaces illegal backslash escapes in JSON strings (e.g. \\le, \\ge, \\0, \\x, \\alpha)
+    with double backslashes so Python's standard json.loads succeeds.
+    """
+    if not s or "\\" not in s:
+        return s
+    return re.sub(r'\\(?![/"\\bfnrt]|u[0-9a-fA-F]{4})', r'\\\\', s)
 
 
 def repair_json_string(text: str) -> str:
@@ -182,14 +183,27 @@ def parse_structured_response(
         except Exception:
             pass
 
-    # Attempt 3: State-machine repair for truncated or unclosed brackets/strings
+    # Attempt 3: Sanitize illegal backslash escapes (e.g. LaTeX \le, \ge, or C++ \0)
+    if data is None:
+        try:
+            escaped_str = sanitize_invalid_escapes(json_str)
+            data = json.loads(escaped_str, strict=False)
+        except Exception:
+            pass
+
+    # Attempt 4: State-machine repair for truncated or unclosed brackets/strings
     if data is None:
         try:
             repaired = repair_json_string(json_str)
             data = json.loads(repaired, strict=False)
             logger.info("Successfully repaired truncated/unclosed JSON response from LLM.")
         except Exception as repair_err:
-            logger.warning(f"JSON repair attempt failed: {repair_err}")
+            try:
+                escaped_repaired = sanitize_invalid_escapes(repaired)
+                data = json.loads(escaped_repaired, strict=False)
+                logger.info("Successfully repaired truncated JSON with sanitized backslashes.")
+            except Exception:
+                logger.warning(f"JSON repair attempt failed: {repair_err}")
 
     if data is None:
         preview = (raw_text[:120] + "...") if len(raw_text) > 120 else raw_text

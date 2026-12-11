@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Programming Language Normalization Utility
+ * FastAC — Programming Language Normalization Utility
  * 
  * Provides unified, robust language normalization across all frontend components,
  * eliminating typos (such as 'cp+') and ensuring seamless API schema compatibility.

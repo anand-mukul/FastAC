@@ -1,5 +1,5 @@
 """
-CodeMate AI — Models Module
+FastAC — Models Module
 Exports all SQLAlchemy ORM models.
 """
 

@@ -1,7 +1,7 @@
 {
-  "name": "codemate-ai",
+  "name": "fastac-extension",
   "version": "1.0.0",
-  "description": "CodeMate AI — Your intelligent coding companion for competitive programming and web editors.",
+  "description": "FastAC — AI Coding Companion & Problem Solver for competitive programming and computer science labs.",
   "type": "module",
   "scripts": {
     "dev": "vite",

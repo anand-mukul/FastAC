@@ -1,5 +1,5 @@
 """
-CodeMate AI — Centralized AI Model Pricing & Usage Cost Registry
+FastAC — Centralized AI Model Pricing & Usage Cost Registry
 Maintains official pricing rates, effective date ranges, source verification URLs,
 and calculates precise request-level and aggregate operational costs.
 """
@@ -7,7 +7,6 @@ and calculates precise request-level and aggregate operational costs.
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from app.core.logging import logger
 
 USD_TO_INR_RATE = 87.0  # Reference currency rate for student daily pass reporting
 
@@ -115,6 +114,19 @@ OFFICIAL_PRICING_CATALOG: List[PricingTier] = [
         source_url="https://api-docs.deepseek.com/quick_start/pricing/",
         last_verified="2026-11-08",
     ),
+    # DeepSeek Chat (Standard V3)
+    PricingTier(
+        provider="deepseek",
+        model_id="deepseek-chat",
+        input_per_million=0.27,
+        output_per_million=1.10,
+        cached_input_per_million=0.07,
+        off_peak_discount=0.50,
+        effective_start="2026-01-01",
+        effective_end=None,
+        source_url="https://api-docs.deepseek.com/quick_start/pricing/",
+        last_verified="2026-11-08",
+    ),
     # OpenRouter - Llama 3.3 70B Instruct
     PricingTier(
         provider="openrouter",
@@ -124,7 +136,7 @@ OFFICIAL_PRICING_CATALOG: List[PricingTier] = [
         source_url="https://openrouter.ai/pricing",
         last_verified="2026-11-08",
     ),
-    # OpenRouter - Free Zero-Cost Tier
+    # OpenRouter - Free Zero-Cost Tiers
     PricingTier(
         provider="openrouter",
         model_id="openrouter/free",
@@ -133,7 +145,24 @@ OFFICIAL_PRICING_CATALOG: List[PricingTier] = [
         source_url="https://openrouter.ai/pricing",
         last_verified="2026-11-08",
     ),
-    # OpenAI GPT-4o-mini
+    PricingTier(
+        provider="openrouter",
+        model_id="cohere/north-mini-code:free",
+        input_per_million=0.00,
+        output_per_million=0.00,
+        source_url="https://openrouter.ai/pricing",
+        last_verified="2026-11-08",
+    ),
+    # OpenAI GPT-4o & GPT-4o-mini
+    PricingTier(
+        provider="openai",
+        model_id="gpt-4o",
+        input_per_million=2.50,
+        output_per_million=10.00,
+        cached_input_per_million=1.25,
+        source_url="https://openai.com/api/pricing/",
+        last_verified="2026-11-08",
+    ),
     PricingTier(
         provider="openai",
         model_id="gpt-4o-mini",

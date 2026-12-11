@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Feedback & Feature Request Models
+FastAC — Phase 8 Feedback & Feature Request Models
 Provides structured user feedback collection, public feature suggestions, and community voting.
 """
 

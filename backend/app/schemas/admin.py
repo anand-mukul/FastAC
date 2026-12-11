@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Admin Schemas
+FastAC — Phase 8 Admin Schemas
 Contracts for user administration, role assignment, subscription inspection, payments, refunds, revenue, and audit logs.
 """
 
@@ -152,6 +152,41 @@ class AdminAIDetailedCostResponse(BaseModel):
     cost_by_model: List[Dict[str, Any]]
     cost_by_feature: List[Dict[str, Any]]
     daily_cost_timeline: List[Dict[str, Any]]
+
+
+class AdminAIFailureItem(BaseModel):
+    id: str
+    timestamp: str
+    event_name: str
+    feature_name: Optional[str] = None
+    model_identifier: Optional[str] = None
+    provider: Optional[str] = None
+    failure_category: Optional[str] = None
+    error_type: Optional[str] = None
+    error_message: Optional[str] = None
+    duration_ms: Optional[int] = None
+    cost_usd: Optional[float] = None
+    success: bool
+    request_id: Optional[str] = None
+    user_id: Optional[str] = None
+    cascade_trail: Optional[List[Dict[str, Any]]] = None
+
+
+class AdminAIFailureAnalyticsResponse(BaseModel):
+    total_ai_calls: int
+    failed_calls: int
+    error_rate_percent: float
+    slo: Optional[Dict[str, Any]] = None
+    latencies: Optional[Dict[str, int]] = None
+    cascade_funnel: Optional[Dict[str, Any]] = None
+    p50_latency_ms: int
+    p95_latency_ms: int
+    failures_by_model: Dict[str, int]
+    failures_by_category: Dict[str, int]
+    total_fallbacks: int
+    recovered_fallbacks: int
+    fallback_recovery_rate_percent: float
+    recent_incidents: List[AdminAIFailureItem]
 
 
 class AdminBackgroundJobDTO(BaseModel):

@@ -43,9 +43,10 @@ export function useEditorStatus() {
 
     // Listen for storage changes
     const storageListener = (changes: { [key: string]: chrome.storage.StorageChange }) => {
-      if (changes.codemate_active_problem_v1) {
-        if (changes.codemate_active_problem_v1.newValue) {
-          setProblemContext(changes.codemate_active_problem_v1.newValue);
+      if (changes.fastac_active_problem_v1) {
+        const update = changes.fastac_active_problem_v1;
+        if (update.newValue) {
+          setProblemContext(update.newValue);
         }
         fetchStatus();
       }

@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Client Authentication & SaaS Service (auth-service.ts)
+ * FastAC — Client Authentication & SaaS Service (auth-service.ts)
  * 
  * Manages client installation identifiers, JWT tokens, automatic refresh cycles,
  * remote session revocation, plan entitlement queries, and Razorpay checkout triggers.
@@ -16,8 +16,8 @@ import {
   PaymentRecord,
 } from '../types/auth';
 
-const DEVICE_ID_KEY = 'codemate_device_id_v1';
-const AUTH_TOKENS_KEY = 'codemate_auth_tokens_v1';
+const DEVICE_ID_KEY = 'fastac_device_id_v1';
+const AUTH_TOKENS_KEY = 'fastac_auth_tokens_v1';
 
 export class AuthService {
   private static cachedDeviceId: string | null = null;
@@ -92,9 +92,10 @@ export class AuthService {
 
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       const res = await chrome.storage.local.get([AUTH_TOKENS_KEY]);
-      if (res[AUTH_TOKENS_KEY]?.access_token) {
-        this.cachedAccessToken = res[AUTH_TOKENS_KEY].access_token;
-        this.cachedRefreshToken = res[AUTH_TOKENS_KEY].refresh_token;
+      const tokenObj = res[AUTH_TOKENS_KEY];
+      if (tokenObj?.access_token) {
+        this.cachedAccessToken = tokenObj.access_token;
+        this.cachedRefreshToken = tokenObj.refresh_token;
         return this.cachedAccessToken;
       }
     }
@@ -127,14 +128,9 @@ export class AuthService {
           refresh_token: tokens.refresh_token,
           saved_at: Date.now(),
         },
-        codemate_auth_tokens: {
-          access_token: tokens.access_token,
-          refresh_token: tokens.refresh_token,
-          saved_at: Date.now(),
-        },
       };
       if (tokens.user) {
-        data['codemate_user_v1'] = tokens.user;
+        data['fastac_user_v1'] = tokens.user;
       }
       await chrome.storage.local.set(data);
     }
@@ -147,10 +143,9 @@ export class AuthService {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       await chrome.storage.local.remove([
         AUTH_TOKENS_KEY,
-        'codemate_auth_tokens',
-        'codemate_user_v1',
-        'codemate_subscription_v1',
-        'codemate_multifile_session_v1',
+        'fastac_user_v1',
+        'fastac_subscription_v1',
+        'fastac_multifile_session_v1',
       ]);
     }
   }
@@ -273,30 +268,32 @@ export class AuthService {
     return data;
   }
 
-  public static async loginWithToken(token: string): Promise<UserProfile> {
-    const cleanToken = token.trim();
-    if (!cleanToken) throw new Error('Session token cannot be empty.');
+  public static async loginWithToken(handoffCode: string): Promise<UserProfile> {
+    const cleanCode = handoffCode.trim();
+    if (!cleanCode) throw new Error('Session token cannot be empty.');
 
-    this.cachedAccessToken = cleanToken;
-    this.cachedRefreshToken = cleanToken;
+    const deviceId = await this.getDeviceId();
 
-    await this.saveTokens({
-      access_token: cleanToken,
-      refresh_token: cleanToken,
+    // Exchange handoff code for real JWT access + refresh tokens
+    const resp = await fetch(`${this.baseUrl}/api/auth/handoff/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-ID': deviceId },
+      body: JSON.stringify({ handoff_code: cleanCode, device_id: deviceId }),
     });
 
-    try {
-      const profile = await this.getProfile();
-      await this.saveTokens({
-        access_token: cleanToken,
-        refresh_token: cleanToken,
-        user: profile,
-      });
-      return profile;
-    } catch (err: any) {
-      await this.clearTokens();
-      throw new Error(err.message || 'Invalid session token. Please copy a fresh token from the web dashboard.');
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error((err as any).detail || 'Invalid or expired handoff code. Please copy a fresh code from the web portal.');
     }
+
+    const tokens: AuthTokens = await resp.json();
+    this.cachedAccessToken = tokens.access_token;
+    this.cachedRefreshToken = tokens.refresh_token;
+    await this.saveTokens(tokens);
+
+    const profile = await this.getProfile();
+    await this.saveTokens({ ...tokens, user: profile });
+    return profile;
   }
 
   public static async logout(): Promise<void> {

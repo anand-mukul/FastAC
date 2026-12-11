@@ -7,7 +7,7 @@ import { useState, useEffect, useCallback } from 'react';
  */
 export function usePersistentDraft(key: string, initialValue: string = '') {
   const [value, setValue] = useState<string>(initialValue);
-  const storageKey = `codemate_draft_${key}`;
+  const storageKey = `fastac_draft_${key}`;
 
   // Load persisted draft on mount
   useEffect(() => {

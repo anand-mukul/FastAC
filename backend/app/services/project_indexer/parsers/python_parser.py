@@ -1,11 +1,11 @@
 """
-CodeMate AI — Phase 7 Python AST Parser
+FastAC — Phase 7 Python AST Parser
 Extracts module imports, classes, functions, async methods, and decorators using the standard library ast module.
 """
 
 import ast
 import json
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 
 class PythonParser:

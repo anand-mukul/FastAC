@@ -1,7 +1,7 @@
 import { ClipboardStatus, ClipboardValidationResult } from '../types/clipboard';
 import { ClipboardPermissions } from './clipboard-permissions';
 import { ClipboardValidator } from './clipboard-validator';
-import { CodeMateError } from './clipboard-errors';
+import { FastACError } from './clipboard-errors';
 
 export class ClipboardManager {
   /**
@@ -26,7 +26,7 @@ export class ClipboardManager {
   public static async readText(): Promise<ClipboardValidationResult> {
     const hasNavigator = typeof navigator !== 'undefined' && !!navigator.clipboard;
     if (!hasNavigator || typeof navigator.clipboard.readText !== 'function') {
-      throw new CodeMateError('CLIPBOARD_UNAVAILABLE');
+      throw new FastACError('CLIPBOARD_UNAVAILABLE');
     }
 
     let rawText = '';
@@ -35,14 +35,14 @@ export class ClipboardManager {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('denied') || msg.includes('permission') || msg.includes('NotAllowedError')) {
-        throw new CodeMateError('CLIPBOARD_PERMISSION_DENIED');
+        throw new FastACError('CLIPBOARD_PERMISSION_DENIED');
       }
-      throw new CodeMateError('CLIPBOARD_UNAVAILABLE', msg);
+      throw new FastACError('CLIPBOARD_UNAVAILABLE', msg);
     }
 
     const validation = ClipboardValidator.validate(rawText);
     if (!validation.isValid) {
-      throw new CodeMateError('CLIPBOARD_EMPTY');
+      throw new FastACError('CLIPBOARD_EMPTY');
     }
 
     return validation;
@@ -55,7 +55,7 @@ export class ClipboardManager {
   public static async writeText(text: string): Promise<boolean> {
     const hasNavigator = typeof navigator !== 'undefined' && !!navigator.clipboard;
     if (!hasNavigator || typeof navigator.clipboard.writeText !== 'function') {
-      throw new CodeMateError('CLIPBOARD_UNAVAILABLE');
+      throw new FastACError('CLIPBOARD_UNAVAILABLE');
     }
 
     try {
@@ -63,7 +63,7 @@ export class ClipboardManager {
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      throw new CodeMateError('CLIPBOARD_PERMISSION_DENIED', `Clipboard write failed: ${msg}`);
+      throw new FastACError('CLIPBOARD_PERMISSION_DENIED', `Clipboard write failed: ${msg}`);
     }
   }
 
@@ -77,7 +77,7 @@ export class ClipboardManager {
     } catch (err) {
       return {
         success: false,
-        error: err instanceof CodeMateError ? err.userMessage : String(err),
+        error: err instanceof FastACError ? err.userMessage : String(err),
       };
     }
   }
@@ -98,8 +98,8 @@ export class ClipboardManager {
         lastReadSnippet: snippet,
       };
     } catch (err) {
-      const code = err instanceof CodeMateError ? err.code : 'CLIPBOARD_UNAVAILABLE';
-      const userMsg = err instanceof CodeMateError ? err.userMessage : String(err);
+      const code = err instanceof FastACError ? err.code : 'CLIPBOARD_UNAVAILABLE';
+      const userMsg = err instanceof FastACError ? err.userMessage : String(err);
 
       return {
         permission: code === 'CLIPBOARD_PERMISSION_DENIED' ? 'denied' : 'prompt',

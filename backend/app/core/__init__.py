@@ -1,2 +1,2 @@
-"""CodeMate AI Core"""
+"""FastAC Core"""
 

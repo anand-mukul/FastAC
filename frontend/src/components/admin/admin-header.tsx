@@ -9,9 +9,10 @@ import {
   Sun,
   Moon,
   Laptop,
-  Bell,
   Shield,
   ChevronRight,
+  ExternalLink,
+  LayoutDashboard,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "cn";
 
 interface AdminHeaderProps {
   onMobileOpen: () => void;
@@ -33,7 +33,7 @@ export function AdminHeader({
   onOpenCommand,
 }: AdminHeaderProps) {
   const pathname = usePathname();
-  const { theme, setTheme } = useTheme();
+  const { setTheme } = useTheme();
 
   // Generate readable breadcrumbs from path
   const segments = pathname.split("/").filter(Boolean);
@@ -58,6 +58,10 @@ export function AdminHeader({
         </Button>
 
         <nav className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Link href="/" className="hover:text-foreground transition-colors">
+            Home
+          </Link>
+          <ChevronRight className="size-3 text-muted-foreground/40" />
           {breadcrumbItems.map((item, idx) => (
             <React.Fragment key={item.href}>
               {idx > 0 && <ChevronRight className="size-3 text-muted-foreground/40" />}
@@ -80,12 +84,22 @@ export function AdminHeader({
 
       {/* Right: Global Search / Command trigger & Controls */}
       <div className="flex items-center gap-2">
+        {/* Switcher to Customer Portal */}
+        <Link
+          href="/dashboard"
+          className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+        >
+          <LayoutDashboard className="size-3 text-primary" />
+          <span>User Portal</span>
+          <ExternalLink className="size-2.5 text-muted-foreground" />
+        </Link>
+
         {/* Command Menu Button */}
         <Button
           variant="outline"
           size="sm"
           onClick={onOpenCommand}
-          className="h-8 gap-2 px-2.5 sm:w-60 justify-between text-xs text-muted-foreground bg-muted/30 hover:bg-muted/60"
+          className="h-8 gap-2 px-2.5 sm:w-56 justify-between text-xs text-muted-foreground bg-muted/30 hover:bg-muted/60"
         >
           <div className="flex items-center gap-2">
             <Search className="size-3.5 text-muted-foreground/70" />
@@ -103,7 +117,7 @@ export function AdminHeader({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground cursor-pointer"
               aria-label="Toggle theme"
             >
               <Sun className="size-4 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
@@ -112,10 +126,10 @@ export function AdminHeader({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-32">
             <DropdownMenuItem onClick={() => setTheme("light")} className="text-xs cursor-pointer">
-              <Sun className="mr-2 size-3.5" /> Light
+              <Sun className="mr-2 size-3.5 text-amber-400" /> Light
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setTheme("dark")} className="text-xs cursor-pointer">
-              <Moon className="mr-2 size-3.5" /> Dark
+              <Moon className="mr-2 size-3.5 text-indigo-400" /> Dark
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setTheme("system")} className="text-xs cursor-pointer">
               <Laptop className="mr-2 size-3.5" /> System
@@ -124,12 +138,11 @@ export function AdminHeader({
         </DropdownMenu>
 
         {/* Global Security Role Badge */}
-        <div className="hidden md:flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-500">
+        <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-400 font-mono">
           <Shield className="size-3" />
-          <span>Admin Verified</span>
+          <span>SUPERADMIN</span>
         </div>
       </div>
     </header>
   );
 }
-

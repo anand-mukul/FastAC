@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Analytics Event Aggregator & Rollup Worker
+FastAC — Phase 8 Analytics Event Aggregator & Rollup Worker
 Rolls up granular events into daily aggregates for high-speed dashboard analytics.
 """
 

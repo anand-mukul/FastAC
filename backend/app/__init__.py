@@ -1,2 +1,2 @@
-"""CodeMate AI Backend App Package"""
+"""FastAC Backend App Package"""
 

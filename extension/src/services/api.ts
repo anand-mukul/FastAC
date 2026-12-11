@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Frontend Backend API Client (api.ts)
+ * FastAC — Frontend Backend API Client (api.ts)
  * 
  * Provides typed methods connecting the Chrome extension to the FastAPI backend.
  * Integrated with the Adaptive Activity & Reliability Engine:
@@ -26,21 +26,21 @@ import { ReliabilityEngine, ReliabilityActionType } from './reliability-engine';
 import { AuthService } from './auth-service';
 import { StorageService } from './storage';
 
-export class CodeMateAPIError extends Error {
+export class FastACAPIError extends Error {
   public errorCode: string;
   public status?: number;
   public retryAfter?: number;
 
   constructor(message: string, errorCode = 'API_ERROR', status?: number, retryAfter?: number) {
     super(message);
-    this.name = 'CodeMateAPIError';
+    this.name = 'FastACAPIError';
     this.errorCode = errorCode;
     this.status = status;
     this.retryAfter = retryAfter;
   }
 }
 
-export class CodeMateApiClient {
+export class FastACApiClient {
   private static baseUrl: string = (
     (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL) ||
     'http://localhost:8000'
@@ -76,7 +76,8 @@ export class CodeMateApiClient {
     options: RequestInit = {},
     maxRetries = 2,
     providerOverride?: string,
-    action?: ReliabilityActionType
+    action?: ReliabilityActionType,
+    context?: { problemTitle?: string; language?: string }
   ): Promise<T> {
     const key = `${options.method || 'GET'}:${endpoint}`;
 
@@ -114,19 +115,19 @@ export class CodeMateApiClient {
           // Do not send client overrides so backend uses its active AI_PROVIDER.
         } else if (settings.aiMode === 'byok') {
           const activeProvider = providerOverride || settings.activeProvider;
-          headers['X-CodeMate-Provider'] = activeProvider;
+          headers['X-FastAC-Provider'] = activeProvider;
           if (settings.selectedModel) {
-            headers['X-CodeMate-Model'] = settings.selectedModel;
+            headers['X-FastAC-Model'] = settings.selectedModel;
           }
           if (settings.byokVault[activeProvider.toLowerCase()]) {
-            headers['X-CodeMate-API-Key'] = settings.byokVault[activeProvider.toLowerCase()];
+            headers['X-FastAC-API-Key'] = settings.byokVault[activeProvider.toLowerCase()];
           }
         } else {
           // Free mode
           const activeProvider = providerOverride || settings.activeProvider || 'openrouter';
-          headers['X-CodeMate-Provider'] = activeProvider;
+          headers['X-FastAC-Provider'] = activeProvider;
           if (settings.selectedModel) {
-            headers['X-CodeMate-Model'] = settings.selectedModel;
+            headers['X-FastAC-Model'] = settings.selectedModel;
           }
         }
 
@@ -145,16 +146,33 @@ export class CodeMateApiClient {
             const refreshed = await AuthService.refreshTokens();
             if (refreshed) {
               headers['Authorization'] = `Bearer ${refreshed.access_token}`;
-              const retryConfig: RequestInit = {
-                ...options,
-                signal: controller.signal,
-                headers,
-              };
-              response = await fetch(url, retryConfig);
+              // Create fresh AbortController — original may already be aborted by timeout
+              const retryController = new AbortController();
+              const retryTimeout = setTimeout(() => retryController.abort(), 15000);
+              // Propagate caller's cancellation signal to retry too
+              if (options.signal) {
+                options.signal.addEventListener('abort', () => retryController.abort(), { once: true });
+              }
+              try {
+                response = await fetch(url, {
+                  ...options,
+                  signal: retryController.signal,
+                  headers,
+                });
+              } finally {
+                clearTimeout(retryTimeout);
+              }
             } else {
               await AuthService.clearTokens();
             }
           }
+
+          const metaProvider = response.headers.get('x-fastac-provider') || undefined;
+          const metaModel = response.headers.get('x-fastac-model') || undefined;
+          const metaFallbackUsed = response.headers.get('x-fastac-fallback-used') === 'true';
+          const metaLatency = response.headers.get('x-fastac-latency');
+          const latencyMs = metaLatency ? parseInt(metaLatency, 10) : undefined;
+          const errorCategory = response.headers.get('x-fastac-error-category') || undefined;
 
           if (!response.ok) {
             let errorData: BackendErrorDTO | null = null;
@@ -165,7 +183,7 @@ export class CodeMateApiClient {
             }
 
             const detail = errorData?.detail || `HTTP ${response.status}: ${response.statusText}`;
-            const errorCode = errorData?.error_code || `HTTP_${response.status}`;
+            const errorCode = errorCategory || errorData?.error_code || `HTTP_${response.status}`;
 
             // Parse Retry-After header (in seconds) if present
             let retryAfterSec: number | undefined;
@@ -182,7 +200,7 @@ export class CodeMateApiClient {
                   : typeof (errorData?.detail as any)?.detail === 'string'
                   ? (errorData?.detail as any).detail
                   : 'Daily quota limit reached. Please wait or upgrade your plan.';
-              throw new CodeMateAPIError(
+              throw new FastACAPIError(
                 quotaMsg,
                 errorCode || 'RATE_LIMITED',
                 429,
@@ -190,28 +208,110 @@ export class CodeMateApiClient {
               );
             }
 
-            throw new CodeMateAPIError(detail, errorCode, response.status, retryAfterSec);
+            throw new FastACAPIError(detail, errorCode, response.status, retryAfterSec);
           }
 
           const data = (await response.json()) as T;
+
+          // Attach telemetry metadata if data is an object
+          if (data && typeof data === 'object') {
+            (data as any)._meta = {
+              provider: metaProvider,
+              model: metaModel,
+              fallbackUsed: metaFallbackUsed,
+              latencyMs,
+            };
+          }
+
+          // Update persistent live engine health status
+          if (metaProvider && metaModel) {
+            StorageService.setEngineStatus({
+              provider: metaProvider,
+              model: metaModel,
+              latencyMs,
+              fallbackUsed: metaFallbackUsed,
+              timestamp: Date.now(),
+            }).catch(() => {});
+          }
+
+          // Auto-record successful operation in local activity log
+          if (action) {
+            const title = context?.problemTitle || 'Current Problem';
+            const lang = context?.language || 'C++';
+
+            const actionMap: Record<string, 'GENERATE' | 'OPTIMIZE' | 'FIX_CODE' | 'EXPLAIN' | 'ANALYZE'> = {
+              GENERATE: 'GENERATE',
+              OPTIMIZE: 'OPTIMIZE',
+              FIX: 'FIX_CODE',
+              EXPLAIN: 'EXPLAIN',
+              ANALYZE: 'ANALYZE',
+            };
+
+            const mappedAction = actionMap[action];
+            if (mappedAction) {
+              StorageService.logActivity({
+                action: mappedAction,
+                problemTitle: title,
+                language: lang,
+                status: 'SUCCESS',
+                modelUsed: metaModel,
+                providerUsed: metaProvider,
+                latencyMs,
+                fallbackTriggered: metaFallbackUsed,
+                details: metaFallbackUsed
+                  ? `Recovered via ${metaProvider || 'fallback'}`
+                  : `Completed in ${latencyMs ? (latencyMs / 1000).toFixed(1) + 's' : 'standard time'}`,
+              }).catch(() => {});
+            }
+          }
+
           return { status: response.status, data };
         } catch (err) {
           clearTimeout(timeoutId);
 
-          if (err instanceof CodeMateAPIError) {
+          // Auto-record failed operation in local activity log
+          if (action && !(err instanceof DOMException && err.name === 'AbortError')) {
+            const title = context?.problemTitle || 'Current Problem';
+            const lang = context?.language || 'C++';
+
+            const actionMap: Record<string, 'GENERATE' | 'OPTIMIZE' | 'FIX_CODE' | 'EXPLAIN' | 'ANALYZE'> = {
+              GENERATE: 'GENERATE',
+              OPTIMIZE: 'OPTIMIZE',
+              FIX: 'FIX_CODE',
+              EXPLAIN: 'EXPLAIN',
+              ANALYZE: 'ANALYZE',
+            };
+
+            const mappedAction = actionMap[action];
+            if (mappedAction) {
+              const errorMsg = err instanceof Error ? err.message : String(err);
+              const cat = (err as any)?.errorCode || 'SERVER_ERROR';
+              StorageService.logActivity({
+                action: mappedAction,
+                problemTitle: title,
+                language: lang,
+                status: 'ERROR',
+                errorCategory: cat,
+                errorMessage: errorMsg,
+                details: errorMsg.slice(0, 100),
+              }).catch(() => {});
+            }
+          }
+
+          if (err instanceof FastACAPIError) {
             throw err;
           }
 
           if (err instanceof DOMException && err.name === 'AbortError') {
-            throw new CodeMateAPIError(
+            throw new FastACAPIError(
               'Request timed out. Please check your connection and try again.',
               'GATEWAY_TIMEOUT',
               504
             );
           }
 
-          throw new CodeMateAPIError(
-            'Unable to connect to CodeMate AI services. Please verify your connection or ensure the service is running.',
+          throw new FastACAPIError(
+            'Unable to connect to FastAC services. Please verify your connection or ensure the service is running.',
             'NETWORK_OFFLINE',
             503
           );
@@ -259,7 +359,8 @@ export class CodeMateApiClient {
       },
       2,
       providerOverride,
-      'ANALYZE'
+      'ANALYZE',
+      { problemTitle: problem.title, language: problem.selected_language }
     );
   }
 
@@ -278,7 +379,8 @@ export class CodeMateApiClient {
       },
       2,
       providerOverride,
-      'EXPLAIN'
+      'EXPLAIN',
+      { problemTitle: problem.title, language: problem.selected_language }
     );
   }
 
@@ -299,7 +401,8 @@ export class CodeMateApiClient {
       },
       2,
       providerOverride,
-      'GENERATE'
+      'GENERATE',
+      { problemTitle: problem.title, language: problem.selected_language }
     );
   }
 
@@ -320,7 +423,8 @@ export class CodeMateApiClient {
       },
       2,
       providerOverride,
-      'OPTIMIZE'
+      'OPTIMIZE',
+      { problemTitle: request.problem?.title, language: request.current_language }
     );
   }
 
@@ -339,7 +443,8 @@ export class CodeMateApiClient {
       },
       2,
       providerOverride,
-      'FIX'
+      'FIX',
+      { problemTitle: request.problem?.title, language: request.selected_language }
     );
   }
 
@@ -354,26 +459,26 @@ export class CodeMateApiClient {
 // Modular Service Exports:
 export const ProblemService = {
   analyze: (problem: ProblemRequestDTO, provider?: string) =>
-    CodeMateApiClient.analyzeProblem(problem, provider),
+    FastACApiClient.analyzeProblem(problem, provider),
   explain: (problem: ProblemRequestDTO, provider?: string) =>
-    CodeMateApiClient.explainProblem(problem, provider),
+    FastACApiClient.explainProblem(problem, provider),
 };
 
 export const SolutionService = {
   generate: (problem: ProblemRequestDTO, provider?: string, signal?: AbortSignal) =>
-    CodeMateApiClient.generateSolution(problem, provider, signal),
+    FastACApiClient.generateSolution(problem, provider, signal),
   optimize: (request: OptimizationRequestDTO, provider?: string, signal?: AbortSignal) =>
-    CodeMateApiClient.optimizeSolution(request, provider, signal),
+    FastACApiClient.optimizeSolution(request, provider, signal),
   fix: (request: SolutionFixRequestDTO, provider?: string) =>
-    CodeMateApiClient.diagnoseAndFixSolution(request, provider),
+    FastACApiClient.diagnoseAndFixSolution(request, provider),
 };
 
 export const AISystemService = {
-  getHealth: () => CodeMateApiClient.getBackendHealth(),
-  getReadiness: () => CodeMateApiClient.getBackendReadiness(),
-  getStatus: (provider?: string, model?: string) => CodeMateApiClient.getAIStatus(provider, model),
-  setBaseUrl: (url: string) => CodeMateApiClient.setBaseUrl(url),
-  getBaseUrl: () => CodeMateApiClient.getBaseUrl(),
-  getWebPortalUrl: () => CodeMateApiClient.getWebPortalUrl(),
-  setWebPortalUrl: (url: string) => CodeMateApiClient.setWebPortalUrl(url),
+  getHealth: () => FastACApiClient.getBackendHealth(),
+  getReadiness: () => FastACApiClient.getBackendReadiness(),
+  getStatus: (provider?: string, model?: string) => FastACApiClient.getAIStatus(provider, model),
+  setBaseUrl: (url: string) => FastACApiClient.setBaseUrl(url),
+  getBaseUrl: () => FastACApiClient.getBaseUrl(),
+  getWebPortalUrl: () => FastACApiClient.getWebPortalUrl(),
+  setWebPortalUrl: (url: string) => FastACApiClient.setWebPortalUrl(url),
 };

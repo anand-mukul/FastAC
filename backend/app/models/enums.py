@@ -1,5 +1,5 @@
 """
-CodeMate AI — Database & Domain Enums
+FastAC — Database & Domain Enums
 Defines strongly-typed enumerations for user roles, account statuses,
 device states, subscription intervals, and payment lifecycles in UPPERCASE.
 """

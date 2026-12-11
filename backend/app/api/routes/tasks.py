@@ -1,13 +1,11 @@
 """
-CodeMate AI — Ephemeral Multi-File Tasks Router
+FastAC — Ephemeral Multi-File Tasks Router
 Provides API endpoints for task-scoped multi-step agent execution on CodeChef.
 """
 
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
 from app.models.user import User
 from app.schemas.ephemeral_task import (
     TaskInitRequest,
@@ -15,7 +13,6 @@ from app.schemas.ephemeral_task import (
     TaskStepRequest,
     TaskStepResponse,
     TaskCommitRequest,
-    TaskStatusResponse,
 )
 from app.services.entitlement_service import (
     get_current_user,
@@ -27,7 +24,9 @@ from app.services.entitlement_service import (
 from app.ai.provider import AIProvider
 from app.services.upstash_service import UpstashRedisService
 from app.services.ephemeral_task_service import EphemeralTaskService
-from app.core.logging import logger
+from app.core.logging import get_logger
+
+logger = get_logger("fastac.tasks")
 
 router = APIRouter(prefix="/tasks", tags=["Ephemeral Multi-File Tasks"])
 
@@ -77,7 +76,7 @@ async def init_task(
         ttl_seconds=900,
     )
 
-    logger.info(f"[Tasks] Initialized task {task_id} for user {user.email} ({len(dependency_order)} files)")
+    logger.info("Initialized task %s for user %s (%d files in dependency order)", task_id, user.email, len(dependency_order))
 
     return TaskInitResponse(
         task_id=task_id,
@@ -160,6 +159,12 @@ async def commit_task_step(
             detail="Task session has expired. Unable to commit step.",
         )
 
+    if task_state.get("user_id") != user.id and (user.role or "").upper() != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Unauthorized access to isolated task execution context.",
+        )
+
     updated = await UpstashRedisService.commit_step(
         task_id=task_id,
         step_index=payload.step_index,
@@ -185,6 +190,12 @@ async def terminate_task(
     """
     Terminates task execution and immediately purges all ephemeral working memory.
     """
+    task_state = await UpstashRedisService.get_task_state(task_id)
+    if task_state and task_state.get("user_id") != user.id and (user.role or "").upper() != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Unauthorized access to isolated task execution context.",
+        )
     purged = await UpstashRedisService.purge_task(task_id)
     return {"success": purged, "task_id": task_id, "message": "Ephemeral working memory successfully discarded."}
 

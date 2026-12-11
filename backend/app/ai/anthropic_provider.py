@@ -1,5 +1,5 @@
 """
-CodeMate AI — Anthropic (Claude) AI Provider Implementation
+FastAC — Anthropic (Claude) AI Provider Implementation
 Integrates with Anthropic Messages API.
 Reference: https://platform.claude.com/docs/en/home
 """

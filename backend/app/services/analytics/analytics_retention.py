@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Analytics Retention & Data Pruning Service
+FastAC — Phase 8 Analytics Retention & Data Pruning Service
 Enforces data minimization by purging granular events older than 90 days.
 """
 

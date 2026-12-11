@@ -1,5 +1,5 @@
 """
-CodeMate AI — Promotional Codes & Access Grant Schemas
+FastAC — Promotional Codes & Access Grant Schemas
 Provides validation, redemption, and admin governance schemas for coupon management.
 """
 

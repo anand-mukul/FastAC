@@ -22,7 +22,7 @@ export class ExtensionMessagingService {
       }
       return null;
     } catch (err) {
-      console.warn('[CodeMate AI] getActiveTab error:', err);
+      console.warn('[FastAC] getActiveTab error:', err);
       return null;
     }
   }

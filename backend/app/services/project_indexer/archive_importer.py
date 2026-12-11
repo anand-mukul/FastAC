@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 7 Secure Archive Importer
+FastAC — Phase 7 Secure Archive Importer
 Extracts and validates uploaded ZIP project archives with protections against
 ZIP bombs, path traversal, symlink attacks, and oversized payloads.
 """

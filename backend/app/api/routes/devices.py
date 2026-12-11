@@ -1,10 +1,10 @@
 """
-CodeMate AI — Device Management Endpoints (Layer 1)
+FastAC — Device Management Endpoints (Layer 1)
 Allows registration, listing, renaming, and revocation of browser installation identifiers.
 """
 
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db

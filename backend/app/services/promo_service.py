@@ -1,18 +1,18 @@
 """
-CodeMate AI — Promotional Codes & Access Grant Service
+FastAC — Promotional Codes & Access Grant Service
 Production database-backed promo code validation, redemption abuse protection,
 and full administrative CRUD coupon governance.
 """
 
-from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
+from datetime import timedelta
+from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy import select, and_, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utc_now, ensure_utc
 from app.models.user import User
-from app.models.subscription import Plan, Subscription, PromoCode, PromoRedemption
+from app.models.subscription import Plan, PromoCode, PromoRedemption
 from app.models.admin import AdminAuditLog
 from app.models.enums import SubscriptionStatus, PlanTier
 from app.schemas.promo import (

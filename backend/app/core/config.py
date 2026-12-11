@@ -1,9 +1,11 @@
 """
-CodeMate AI — Core Configuration Management
+FastAC — Core Configuration Management
 Loads configuration from environment variables and .env file using Pydantic Settings.
 """
 
-from typing import Any, List, Optional
+import os
+import urllib.parse
+from typing import List, Optional
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,10 +18,11 @@ class Settings(BaseSettings):
     )
 
     # Service Info
-    SERVICE_NAME: str = "CodeMate AI Backend"
+    SERVICE_NAME: str = "FastAC Backend"
     SERVICE_VERSION: str = "1.0.0"
     ENVIRONMENT: str = Field(default="development", description="Runtime environment (development, test, production)")
     LOG_LEVEL: str = Field(default="INFO", description="Logging level")
+    LOG_FORMAT: str = Field(default="auto", description="Logging format: 'auto' (json in production, console in dev), 'console', or 'json'")
 
     # Server Bindings
     BACKEND_HOST: str = Field(default="127.0.0.1", description="Server bind host")
@@ -31,7 +34,7 @@ class Settings(BaseSettings):
 
     # Security & CORS
     ALLOWED_ORIGINS: str = Field(
-        default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,chrome-extension://*",
+        default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,chrome-extension://*,https://fastac.dev,https://app.fastac.dev,https://fastac.in",
         description="Comma-separated allowed CORS origins",
     )
     FRONTEND_URL: str = Field(
@@ -64,6 +67,20 @@ class Settings(BaseSettings):
     DEEPSEEK_API_KEY: Optional[str] = Field(default=None, description="DeepSeek API Key")
     DEEPSEEK_MODEL: Optional[str] = Field(default="deepseek-flash", description="DeepSeek model (deepseek-flash, deepseek-v4-pro)")
     DEEPSEEK_BASE_URL: Optional[str] = Field(default="https://api.deepseek.com", description="DeepSeek Base URL")
+    DEEPSEEK_DISABLE_THINKING: bool = Field(
+        default=True,
+        description="Whether to disable DeepSeek-V4.1-Flash reasoning thinking scratchpad for rapid CP code generation"
+    )
+    DEEPSEEK_EFFORT: Optional[str] = Field(
+        default="low",
+        description="Reasoning effort level: 'low', 'high', 'max'"
+    )
+    DEEPSEEK_MAX_TOKENS: int = Field(
+        default=8192,
+        ge=512,
+        le=16384,
+        description="Max output tokens for DeepSeek completions"
+    )
     XAI_API_KEY: Optional[str] = Field(default=None, description="xAI Grok API Key")
     XAI_MODEL: Optional[str] = Field(default="grok-2", description="Grok model")
     XAI_BASE_URL: Optional[str] = Field(default="https://api.x.ai/v1", description="xAI Base URL")
@@ -72,14 +89,18 @@ class Settings(BaseSettings):
     AI_TIMEOUT_SECONDS: float = Field(default=60.0, ge=5.0, le=120.0, description="HTTP request timeout in seconds")
     AI_MAX_RETRIES: int = Field(default=2, ge=0, le=5, description="Max retry attempts on transient network error")
 
-    # Phase 6: Persistence & Database (SQLite dev fallback, PostgreSQL in production)
+    # Persistence & Database (SQLite dev fallback, PostgreSQL in production)
     DATABASE_URL: str = Field(
-        default="sqlite+aiosqlite:///./codemate.db",
+        default="sqlite+aiosqlite:///./fastac.db",
         description="Async SQLAlchemy database connection URL"
     )
     SYNC_DATABASE_URL: str = Field(
-        default="sqlite:///./codemate.db",
+        default="sqlite:///./fastac.db",
         description="Sync database connection URL for Alembic migrations"
+    )
+    DIRECT_DATABASE_URL: Optional[str] = Field(
+        default=None,
+        description="Direct (non-pooled) PostgreSQL URL for Alembic DDL migrations"
     )
     DB_POOL_SIZE: int = Field(default=20, ge=5, le=100, description="PostgreSQL connection pool size")
     DB_MAX_OVERFLOW: int = Field(default=10, ge=0, le=50, description="PostgreSQL max overflow connections")
@@ -107,40 +128,70 @@ class Settings(BaseSettings):
             return url.replace("redis://", "rediss://", 1)
         return url
 
+    @staticmethod
+    def _normalize_async_url(raw_url: str, *, prefer_pooler: bool = True, keep_direct_host: bool = False) -> str:
+        """Normalizes database URLs into asyncpg/aiosqlite format and strips incompatible libpq TLS params."""
+        url = (raw_url or "").strip()
+        if url.startswith("sqlite:///") and "+aiosqlite" not in url:
+            return url.replace("sqlite:///", "sqlite+aiosqlite:///", 1)
+        if url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+        elif (
+            url.startswith("postgresql://")
+            and not url.startswith("postgresql+asyncpg://")
+            and not url.startswith("postgresql+psycopg://")
+        ):
+            url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        elif url.startswith("postgresql+psycopg://"):
+            url = url.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
+
+        if "neon.tech" in url and not keep_direct_host:
+            if prefer_pooler and "-pooler" not in url:
+                url = url.replace(".neon.tech", "-pooler.neon.tech", 1)
+            elif not prefer_pooler and "-pooler." in url:
+                url = url.replace("-pooler.", ".", 1)
+
+        # asyncpg raises TypeError on libpq 'sslmode' / 'channel_binding' query params;
+        # SSLContext is supplied cleanly via engine connect_args in db/session.py and alembic/env.py.
+        if url.startswith("postgresql+asyncpg://") and "?" in url:
+            parsed = urllib.parse.urlsplit(url)
+            q_items = [
+                (k, v)
+                for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+                if k.lower() not in ("sslmode", "ssl", "channel_binding")
+            ]
+            url = urllib.parse.urlunsplit(
+                (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(q_items), parsed.fragment)
+            )
+        return url
+
     @property
     def async_database_url(self) -> str:
-        """Normalizes Render/Heroku/Neon postgres:// URLs to SQLAlchemy asyncpg format."""
-        url = (self.DATABASE_URL or "").strip()
-        if url.startswith("postgres://"):
-            return url.replace("postgres://", "postgresql+asyncpg://", 1)
-        if url.startswith("postgresql://") and not url.startswith("postgresql+asyncpg://"):
-            return url.replace("postgresql://", "postgresql+asyncpg://", 1)
-        return url
+        """Normalizes postgres:// URLs to SQLAlchemy asyncpg format and prepares Neon TLS cleanly."""
+        return self._normalize_async_url(self.DATABASE_URL, prefer_pooler=True)
 
     @property
-    def sync_database_url(self) -> str:
-        """Provides standard sync database URL for Alembic migrations and scripts."""
-        if self.SYNC_DATABASE_URL and self.SYNC_DATABASE_URL != "sqlite:///./codemate.db":
-            url = self.SYNC_DATABASE_URL.strip()
-            if url.startswith("postgres://"):
-                return url.replace("postgres://", "postgresql://", 1)
-            if "+asyncpg" in url:
-                return url.replace("+asyncpg", "")
-            return url
-        url = self.async_database_url
-        if "+asyncpg" in url:
-            return url.replace("+asyncpg", "")
-        if "+aiosqlite" in url:
-            return url.replace("+aiosqlite", "")
-        return url
+    def alembic_database_url(self) -> str:
+        """Provides async-driver URL for Alembic migrations without requiring sync psycopg binaries."""
+        override = (os.getenv("ALEMBIC_DATABASE_URL") or "").strip()
+        if override:
+            return self._normalize_async_url(override, prefer_pooler=False, keep_direct_host=True)
+        if self.ENVIRONMENT == "test" and "sqlite" in (self.DATABASE_URL or "").lower():
+            return self._normalize_async_url(self.DATABASE_URL, prefer_pooler=False)
+        direct = (self.DIRECT_DATABASE_URL or "").strip()
+        if direct:
+            return self._normalize_async_url(direct, prefer_pooler=False, keep_direct_host=True)
+        if self.SYNC_DATABASE_URL and self.SYNC_DATABASE_URL != "sqlite:///./fastac.db":
+            return self._normalize_async_url(self.SYNC_DATABASE_URL, prefer_pooler=False)
+        return self._normalize_async_url(self.DATABASE_URL or "sqlite+aiosqlite:///./fastac.db", prefer_pooler=False)
 
-    # Phase 6: Authentication & JWT Security
+    # Authentication & JWT Security
     JWT_SECRET_KEY: str = Field(
-        default="codemate-phase6-super-secret-jwt-key-change-in-production-min32chars",
+        default="fastac-phase6-super-secret-jwt-key-change-in-production-min32chars",
         description="Secret key used for signing JWT access and refresh tokens"
     )
     JWT_ALGORITHM: str = Field(default="HS256", description="JWT signing algorithm")
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=10080, description="Access token expiration in minutes (7 days default)")
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=15, description="Access token expiration in minutes (15m default)")
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30, description="Refresh token expiration in days")
     EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS: int = Field(default=24, description="Email verification expiration")
     PASSWORD_RESET_TOKEN_EXPIRE_HOURS: int = Field(default=1, description="Password reset token expiration")
@@ -155,12 +206,12 @@ class Settings(BaseSettings):
         description="Google OAuth 2.0 Client Secret (optional for frontend token verification)"
     )
 
-    # Phase 6: Razorpay Integration
-    RAZORPAY_KEY_ID: str = Field(default="rzp_test_codemate_sandbox_id", description="Razorpay Public Key ID")
-    RAZORPAY_KEY_SECRET: str = Field(default="rzp_test_codemate_dummy_secret", description="Razorpay Secret Key")
+    # Razorpay Integration
+    RAZORPAY_KEY_ID: str = Field(default="rzp_test_fastac_sandbox_id", description="Razorpay Public Key ID")
+    RAZORPAY_KEY_SECRET: str = Field(default="rzp_test_fastac_dummy_secret", description="Razorpay Secret Key")
     RAZORPAY_WEBHOOK_SECRET: str = Field(default="rzp_webhook_secret_dummy_12345", description="Razorpay Webhook Secret")
 
-    # Phase 6: Email Notification Service (Resend SMTP / Mock)
+    # Email Notification Service (Resend SMTP / Mock)
     EMAIL_PROVIDER: str = Field(default="mock", description="Email delivery provider: 'mock', 'smtp', 'resend'")
     SMTP_HOST: Optional[str] = Field(default="smtp.resend.com", description="SMTP host (smtp.resend.com for Resend)")
     SMTP_PORT: Optional[int] = Field(default=465, description="SMTP port (465 SSL, 587 STARTTLS)")
@@ -186,27 +237,22 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def resolve_provider_credentials(self) -> "Settings":
-        provider = self.AI_PROVIDER.lower().strip()
-        if not self.AI_API_KEY:
-            if provider == "deepseek" and self.DEEPSEEK_API_KEY:
-                self.AI_API_KEY = self.DEEPSEEK_API_KEY
-            elif provider == "gemini" and self.GEMINI_API_KEY:
-                self.AI_API_KEY = self.GEMINI_API_KEY
-            elif provider == "openai" and self.OPENAI_API_KEY:
-                self.AI_API_KEY = self.OPENAI_API_KEY
-            elif self.DEEPSEEK_API_KEY:
-                self.AI_API_KEY = self.DEEPSEEK_API_KEY
-            elif self.GEMINI_API_KEY:
-                self.AI_API_KEY = self.GEMINI_API_KEY
-            elif self.OPENAI_API_KEY:
-                self.AI_API_KEY = self.OPENAI_API_KEY
+        env = self.ENVIRONMENT.lower().strip()
+        if env == "production":
+            default_secret = "fastac-phase6-super-secret-jwt-key-change-in-production-min32chars"
+            if not self.JWT_SECRET_KEY or self.JWT_SECRET_KEY == default_secret or len(self.JWT_SECRET_KEY) < 32:
+                raise ValueError("JWT_SECRET_KEY must be set to a strong 32+ character secret in production.")
 
+        provider = self.AI_PROVIDER.lower().strip()
+        # Keep each provider's API key isolated; only map AI_MODEL when explicitly unset
         if provider == "deepseek" and self.DEEPSEEK_MODEL:
             self.AI_MODEL = self.DEEPSEEK_MODEL
         elif provider == "gemini" and self.GEMINI_MODEL:
             self.AI_MODEL = self.GEMINI_MODEL
         elif provider == "openai" and self.OPENAI_MODEL:
             self.AI_MODEL = self.OPENAI_MODEL
+        elif provider == "openrouter" and self.OPENROUTER_MODEL:
+            self.AI_MODEL = self.OPENROUTER_MODEL
 
         # Resolve Upstash REST configuration from REDIS_URL if not explicitly set
         if self.REDIS_URL:

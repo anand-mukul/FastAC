@@ -1,11 +1,10 @@
 """
-CodeMate AI — Analytics Package
+FastAC — Analytics Package
 """
 
 from app.services.analytics.event_schema import (
     AnalyticsBatchRequest,
     AnalyticsEventDTO,
-    AnalyticsOverviewResponse,
     AnalyticsPreferenceDTO,
 )
 from app.services.analytics.event_validator import EventValidator
@@ -18,7 +17,6 @@ __all__ = [
     "AnalyticsEventDTO",
     "AnalyticsBatchRequest",
     "AnalyticsPreferenceDTO",
-    "AnalyticsOverviewResponse",
     "EventValidator",
     "EventCollector",
     "EventAggregator",

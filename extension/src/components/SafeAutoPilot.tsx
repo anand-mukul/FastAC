@@ -10,7 +10,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { ProblemContext } from '../types/problem';
-import { SolutionService, CodeMateApiClient } from '../services/api';
+import { SolutionService, FastACApiClient } from '../services/api';
 import { ExtensionMessagingService } from '../services/extension-messaging';
 import { normalizeLanguage } from '../utils/language';
 import { MultiFileProjectOrchestrator } from '../services/multi-file-graph';
@@ -220,10 +220,13 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
 
     // Check editor output
     const testStatus = await ExtensionMessagingService.getRunStatus();
-    const passed = testStatus?.data?.status === 'SUCCESS' || testStatus?.data?.status === 'PASSED' || !testStatus?.data?.details;
+    const rawStatus = testStatus?.data?.status;
+    const passed = rawStatus === 'SUCCESS' || rawStatus === 'PASSED';
+    const hasStatus = rawStatus !== undefined && rawStatus !== null;
+    const shouldTryFix = !passed && hasStatus && currentAttempt < 2;
     const failureDetail = testStatus?.data?.details || '';
 
-    if (!passed && currentAttempt < 2) {
+    if (shouldTryFix) {
       // FIX STEP
       setCurrentStep('FIXING');
       setFixAttempts(currentAttempt + 1);
@@ -231,20 +234,26 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
       addLog(`Diagnosing error: ${failureDetail.slice(0, 50)}...`);
 
       try {
-        const fixRes = await CodeMateApiClient.request<{ fixed_code: string; diagnosis: string }>(
+        const normalizedLang = normalizeLanguage(selectedLanguage);
+        const fixRes = await FastACApiClient.request<{ fixed_code: string; explanation?: string }>(
           '/api/solution/fix',
           {
             method: 'POST',
             body: JSON.stringify({
-              problem_statement: problemContext?.problemStatement || '',
+              problem: {
+                title: problemContext?.problemTitle || 'Auto-Pilot Problem',
+                problem_statement: problemContext?.problemStatement || 'Fix failing solution.',
+                starter_code: currentSolutionCode,
+                selected_language: normalizedLang,
+              },
+              selected_language: normalizedLang,
               current_code: currentSolutionCode,
-              error_output: failureDetail,
-              selected_language: normalizeLanguage(selectedLanguage),
+              error_message: failureDetail || 'Compilation or test failure',
             }),
           },
           1,
           providerOverride,
-          'GENERATE'
+          'FIX'
         );
 
         if (fixRes?.fixed_code) {

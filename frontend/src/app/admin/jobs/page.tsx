@@ -2,14 +2,7 @@
 
 import * as React from "react";
 import { ColumnDef } from "@tanstack/react-table";
-import {
-  Clock,
-  RefreshCw,
-  CheckCircle2,
-  Play,
-  Activity,
-  Layers,
-} from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
@@ -36,7 +29,7 @@ export default function AdminJobsPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchJobs();
+    void Promise.resolve().then(() => fetchJobs());
   }, [fetchJobs]);
 
   const columns: ColumnDef<AdminBackgroundJob>[] = [
@@ -131,7 +124,7 @@ export default function AdminJobsPage() {
         searchKey="name"
         searchPlaceholder="Filter jobs by name..."
         isLoading={loading}
-        exportFilename="codemate_background_jobs.csv"
+        exportFilename="fastac_background_jobs.csv"
       />
     </div>
   );

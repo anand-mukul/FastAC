@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Analytics Event Collector
+FastAC — Phase 8 Analytics Event Collector
 Asynchronously records validated client and server telemetry events respecting opt-out rules.
 """
 
@@ -90,6 +90,13 @@ class EventCollector:
         model_identifier: Optional[str] = None,
         plan_identifier: Optional[str] = None,
         request_id: Optional[str] = None,
+        provider: Optional[str] = None,
+        prompt_tokens: Optional[int] = None,
+        completion_tokens: Optional[int] = None,
+        cost_usd: Optional[float] = None,
+        error_type: Optional[str] = None,
+        error_message: Optional[str] = None,
+        cascade_trail_json: Optional[str] = None,
     ) -> Optional[AnalyticsEvent]:
         """
         Direct server-side event recording (trusted source).
@@ -122,6 +129,13 @@ class EventCollector:
             model_identifier=model_identifier,
             plan_identifier=plan_identifier,
             request_id=request_id,
+            provider=provider,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cost_usd=cost_usd,
+            error_type=error_type,
+            error_message=error_message,
+            cascade_trail_json=cascade_trail_json,
             created_at=utc_now(),
         )
         db.add(record)

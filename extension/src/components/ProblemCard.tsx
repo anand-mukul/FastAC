@@ -34,20 +34,57 @@ export const ProblemCard: React.FC<ProblemCardProps> = ({
     ? problem.platform.charAt(0).toUpperCase() + problem.platform.slice(1).toLowerCase()
     : 'CodeChef';
 
+  const isGeneric = (title?: string | null) => {
+    if (!title) return true;
+    const lower = title.trim().toLowerCase();
+    return (
+      // Code-OSS / VS Code titlebar artifacts
+      lower.includes('code - oss') ||
+      lower.includes('workspace') ||
+      lower.includes('terminal') ||
+      lower.includes('fileedit') ||
+      lower.includes('selectionview') ||
+      // Course syllabus accordion modules
+      lower.startsWith('experiment ') ||
+      lower.startsWith('practice experiment ') ||
+      // Generic tab & platform labels
+      lower === 'statement' ||
+      lower === 'submissions' ||
+      lower === 'submission' ||
+      lower === 'help' ||
+      lower === 'tests' ||
+      lower === 'test' ||
+      lower === 'overview' ||
+      lower === 'instructions' ||
+      lower === 'description' ||
+      lower === 'practice' ||
+      lower === 'problem' ||
+      lower === 'codechef problem' ||
+      lower.startsWith('statement')
+    );
+  };
+
+  const rawTitle = problem.problemTitle?.trim();
+  const displayTitle: string = (!isGeneric(rawTitle) && rawTitle)
+    ? rawTitle
+    : (problem.problemCode || 'Practice Problem');
+
+  const showCodeInSub = !!(problem.problemCode && problem.problemCode.toLowerCase() !== displayTitle.toLowerCase());
+
   return (
     <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 flex flex-col gap-1.5 shadow-xs">
       <div className="flex items-start gap-2 min-w-0">
         <div className="p-1 rounded bg-slate-800 text-slate-400 shrink-0 mt-0.5">
           <FileCode className="w-3.5 h-3.5 text-indigo-400" />
         </div>
-        <h2 className="text-xs font-semibold text-white tracking-tight line-clamp-2 leading-snug">
-          {problem.problemTitle || problem.problemCode || 'Practice Problem'}
+        <h2 className="text-xs font-semibold text-white tracking-tight line-clamp-2 leading-snug" title={displayTitle}>
+          {displayTitle}
         </h2>
       </div>
 
       <div className="flex items-center gap-1.5 text-[11px] text-slate-400 pl-7">
-        {problem.problemCode && <span className="font-mono text-slate-300">{problem.problemCode}</span>}
-        {problem.problemCode && <span className="text-slate-600">•</span>}
+        {showCodeInSub && <span className="font-mono text-slate-300">{problem.problemCode}</span>}
+        {showCodeInSub && <span className="text-slate-600">•</span>}
         <span>{platformName}</span>
         <span className="text-slate-600">•</span>
         <div className="flex items-center gap-1">

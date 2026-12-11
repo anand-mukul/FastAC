@@ -1,5 +1,5 @@
 """
-CodeMate AI — User Device Model (Layer 1 Device Registration)
+FastAC — User Device Model (Layer 1 Device Registration)
 Tracks registered browser installations via secure random installation IDs.
 """
 

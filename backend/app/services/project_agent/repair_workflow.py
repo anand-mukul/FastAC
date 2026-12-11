@@ -1,11 +1,14 @@
 """
-CodeMate AI — Phase 7 Run, Analyze, Diagnose & Targeted Repair Workflow
+FastAC — Phase 7 Run, Analyze, Diagnose & Targeted Repair Workflow
 Parses compiler / test failure output, diagnoses root cause, and generates targeted minimal fixes.
 """
 
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
+from app.core.logging import get_logger
 from app.services.project_agent.patch_engine import PatchEngine
+
+logger = get_logger("fastac.project.repair")
 
 
 MAX_REPAIR_ATTEMPTS = 3
@@ -117,6 +120,76 @@ class RepairWorkflow:
             "diff_content": diff,
             "new_content": modified_content,
         }
+
+    @classmethod
+    async def generate_targeted_fix_async(
+        cls,
+        diagnostic: Dict,
+        file_content: str,
+        attempt_number: int = 1,
+        provider=None,
+        db=None,
+        user_id: Optional[str] = None,
+        request=None,
+        response=None,
+    ) -> Dict:
+        """
+        Synthesizes a targeted repair patch, using deterministic heuristics first and
+        escalating to AIGateway when an unrecognized compiler or runtime error requires synthesis.
+        """
+        heuristic = cls.generate_targeted_fix(diagnostic, file_content, attempt_number)
+        if heuristic.get("status") != "PROPOSED" or heuristic.get("new_content") != file_content:
+            return heuristic
+
+        from app.ai.provider_manager import ProviderManager
+        from app.services.ai_gateway.gateway import AIGateway
+
+        if provider is None:
+            try:
+                provider = ProviderManager.get_provider()
+            except Exception:
+                return heuristic
+
+        if getattr(provider, "provider_name", "") == "mock":
+            return heuristic
+
+        file_path = diagnostic.get("file_path", "")
+        err_msg = diagnostic.get("error_message", "")
+        line_num = diagnostic.get("line_number", 0)
+        prompt = (
+            f"Fix the following compiler/runtime diagnostic error in '{file_path}' (near line {line_num}).\n\n"
+            f"DIAGNOSTIC:\n{err_msg}\n\n"
+            f"CURRENT FILE CONTENT:\n```\n{file_content}\n```\n\n"
+            f"Return ONLY the complete corrected file inside triple backticks, changing only what is required to fix the error."
+        )
+        try:
+            raw = await AIGateway.execute_text(
+                prompt=prompt,
+                system_prompt="You are a build diagnostic repair agent. Return only the repaired complete file content inside markdown code fences.",
+                primary_provider=provider,
+                user_id=user_id,
+                request=request,
+                response=response,
+                db=db,
+                feature_name="project_intelligence",
+                event_name="code_debugged",
+            )
+            match = re.search(r"```(?:[a-zA-Z0-9_+-]*)\n(.*?)```", raw, re.DOTALL)
+            candidate = match.group(1).strip() if match else raw.strip()
+            if candidate and len(candidate) >= 15 and "Mock Explanation" not in candidate:
+                diff = PatchEngine.generate_unified_diff(file_content, candidate, file_path)
+                return {
+                    "status": "PROPOSED",
+                    "attempt": attempt_number,
+                    "file_path": file_path,
+                    "explanation": f"AI-synthesized targeted repair for: {err_msg}",
+                    "diff_content": diff,
+                    "new_content": candidate,
+                }
+        except Exception as err:
+            logger.warning("RepairWorkflow AI escalation failed for '%s': %s", file_path, err)
+
+        return heuristic
 
     @staticmethod
     def _categorize_error(msg: str) -> str:

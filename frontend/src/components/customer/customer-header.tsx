@@ -7,15 +7,13 @@ import {
   Menu,
   Moon,
   Sun,
-  Laptop,
-  Terminal,
-  ExternalLink,
-  ShieldCheck,
 } from "lucide-react";
+import { ChromeIcon } from "@/components/ui/icons";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/lib/auth-context";
+import { ExtensionModal } from "@/components/extension-modal";
 
 interface CustomerHeaderProps {
   onToggleSidebar?: () => void;
@@ -25,11 +23,11 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
   const { user } = useAuth();
-  const [mounted, setMounted] = React.useState(false);
-
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = React.useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
 
   const getBreadcrumb = () => {
     if (pathname === "/dashboard") return "Overview";
@@ -63,6 +61,10 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
         </Button>
 
         <nav className="flex items-center space-x-1.5 text-xs text-muted-foreground">
+          <Link href="/" className="hover:text-foreground transition-colors hidden sm:inline">
+            Home
+          </Link>
+          <span className="hidden sm:inline">/</span>
           <Link href="/dashboard" className="hover:text-foreground transition-colors">
             Portal
           </Link>
@@ -72,15 +74,13 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
       </div>
 
       <div className="flex items-center gap-2.5">
-        {/* Chrome Extension Shortcut */}
-        <Link
-          href="/dashboard/devices"
-          className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted transition-colors"
-        >
-          <Laptop className="size-3.5 text-primary" />
-          <span>Extension</span>
-          <span className="size-1.5 rounded-full bg-emerald-500" />
-        </Link>
+        {/* Chrome Extension Modal Trigger */}
+        <ExtensionModal>
+          <button className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted transition-colors cursor-pointer shadow-2xs">
+            <ChromeIcon className="size-3.5 text-amber-400" />
+            <span>CodeChef Extension</span>
+          </button>
+        </ExtensionModal>
 
         {/* Theme Toggle */}
         <Button
@@ -106,4 +106,3 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
     </header>
   );
 }
-

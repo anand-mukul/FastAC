@@ -1,10 +1,10 @@
 """
-CodeMate AI — Phase 7 Language & Framework Detector
+FastAC — Phase 7 Language & Framework Detector
 Detects programming languages, build systems, and framework conventions (Spring Boot, FastAPI, etc.).
 """
 
 import os
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 
 EXTENSION_LANGUAGE_MAP: Dict[str, str] = {

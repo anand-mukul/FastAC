@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Analytics Query Engine
+FastAC — Phase 8 Analytics Query Engine
 Provides aggregated, performant analytics queries for the internal admin dashboard.
 """
 
@@ -9,9 +9,9 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utc_now
-from app.models.analytics import AnalyticsDailyAggregate, AnalyticsEvent
+from app.models.analytics import AnalyticsEvent
 from app.models.project import Project, ProjectPatch
-from app.models.subscription import Plan, Subscription
+from app.models.subscription import Subscription
 from app.models.enums import SubscriptionStatus
 from app.models.user import User
 from app.services.pricing_registry import ModelPricingRegistry
@@ -19,12 +19,6 @@ from app.services.pricing_registry import ModelPricingRegistry
 
 class AnalyticsQueries:
     ESTIMATED_COST_PER_1K_TOKENS_USD: float = 0.0006  # Blended average across models
-
-    # Centralized model pricing registry integration
-    @classmethod
-    def calculate_token_cost(cls, provider: str, model_id: str, prompt_tokens: int, completion_tokens: int) -> float:
-        res = ModelPricingRegistry.calculate_cost(provider, model_id, prompt_tokens, completion_tokens)
-        return res["total_cost_usd"]
 
     @classmethod
     async def get_overview(cls, db: AsyncSession) -> Dict[str, Any]:
@@ -75,9 +69,9 @@ class AnalyticsQueries:
 
         return {
             "total_users": total_users,
-            "active_users_daily": max(dau, 1 if total_users > 0 else 0),
-            "active_users_weekly": max(wau, 1 if total_users > 0 else 0),
-            "active_users_monthly": max(mau, 1 if total_users > 0 else 0),
+            "active_users_daily": dau,
+            "active_users_weekly": wau,
+            "active_users_monthly": mau,
             "free_users": free_count if free_count > 0 else max(total_users - pro_count - prem_count, 0),
             "pro_users": pro_count,
             "premium_users": prem_count,
@@ -173,6 +167,198 @@ class AnalyticsQueries:
         }
 
     @classmethod
+    async def get_ai_errors_and_failures(
+        cls, db: AsyncSession, days: int = 7, limit: int = 50
+    ) -> Dict[str, Any]:
+        """
+        Calculates granular failure statistics, model error distributions,
+        fallback activation & recovery rates, and returns the recent incident feed.
+        """
+        cutoff = utc_now() - timedelta(days=days)
+
+        # 1. Total AI events in period
+        total_q = select(func.count(AnalyticsEvent.id)).where(
+            AnalyticsEvent.created_at >= cutoff,
+            AnalyticsEvent.event_name.in_([
+                "code_generated", "code_optimized", "code_debugged",
+                "code_explained", "code_analyzed", "ai_request_completed",
+                "ai_request_failed", "ai_model_failure"
+            ]),
+        )
+        total_calls = (await db.execute(total_q)).scalar_one() or 0
+
+        # 2. Failed calls
+        failed_q = select(func.count(AnalyticsEvent.id)).where(
+            AnalyticsEvent.created_at >= cutoff,
+            (AnalyticsEvent.success == False) | (AnalyticsEvent.event_name.in_(["ai_request_failed", "ai_model_failure"])),
+        )
+        failed_calls = (await db.execute(failed_q)).scalar_one() or 0
+
+        error_rate = round((failed_calls / total_calls * 100), 2) if total_calls > 0 else 0.0
+
+        # 3. Failures by model
+        failures_model_q = (
+            select(
+                AnalyticsEvent.model_identifier,
+                func.count(AnalyticsEvent.id).label("count"),
+            )
+            .where(
+                AnalyticsEvent.created_at >= cutoff,
+                (AnalyticsEvent.success == False) | (AnalyticsEvent.event_name == "ai_model_failure"),
+                AnalyticsEvent.model_identifier.isnot(None),
+            )
+            .group_by(AnalyticsEvent.model_identifier)
+            .order_by(func.count(AnalyticsEvent.id).desc())
+        )
+        failures_model_res = await db.execute(failures_model_q)
+        failures_by_model = {row.model_identifier: row.count for row in failures_model_res.all()}
+
+        # 4. Failures by category
+        failures_cat_q = (
+            select(
+                AnalyticsEvent.failure_category,
+                func.count(AnalyticsEvent.id).label("count"),
+            )
+            .where(
+                AnalyticsEvent.created_at >= cutoff,
+                AnalyticsEvent.failure_category.isnot(None),
+            )
+            .group_by(AnalyticsEvent.failure_category)
+            .order_by(func.count(AnalyticsEvent.id).desc())
+        )
+        failures_cat_res = await db.execute(failures_cat_q)
+        failures_by_category = {row.failure_category: row.count for row in failures_cat_res.all()}
+
+        # 5. Fallback stats
+        fb_total_q = select(func.count(AnalyticsEvent.id)).where(
+            AnalyticsEvent.created_at >= cutoff,
+            AnalyticsEvent.event_name == "ai_fallback_triggered",
+        )
+        total_fallbacks = (await db.execute(fb_total_q)).scalar_one() or 0
+
+        fb_rec_q = select(func.count(AnalyticsEvent.id)).where(
+            AnalyticsEvent.created_at >= cutoff,
+            AnalyticsEvent.event_name == "ai_fallback_triggered",
+            AnalyticsEvent.success == True,
+        )
+        recovered_fallbacks = (await db.execute(fb_rec_q)).scalar_one() or 0
+
+        fallback_recovery_rate = (
+            round((recovered_fallbacks / total_fallbacks * 100), 2)
+            if total_fallbacks > 0
+            else 100.0
+        )
+
+        # Primary failure attempts count
+        prim_fail_q = select(func.count(AnalyticsEvent.id)).where(
+            AnalyticsEvent.created_at >= cutoff,
+            AnalyticsEvent.event_name == "ai_model_failure",
+        )
+        primary_failures = (await db.execute(prim_fail_q)).scalar_one() or 0
+        primary_successes = max(0, total_calls - primary_failures)
+
+        # 6. Latency percentiles (P50, P90, P95, P99)
+        durations_q = (
+            select(AnalyticsEvent.duration_ms)
+            .where(AnalyticsEvent.created_at >= cutoff, AnalyticsEvent.duration_ms.isnot(None))
+            .order_by(AnalyticsEvent.duration_ms.asc())
+        )
+        durations = (await db.execute(durations_q)).scalars().all()
+        p50 = 0
+        p90 = 0
+        p95 = 0
+        p99 = 0
+        if durations:
+            n = len(durations)
+            p50 = durations[int(n * 0.50)]
+            p90 = durations[min(int(n * 0.90), n - 1)]
+            p95 = durations[min(int(n * 0.95), n - 1)]
+            p99 = durations[min(int(n * 0.99), n - 1)]
+
+        # Availability SLI against target 99.5%
+        availability_sli = round((1.0 - (failed_calls / total_calls)) * 100.0, 2) if total_calls > 0 else 100.0
+        target_slo = 99.5
+        error_budget_total = max(1.0, total_calls * 0.005)
+        error_budget_consumed = min(100.0, round((failed_calls / error_budget_total) * 100.0, 1)) if total_calls > 0 else 0.0
+        slo_status = "healthy" if error_budget_consumed < 60 else ("warning" if error_budget_consumed < 100 else "breached")
+
+        # 7. Recent incident feed with full OpenTelemetry cascade trails
+        incidents_q = (
+            select(AnalyticsEvent)
+            .where(
+                AnalyticsEvent.created_at >= cutoff,
+                (AnalyticsEvent.success == False) | (AnalyticsEvent.event_name.in_(["ai_model_failure", "ai_fallback_triggered"])),
+            )
+            .order_by(AnalyticsEvent.created_at.desc())
+            .limit(limit)
+        )
+        incidents_res = await db.execute(incidents_q)
+        incidents = incidents_res.scalars().all()
+
+        import json
+        incident_list = []
+        for ev in incidents:
+            parsed_trail = []
+            if ev.cascade_trail_json:
+                try:
+                    parsed_trail = json.loads(ev.cascade_trail_json)
+                except Exception:
+                    parsed_trail = []
+
+            incident_list.append({
+                "id": ev.id,
+                "timestamp": ev.created_at.isoformat(),
+                "event_name": ev.event_name,
+                "feature_name": ev.feature_name or "ai_task",
+                "model_identifier": ev.model_identifier or "unknown",
+                "provider": ev.provider or "unknown",
+                "failure_category": ev.failure_category or ("NONE" if ev.success else "UNKNOWN"),
+                "error_type": ev.error_type or ("unknown_error" if not ev.success else None),
+                "error_message": ev.error_message or "",
+                "duration_ms": ev.duration_ms,
+                "cost_usd": ev.cost_usd,
+                "success": ev.success,
+                "request_id": ev.request_id,
+                "user_id": (ev.user_id[:8] + "...") if ev.user_id else "Anonymous",
+                "cascade_trail": parsed_trail,
+            })
+
+        return {
+            "total_ai_calls": total_calls,
+            "failed_calls": failed_calls,
+            "error_rate_percent": error_rate,
+            "slo": {
+                "target_slo_percent": target_slo,
+                "availability_sli_percent": availability_sli,
+                "error_budget_consumed_percent": error_budget_consumed,
+                "status": slo_status,
+            },
+            "latencies": {
+                "p50_latency_ms": p50,
+                "p90_latency_ms": p90,
+                "p95_latency_ms": p95,
+                "p99_latency_ms": p99,
+            },
+            "cascade_funnel": {
+                "total_requests": total_calls,
+                "primary_successes": primary_successes,
+                "primary_failures": primary_failures,
+                "fallback_attempts": total_fallbacks,
+                "fallback_recovered": recovered_fallbacks,
+                "terminal_failures": failed_calls,
+                "recovery_rate_percent": fallback_recovery_rate,
+            },
+            "p50_latency_ms": p50,
+            "p95_latency_ms": p95,
+            "failures_by_model": failures_by_model,
+            "failures_by_category": failures_by_category,
+            "total_fallbacks": total_fallbacks,
+            "recovered_fallbacks": recovered_fallbacks,
+            "fallback_recovery_rate_percent": fallback_recovery_rate,
+            "recent_incidents": incident_list,
+        }
+
+    @classmethod
     async def get_project_intelligence_metrics(cls, db: AsyncSession) -> Dict[str, Any]:
         """Measures project indexing volume and patch outcomes."""
         total_projects = (await db.execute(select(func.count(Project.id)))).scalar_one() or 0
@@ -206,32 +392,38 @@ class AnalyticsQueries:
         feature_costs: Dict[str, float] = {}
         provider_costs: Dict[str, float] = {}
         model_costs: Dict[str, float] = {}
+        daily_costs: Dict[str, float] = {}
         total_requests = len(events)
         successful_requests = 0
         failed_requests = 0
 
         for ev in events:
             m = ev.model_identifier or "deepseek-flash"
-            # Infer provider from model name if possible
-            if "deepseek" in m.lower():
+            if ev.provider:
+                p = ev.provider.lower().strip()
+            elif "deepseek" in m.lower():
                 p = "deepseek"
             elif "gemini" in m.lower():
                 p = "gemini"
+            elif "gpt" in m.lower() or m.lower().startswith("o3"):
+                p = "openai"
             elif "openrouter" in m.lower() or "/" in m:
                 p = "openrouter"
             else:
                 p = "deepseek"
 
             tok = ev.token_usage or 0
-            p_tok = int(tok * 0.6)
-            c_tok = int(tok * 0.4)
-            cost = ModelPricingRegistry.calculate_cost(p, m, p_tok, c_tok)["total_cost_usd"]
+            p_tok = ev.prompt_tokens if ev.prompt_tokens is not None else int(tok * 0.6)
+            c_tok = ev.completion_tokens if ev.completion_tokens is not None else int(tok * 0.4)
+            cost = ev.cost_usd if ev.cost_usd is not None else ModelPricingRegistry.calculate_cost(p, m, p_tok, c_tok)["total_cost_usd"]
 
             total_cost_usd += cost
             feature = ev.feature_name or "other"
             feature_costs[feature] = round(feature_costs.get(feature, 0.0) + cost, 5)
             provider_costs[p] = round(provider_costs.get(p, 0.0) + cost, 5)
             model_costs[m] = round(model_costs.get(m, 0.0) + cost, 5)
+            day_key = ev.created_at.strftime("%Y-%m-%d")
+            daily_costs[day_key] = round(daily_costs.get(day_key, 0.0) + cost, 5)
 
             if ev.success is False:
                 failed_requests += 1
@@ -240,6 +432,10 @@ class AnalyticsQueries:
 
         total_tokens = sum(ev.token_usage or 0 for ev in events)
         cost_per_1k = round((total_cost_usd / total_requests * 1000.0), 4) if total_requests > 0 else 0.0
+        daily_timeline = [
+            {"date": day, "cost_usd": usd_val, "cost_inr": round(usd_val * 87.0, 2)}
+            for day, usd_val in sorted(daily_costs.items())
+        ]
 
         return {
             "period_days": days,
@@ -255,5 +451,6 @@ class AnalyticsQueries:
             "cost_per_model": model_costs,
             "by_model": [{"model": k, "cost_usd": v, "cost_inr": round(v * 87.0, 2)} for k, v in model_costs.items()],
             "by_feature": [{"feature": k, "cost_usd": v, "cost_inr": round(v * 87.0, 2)} for k, v in feature_costs.items()],
+            "daily_timeline": daily_timeline,
             "calculation_basis": "OFFICIAL_CATALOG_RATES",
         }

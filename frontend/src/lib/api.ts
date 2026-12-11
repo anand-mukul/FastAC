@@ -1,5 +1,5 @@
 /**
- * CodeMate Web Client — API Service Layer
+ * FastAC Web Client — API Service Layer
  * Clean, robust communication with the FastAPI backend.
  * Zero raw template reliance; strict JSON-only contracts.
  */
@@ -35,17 +35,23 @@ export interface PlanItem {
 }
 
 export interface SubscriptionSummary {
-  user_id: string;
+  id?: string | null;
+  user_id?: string;
   plan_id: string;
   plan_name: string;
+  billing_provider?: string;
   status: string;
+  current_period_start?: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
-  daily_ai_solves_used: number;
+  usage_today: number;
+  remaining_quota_today: number;
+  daily_ai_solves_used?: number;
   ai_usage_limit: number;
   device_limit: number;
   concurrent_session_limit: number;
-  feature_entitlements: string[];
+  entitlements: string[];
+  feature_entitlements?: string[];
 }
 
 export interface DeviceItem {
@@ -55,7 +61,7 @@ export interface DeviceItem {
   browser_name?: string;
   browser_version?: string;
   extension_version?: string;
-  device_status: "active" | "revoked";
+  device_status: string;
   created_at: string;
   last_seen_at?: string;
   revoked_at?: string;
@@ -71,17 +77,23 @@ export interface AdminUserItem {
   plan_name?: string;
   created_at: string;
   last_login_at?: string;
-  active_sessions_count: number;
+  active_session_count: number;
+  active_sessions_count?: number;
 }
 
 export interface CouponItem {
   id: string;
   code: string;
+  description?: string;
   discount_percent: number;
-  max_uses: number;
-  current_uses: number;
+  target_plan_id?: string | null;
+  max_redemptions: number;
+  times_redeemed: number;
+  max_uses?: number;
+  current_uses?: number;
+  is_free?: boolean;
   active: boolean;
-  expires_at?: string;
+  expires_at?: string | null;
   created_at: string;
 }
 
@@ -163,43 +175,57 @@ export interface SupportTicketDetailItem {
 
 export interface AdminUserNote {
   id: string;
-  admin_id: string;
+  admin_id?: string;
+  admin_email?: string;
   note: string;
   created_at: string;
 }
 
 export interface AdminUserDetails {
   user: AdminUserItem;
-  subscription: SubscriptionSummary | null;
+  subscription?: SubscriptionSummary | null;
+  active_subscription?: SubscriptionSummary | null;
+  subscriptions?: Array<Record<string, unknown>>;
   payments: AdminPaymentItem[];
   devices: DeviceItem[];
-  active_sessions: Array<{
+  sessions?: Array<{
     id: string;
     device_id: string;
-    device_name: string;
+    session_status: string;
+    created_at: string;
+    expires_at: string;
+  }>;
+  active_sessions?: Array<{
+    id: string;
+    device_id: string;
+    device_name?: string;
+    session_status?: string;
     ip_address?: string;
     created_at: string;
-    last_active_at: string;
+    last_active_at?: string;
+    expires_at?: string;
   }>;
   notes: AdminUserNote[];
+  ai_requests_count?: number;
 }
 
 export interface AdminPaymentItem {
   id: string;
-  user_id: string;
+  user_id?: string;
   user_email?: string;
-  order_id: string;
-  payment_id: string | null;
+  order_id?: string;
+  payment_id?: string | null;
   amount_rupees: number;
   currency: string;
-  payment_status: string;
-  provider: string;
-  provider_order_id: string;
-  provider_payment_id: string | null;
-  coupon_code: string | null;
-  discount_amount_paise: number;
+  status?: string;
+  payment_status?: string;
+  provider?: string;
+  provider_order_id?: string;
+  provider_payment_id?: string | null;
+  coupon_code?: string | null;
+  discount_amount_paise?: number;
   created_at: string;
-  verified_at: string | null;
+  verified_at?: string | null;
 }
 
 export interface AdminSubscriptionItem {
@@ -231,6 +257,64 @@ export interface AdminRevenueAnalytics {
   daily_revenue_timeline: Array<{ date: string; amount_rupees: number; payment_count: number }>;
 }
 
+export interface AdminSystemHealthResponse {
+  status: string;
+  timestamp: string;
+  database: { connected: boolean; ping_ms: number };
+  ai_providers: {
+    available?: boolean;
+    provider?: string;
+    model?: string;
+    latency_ms?: number;
+    error?: string;
+    [key: string]: unknown;
+  };
+  redis: {
+    available?: boolean;
+    connected?: boolean;
+    status?: string;
+    mode?: string;
+    backend?: string;
+    latency_ms?: number;
+    error?: string;
+    [key: string]: unknown;
+  };
+  active_sessions_count: number;
+  unresolved_tickets_count: number;
+  pending_feedback_count: number;
+}
+
+export interface AdminFeatureAdoptionItem {
+  feature_name: string;
+  usage_count: number;
+  unique_users: number;
+  avg_latency_ms: number;
+}
+
+export interface AdminProductAnalytics {
+  total_measured_requests: number;
+  average_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  failure_categories: Record<string, number>;
+  model_distribution: Array<{ model: string; requests: number; tokens: number }>;
+  feature_adoption: AdminFeatureAdoptionItem[];
+  total_ai_calls?: number;
+  failed_calls?: number;
+  error_rate_percent?: number;
+  fallback_recovery_rate_percent?: number;
+}
+
+export interface PublicReadyStatus {
+  status: string;
+  environment?: string;
+  provider?: string;
+  model?: string;
+  database?: { status?: string; [key: string]: unknown };
+  redis?: { available?: boolean; [key: string]: unknown };
+  timestamp?: number;
+}
+
 export interface AdminAIDetailedCost {
   total_tokens_consumed: number;
   estimated_total_cost_usd: number;
@@ -240,6 +324,76 @@ export interface AdminAIDetailedCost {
   cost_by_model: Array<{ model: string; cost_usd: number; cost_inr: number }>;
   cost_by_feature: Array<{ feature: string; cost_usd: number; cost_inr: number }>;
   daily_cost_timeline: Array<{ date: string; cost_usd: number; cost_inr: number }>;
+}
+
+export interface CascadeHopTrace {
+  attempt: number;
+  provider: string;
+  model: string;
+  duration_ms: number;
+  status: 'success' | 'failed';
+  finish_reason?: string;
+  error_type?: string;
+  error_message?: string;
+}
+
+export interface AdminAIFailureItem {
+  id: string;
+  timestamp: string;
+  event_name: string;
+  feature_name: string;
+  model_identifier: string;
+  provider?: string;
+  failure_category: string;
+  error_type?: string;
+  error_message?: string;
+  duration_ms?: number;
+  cost_usd?: number;
+  success: boolean;
+  request_id?: string;
+  user_id?: string;
+  cascade_trail?: CascadeHopTrace[];
+}
+
+export interface SLOMetrics {
+  target_slo_percent: number;
+  availability_sli_percent: number;
+  error_budget_consumed_percent: number;
+  status: 'healthy' | 'warning' | 'breached';
+}
+
+export interface LatencyPercentiles {
+  p50_latency_ms: number;
+  p90_latency_ms: number;
+  p95_latency_ms: number;
+  p99_latency_ms: number;
+}
+
+export interface CascadeFunnel {
+  total_requests: number;
+  primary_successes: number;
+  primary_failures: number;
+  fallback_attempts: number;
+  fallback_recovered: number;
+  terminal_failures: number;
+  recovery_rate_percent: number;
+}
+
+export interface AdminAIFailureAnalytics {
+  total_ai_calls: number;
+  failed_calls: number;
+  error_rate_percent: number;
+  slo?: SLOMetrics;
+  latencies?: LatencyPercentiles;
+  cascade_funnel?: CascadeFunnel;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  failures_by_model: Record<string, number>;
+  failures_by_category: Record<string, number>;
+  total_fallbacks: number;
+  recovered_fallbacks: number;
+  fallback_recovery_rate_percent: number;
+  recent_incidents: AdminAIFailureItem[];
 }
 
 export interface AdminBackgroundJob {
@@ -263,13 +417,15 @@ export interface AdminPlatformSettings {
 
 export interface AdminAuditLogItem {
   id: string;
-  admin_id: string;
+  admin_id?: string;
+  admin_user_id?: string | null;
   admin_email?: string;
   action: string;
   resource_type?: string;
-  resource_id?: string;
+  resource_id?: string | null;
   details?: Record<string, unknown>;
-  ip_address?: string;
+  details_json?: string | null;
+  ip_address?: string | null;
   created_at: string;
 }
 
@@ -314,8 +470,12 @@ export function parseErrorMessage(data: unknown, fallback = 'Request failed. Ple
   return fallback;
 }
 
+let activeRefreshPromise: Promise<string | null> | null = null;
+
 export async function fetchWithAuth<T = unknown>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('codemate_web_token') : null;
+  const token = typeof window !== 'undefined' 
+    ? localStorage.getItem('fastac_web_token')
+    : null;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> || {}),
@@ -369,44 +529,52 @@ export const authApi = {
         email,
         password,
         device_id: 'web_portal',
-        device_name: 'CodeMate Web Workspace',
+        device_name: 'FastAC Web Workspace',
       }),
     });
     if (typeof window !== 'undefined' && data.access_token) {
-      localStorage.setItem('codemate_web_token', data.access_token);
+      localStorage.setItem('fastac_web_token', data.access_token);
       if (data.refresh_token) {
-        localStorage.setItem('codemate_refresh_token', data.refresh_token);
+        localStorage.setItem('fastac_refresh_token', data.refresh_token);
       }
-      localStorage.setItem('codemate_user_role', data.user.role);
+      localStorage.setItem('fastac_user_role', data.user.role);
     }
     return data;
   },
 
   async refreshToken(): Promise<string | null> {
     if (typeof window === 'undefined') return null;
-    const refreshToken = localStorage.getItem('codemate_refresh_token');
+    if (activeRefreshPromise) return activeRefreshPromise;
+
+    const refreshToken = localStorage.getItem('fastac_refresh_token');
     if (!refreshToken) return null;
 
-    try {
-      const base = getApiBaseUrl();
-      const res = await fetch(`${base}/api/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'web_portal' },
-        body: JSON.stringify({ refresh_token: refreshToken, device_id: 'web_portal' }),
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (data.access_token) {
-        localStorage.setItem('codemate_web_token', data.access_token);
-        if (data.refresh_token) {
-          localStorage.setItem('codemate_refresh_token', data.refresh_token);
+    activeRefreshPromise = (async () => {
+      try {
+        const base = getApiBaseUrl();
+        const res = await fetch(`${base}/api/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'web_portal' },
+          body: JSON.stringify({ refresh_token: refreshToken, device_id: 'web_portal' }),
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data.access_token) {
+          localStorage.setItem('fastac_web_token', data.access_token);
+          if (data.refresh_token) {
+            localStorage.setItem('fastac_refresh_token', data.refresh_token);
+          }
+          return data.access_token;
         }
-        return data.access_token;
+      } catch {
+        return null;
+      } finally {
+        activeRefreshPromise = null;
       }
-    } catch {
       return null;
-    }
-    return null;
+    })();
+
+    return activeRefreshPromise;
   },
 
   async getMe() {
@@ -473,11 +641,11 @@ export const authApi = {
       body: JSON.stringify({ handoff_code: handoffCode }),
     });
     if (typeof window !== 'undefined' && data.access_token) {
-      localStorage.setItem('codemate_web_token', data.access_token);
+      localStorage.setItem('fastac_web_token', data.access_token);
       if (data.refresh_token) {
-        localStorage.setItem('codemate_refresh_token', data.refresh_token);
+        localStorage.setItem('fastac_refresh_token', data.refresh_token);
       }
-      localStorage.setItem('codemate_user_role', data.user.role);
+      localStorage.setItem('fastac_user_role', data.user.role);
     }
     return data;
   },
@@ -489,9 +657,9 @@ export const authApi = {
       // ignore
     } finally {
       if (typeof window !== 'undefined') {
-        localStorage.removeItem('codemate_web_token');
-        localStorage.removeItem('codemate_refresh_token');
-        localStorage.removeItem('codemate_user_role');
+        localStorage.removeItem('fastac_web_token');
+        localStorage.removeItem('fastac_refresh_token');
+        localStorage.removeItem('fastac_user_role');
       }
     }
   },
@@ -609,10 +777,10 @@ export const adminApi = {
     });
   },
 
-  async updateUserRole(userId: string, role: string) {
+  async updateUserRole(userId: string, role: string, reason = 'Administrative role assignment') {
     return fetchWithAuth(`/api/admin/users/${userId}/role`, {
       method: 'POST',
-      body: JSON.stringify({ role }),
+      body: JSON.stringify({ role, reason }),
     });
   },
 
@@ -628,8 +796,11 @@ export const adminApi = {
 
   async createCoupon(data: {
     code: string;
+    description: string;
     discount_percent: number;
-    max_uses: number;
+    max_redemptions: number;
+    target_plan_id?: string;
+    is_free?: boolean;
     expires_at?: string;
   }) {
     return fetchWithAuth<CouponItem>('/api/admin/coupons', {
@@ -651,7 +822,7 @@ export const adminApi = {
   },
 
   async getSystemHealth() {
-    return fetchWithAuth<Record<string, unknown>>('/api/admin/system/health');
+    return fetchWithAuth<AdminSystemHealthResponse>('/api/admin/system/health');
   },
 
   async getAIProviderStatus() {
@@ -743,6 +914,10 @@ export const adminApi = {
     return fetchWithAuth<AdminAIDetailedCost>(`/api/admin/analytics/ai-detailed?days=${days}`);
   },
 
+  async getAIFailureAnalytics(days = 7, limit = 50) {
+    return fetchWithAuth<AdminAIFailureAnalytics>(`/api/admin/analytics/ai-failures?days=${days}&limit=${limit}`);
+  },
+
   async getAuditLogs(limit = 100) {
     return fetchWithAuth<AdminAuditLogItem[]>(`/api/admin/audit-logs?limit=${limit}`);
   },
@@ -773,8 +948,49 @@ export const adminApi = {
     });
   },
 
-  async getProductAnalytics() {
-    return fetchWithAuth<Record<string, unknown>>('/api/admin/analytics/features');
+  async getProductAnalytics(): Promise<AdminProductAnalytics> {
+    const [aiRes, featuresRes, failuresRes] = await Promise.allSettled([
+      fetchWithAuth<{
+        total_measured_requests: number;
+        average_latency_ms: number;
+        p50_latency_ms: number;
+        p95_latency_ms: number;
+        failure_categories: Record<string, number>;
+        model_distribution: Array<{ model: string; requests: number; tokens: number }>;
+      }>('/api/admin/analytics/ai?days=30'),
+      fetchWithAuth<AdminFeatureAdoptionItem[]>('/api/admin/analytics/features?days=30'),
+      fetchWithAuth<AdminAIFailureAnalytics>('/api/admin/analytics/ai-failures?days=30&limit=10'),
+    ]);
+
+    const ai = aiRes.status === 'fulfilled' ? aiRes.value : null;
+    const features = featuresRes.status === 'fulfilled' ? featuresRes.value : [];
+    const failures = failuresRes.status === 'fulfilled' ? failuresRes.value : null;
+
+    return {
+      total_measured_requests: ai?.total_measured_requests ?? 0,
+      average_latency_ms: ai?.average_latency_ms ?? 0,
+      p50_latency_ms: ai?.p50_latency_ms ?? 0,
+      p95_latency_ms: ai?.p95_latency_ms ?? 0,
+      failure_categories: ai?.failure_categories ?? {},
+      model_distribution: ai?.model_distribution ?? [],
+      feature_adoption: Array.isArray(features) ? features : [],
+      total_ai_calls: failures?.total_ai_calls,
+      failed_calls: failures?.failed_calls,
+      error_rate_percent: failures?.error_rate_percent,
+      fallback_recovery_rate_percent: failures?.fallback_recovery_rate_percent,
+    };
+  },
+};
+
+export const healthApi = {
+  async getReadyStatus(): Promise<PublicReadyStatus | null> {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/ready`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      return (await res.json()) as PublicReadyStatus;
+    } catch {
+      return null;
+    }
   },
 };
 
@@ -807,6 +1023,13 @@ export const supportApi = {
 
   async replyTicket(ticketId: string, messageText: string) {
     return fetchWithAuth<SupportMessageItem>(`/api/support/tickets/${ticketId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ message_text: messageText }),
+    });
+  },
+
+  async postInternalNote(ticketId: string, messageText: string) {
+    return fetchWithAuth<SupportMessageItem>(`/api/support/admin/tickets/${ticketId}/internal-notes`, {
       method: 'POST',
       body: JSON.stringify({ message_text: messageText }),
     });

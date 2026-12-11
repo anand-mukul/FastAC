@@ -1,23 +1,19 @@
 """
-CodeMate AI — Starter Code Fidelity & Asset Preservation Engine
+FastAC — Starter Code Fidelity & Asset Preservation Engine
 Ensures that predefined helper functions, member state collections, and utility
 methods in assignment starter code are:
-1. Actively reused in AI-generated solutions.
-2. 100% preserved in the final output (never truncated, deleted, or omitted).
-3. Programmatically stitched back if an LLM response omits them.
-Zero hardcoding: universally applicable across all problems and languages.
+1. Explicitly referenced in LLM prompt directives for preservation.
+2. Stripped of leaked test annotations and test methods in production components.
 """
 
 import re
-from typing import List, Dict, Any, Set
-from app.core.logging import logger
+from typing import List, Dict, Any
 
 
 class StarterFidelityEngine:
     """
-    Universal engine ensuring 100% fidelity to predefined starter code assets:
+    Engine promoting fidelity to predefined starter code assets:
     - Directs LLMs to reuse existing helper methods and in-memory state.
-    - Programmatically heals and stitches back any predefined methods omitted by LLM output.
     - Strips leaked test annotations and test methods from production components.
     """
 

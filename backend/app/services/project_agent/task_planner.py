@@ -1,12 +1,10 @@
 """
-CodeMate AI — Phase 7 Multi-File Task Planner
+FastAC — Phase 7 Multi-File Task Planner
 Analyzes coding requirements, retrieves project context, and creates ordered multi-file implementation plans.
 """
 
-import json
-from typing import Dict, List, Optional
+from typing import Dict, List
 from app.services.project_indexer.context_retriever import ContextRetriever
-from app.services.project_indexer.project_graph import ProjectGraph
 
 
 class TaskPlanner:

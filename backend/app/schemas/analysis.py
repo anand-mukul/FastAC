@@ -1,8 +1,8 @@
 """
-CodeMate AI — Problem Analysis & Explanation Schemas
+FastAC — Problem Analysis & Explanation Schemas
 """
 
-from typing import List, Optional
+from typing import List
 from pydantic import BaseModel, Field
 
 

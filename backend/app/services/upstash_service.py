@@ -1,5 +1,5 @@
 """
-CodeMate AI — Upstash Redis Ephemeral Context Service
+FastAC — Upstash Redis Ephemeral Context Service
 Manages session-isolated, ephemeral working memory for stateful multi-step AI tasks.
 Supports Upstash Redis REST API with seamless in-memory fallback when credentials are not configured.
 Guarantees strict 15-minute TTL auto-expiration and immediate explicit eviction.
@@ -12,7 +12,9 @@ from typing import Any, Dict, Optional, List
 import httpx
 
 from app.core.config import settings
-from app.core.logging import logger
+from app.core.logging import get_logger, format_exception_detail
+
+logger = get_logger("fastac.redis")
 
 _in_memory_task_store: Dict[str, Dict[str, Any]] = {}
 _store_lock = asyncio.Lock()
@@ -50,6 +52,161 @@ class UpstashRedisService:
         }
 
     @classmethod
+    def _is_redis_configured(cls) -> bool:
+        return cls._has_upstash_credentials() or bool(getattr(settings, "REDIS_URL", None))
+
+    @classmethod
+    async def set_json(cls, key: str, value: Any, ttl_seconds: int) -> bool:
+        """Stores a JSON-serializable payload in Redis (REST or TCP) with TTL."""
+        payload = json.dumps(value)
+        wrote = False
+        if cls._has_upstash_credentials():
+            try:
+                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                client = cls._get_http_client()
+                resp = await client.post(
+                    f"{base_url}/set/{key}",
+                    content=payload,
+                    params={"ex": ttl_seconds},
+                    headers=cls._get_rest_headers(),
+                )
+                if resp.status_code == 200:
+                    wrote = True
+            except Exception as e:
+                logger.debug("Upstash REST set_json failed (%s): %s", key, format_exception_detail(e))
+
+        rclient = cls.get_redis_client()
+        if rclient:
+            try:
+                rclient.setex(key, ttl_seconds, payload)
+                wrote = True
+            except Exception as e:
+                logger.debug("Redis TCP set_json failed (%s): %s", key, format_exception_detail(e))
+        return wrote
+
+    @classmethod
+    async def get_json(cls, key: str) -> Optional[Any]:
+        """Fetches a JSON payload from Redis (REST or TCP)."""
+        if cls._has_upstash_credentials():
+            try:
+                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                client = cls._get_http_client()
+                resp = await client.get(
+                    f"{base_url}/get/{key}",
+                    headers=cls._get_rest_headers(),
+                )
+                if resp.status_code == 200:
+                    result = resp.json().get("result")
+                    if result is not None:
+                        return json.loads(result) if isinstance(result, str) else result
+            except Exception as e:
+                logger.debug("Upstash REST get_json failed (%s): %s", key, format_exception_detail(e))
+
+        rclient = cls.get_redis_client()
+        if rclient:
+            try:
+                raw = rclient.get(key)
+                if raw is not None:
+                    return json.loads(raw) if isinstance(raw, str) else raw
+            except Exception as e:
+                logger.debug("Redis TCP get_json failed (%s): %s", key, format_exception_detail(e))
+        return None
+
+    @classmethod
+    async def getdel_json(cls, key: str) -> Optional[Any]:
+        """Atomically retrieves and deletes a JSON payload from Redis."""
+        if cls._has_upstash_credentials():
+            try:
+                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                client = cls._get_http_client()
+                resp = await client.post(
+                    f"{base_url}/getdel/{key}",
+                    headers=cls._get_rest_headers(),
+                )
+                if resp.status_code == 200:
+                    result = resp.json().get("result")
+                    if result is not None:
+                        return json.loads(result) if isinstance(result, str) else result
+                    return None
+            except Exception as e:
+                logger.debug("Upstash REST getdel_json failed (%s): %s", key, format_exception_detail(e))
+
+        rclient = cls.get_redis_client()
+        if rclient:
+            try:
+                if hasattr(rclient, "getdel"):
+                    raw = rclient.getdel(key)
+                else:
+                    pipe = rclient.pipeline()
+                    pipe.get(key)
+                    pipe.delete(key)
+                    raw = pipe.execute()[0]
+                if raw is not None:
+                    return json.loads(raw) if isinstance(raw, str) else raw
+            except Exception as e:
+                logger.debug("Redis TCP getdel_json failed (%s): %s", key, format_exception_detail(e))
+        return None
+
+    @classmethod
+    async def delete_key(cls, key: str) -> bool:
+        """Deletes a single key from Redis (REST or TCP)."""
+        deleted = False
+        if cls._has_upstash_credentials():
+            try:
+                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                client = cls._get_http_client()
+                resp = await client.post(
+                    f"{base_url}/del/{key}",
+                    headers=cls._get_rest_headers(),
+                )
+                if resp.status_code == 200:
+                    deleted = True
+            except Exception as e:
+                logger.debug("Upstash REST delete_key failed (%s): %s", key, format_exception_detail(e))
+
+        rclient = cls.get_redis_client()
+        if rclient:
+            try:
+                rclient.delete(key)
+                deleted = True
+            except Exception as e:
+                logger.debug("Redis TCP delete_key failed (%s): %s", key, format_exception_detail(e))
+        return deleted
+
+    @classmethod
+    async def incr_with_ttl(cls, key: str, ttl_seconds: int) -> Optional[int]:
+        """Atomically increments a counter key in Redis, setting expiry on creation."""
+        if cls._has_upstash_credentials():
+            try:
+                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                client = cls._get_http_client()
+                resp = await client.post(
+                    f"{base_url}/incr/{key}",
+                    headers=cls._get_rest_headers(),
+                )
+                if resp.status_code == 200:
+                    count = int(resp.json().get("result", 1))
+                    if count == 1:
+                        await client.post(
+                            f"{base_url}/expire/{key}/{ttl_seconds}",
+                            headers=cls._get_rest_headers(),
+                        )
+                    return count
+            except Exception as e:
+                logger.debug("Upstash REST incr_with_ttl failed (%s): %s", key, format_exception_detail(e))
+
+        rclient = cls.get_redis_client()
+        if rclient:
+            try:
+                count = int(rclient.incr(key))
+                if count == 1:
+                    rclient.expire(key, ttl_seconds)
+                return count
+            except Exception as e:
+                logger.debug("Redis TCP incr_with_ttl failed (%s): %s", key, format_exception_detail(e))
+        return None
+
+    @classmethod
     async def init_task_context(
         cls,
         task_id: str,
@@ -85,33 +242,59 @@ class UpstashRedisService:
             "step_summaries": [],
         }
 
-        # Always store in high-performance local memory store first
         async with _store_lock:
             cls._clean_expired_memory_tasks()
             _in_memory_task_store[task_id] = initial_state
-            logger.info(f"[Task Memory] Initialized ephemeral task in memory: {task_id} (TTL={ttl_seconds}s)")
+            logger.info("Initialized ephemeral task memory: %s (ttl=%ss)", task_id, ttl_seconds)
+
+        task_key = f"fa:task:{task_id}:state"
+        user_tasks_key = f"fa:user:{user_id}:tasks"
+        await cls.set_json(task_key, initial_state, ttl_seconds)
 
         if cls._has_upstash_credentials():
             try:
                 base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                key = f"cm:task:{task_id}:state"
-                payload = json.dumps(initial_state)
                 client = cls._get_http_client()
                 await client.post(
-                    f"{base_url}/set/{key}",
-                    content=payload,
-                    params={"ex": ttl_seconds},
+                    f"{base_url}/sadd/{user_tasks_key}/{task_id}",
+                    headers=cls._get_rest_headers(),
+                )
+                await client.post(
+                    f"{base_url}/expire/{user_tasks_key}/{ttl_seconds}",
                     headers=cls._get_rest_headers(),
                 )
             except Exception as e:
-                logger.debug(f"[Upstash Redis] Background sync skipped: {e}")
+                logger.debug("Background Upstash Redis user task index skipped: %s", format_exception_detail(e))
+
+        rclient = cls.get_redis_client()
+        if rclient:
+            try:
+                rclient.sadd(user_tasks_key, task_id)
+                rclient.expire(user_tasks_key, ttl_seconds)
+            except Exception as e:
+                logger.debug("Redis TCP user task index skipped: %s", format_exception_detail(e))
 
         return initial_state
 
     @classmethod
     async def get_task_state(cls, task_id: str) -> Optional[Dict[str, Any]]:
-        """Retrieves active task state, returning None if expired or evicted."""
-        # 1. Fast path: check local memory store first (0ms latency)
+        """Retrieves active task state, preferring Redis as shared multi-worker truth when configured."""
+        task_key = f"fa:task:{task_id}:state"
+
+        # When shared Redis is active, read from Redis first so worker memory never serves stale state
+        if cls._is_redis_configured():
+            parsed = await cls.get_json(task_key)
+            if parsed is not None:
+                if time.time() > parsed.get("expires_at", float("inf")):
+                    await cls.delete_key(task_key)
+                    async with _store_lock:
+                        _in_memory_task_store.pop(task_id, None)
+                    return None
+                async with _store_lock:
+                    _in_memory_task_store[task_id] = parsed
+                return parsed
+
+        # Local in-memory fallback / standalone dev mode
         async with _store_lock:
             state = _in_memory_task_store.get(task_id)
             if state:
@@ -119,27 +302,6 @@ class UpstashRedisService:
                     _in_memory_task_store.pop(task_id, None)
                     return None
                 return state
-
-        # 2. Remote Upstash fallback
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                key = f"cm:task:{task_id}:state"
-                client = cls._get_http_client()
-                resp = await client.get(
-                    f"{base_url}/get/{key}",
-                    headers=cls._get_rest_headers(),
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    result = data.get("result")
-                    if result:
-                        parsed = json.loads(result) if isinstance(result, str) else result
-                        async with _store_lock:
-                            _in_memory_task_store[task_id] = parsed
-                        return parsed
-            except Exception as e:
-                logger.debug(f"[Upstash Redis] Fetch fallback skipped: {e}")
 
         return None
 
@@ -190,20 +352,7 @@ class UpstashRedisService:
                     else:
                         current_contracts["service_methods"][k] = v
 
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                key = f"cm:task:{task_id}:state"
-                client = cls._get_http_client()
-                await client.post(
-                    f"{base_url}/set/{key}",
-                    content=json.dumps(state),
-                    params={"ex": ttl_seconds},
-                    headers=cls._get_rest_headers(),
-                )
-                return state
-            except Exception as e:
-                logger.warning(f"[Upstash Redis] Failed to commit step for task {task_id}: {e}")
+        await cls.set_json(f"fa:task:{task_id}:state", state, ttl_seconds)
 
         async with _store_lock:
             _in_memory_task_store[task_id] = state
@@ -217,24 +366,13 @@ class UpstashRedisService:
         Ensures strict ephemeral lifecycle with zero residual cross-task contamination.
         """
         success = True
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                key = f"cm:task:{task_id}:state"
-                client = cls._get_http_client()
-                await client.post(
-                    f"{base_url}/del/{key}",
-                    headers=cls._get_rest_headers(),
-                )
-                logger.info(f"[Upstash Redis] Purged ephemeral task keys: {task_id}")
-            except Exception as e:
-                logger.warning(f"[Upstash Redis] Failed to purge {task_id}: {e}")
-                success = False
+        if cls._is_redis_configured():
+            await cls.delete_key(f"fa:task:{task_id}:state")
 
         async with _store_lock:
             popped = _in_memory_task_store.pop(task_id, None)
             if popped:
-                logger.info(f"[Task Memory] Purged ephemeral working memory for task: {task_id}")
+                logger.info("Purged ephemeral working memory for task: %s", task_id)
 
         return success
 
@@ -246,7 +384,7 @@ class UpstashRedisService:
         """
         async with _store_lock:
             _in_memory_task_store.clear()
-            logger.info("[Task Memory] Cleared all local ephemeral task stores.")
+            logger.info("Cleared all local ephemeral task stores")
 
         if cls._has_upstash_credentials():
             try:
@@ -254,7 +392,7 @@ class UpstashRedisService:
                 client = cls._get_http_client()
                 # Scan and delete task keys
                 scan_res = await client.get(
-                    f"{base_url}/keys/cm:task:*",
+                    f"{base_url}/keys/fa:task:*",
                     headers=cls._get_rest_headers(),
                 )
                 if scan_res.status_code == 200:
@@ -262,20 +400,66 @@ class UpstashRedisService:
                     if keys:
                         for k in keys:
                             await client.post(f"{base_url}/del/{k}", headers=cls._get_rest_headers())
-                        logger.info(f"[Upstash Redis] Flushed {len(keys)} task context keys.")
+                        logger.info("Flushed %d task context keys from Upstash Redis", len(keys))
             except Exception as e:
-                logger.warning(f"[Upstash Redis] Error flushing task keys: {e}")
+                logger.warning("Error flushing Upstash Redis task keys: %s", format_exception_detail(e))
 
         # Also flush Redis client if configured
         client = cls.get_redis_client()
         if client:
             try:
-                keys = client.keys("cm:task:*")
+                keys = client.keys("fa:task:*")
                 if keys:
                     client.delete(*keys)
-                    logger.info(f"[Redis Client] Flushed {len(keys)} task context keys.")
+                    logger.info("Flushed %d task context keys from Redis client", len(keys))
             except Exception as e:
-                logger.debug(f"[Redis Client] Flush task keys error: {e}")
+                logger.debug("Redis client flush task keys error: %s", format_exception_detail(e))
+
+        return True
+
+    @classmethod
+    async def clear_user_task_contexts(cls, user_id: str) -> bool:
+        """
+        Purges ephemeral working memory strictly for the given user_id without touching other tenants.
+        """
+        task_ids_to_purge: List[str] = []
+        async with _store_lock:
+            for tid, state in list(_in_memory_task_store.items()):
+                if state.get("user_id") == user_id:
+                    _in_memory_task_store.pop(tid, None)
+                    task_ids_to_purge.append(tid)
+
+        if cls._has_upstash_credentials():
+            try:
+                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                client = cls._get_http_client()
+                user_tasks_key = f"fa:user:{user_id}:tasks"
+                res = await client.get(
+                    f"{base_url}/smembers/{user_tasks_key}",
+                    headers=cls._get_rest_headers(),
+                )
+                if res.status_code == 200:
+                    redis_tids = res.json().get("result", []) or []
+                    for tid in redis_tids:
+                        if tid not in task_ids_to_purge:
+                            task_ids_to_purge.append(tid)
+                for tid in task_ids_to_purge:
+                    await client.post(f"{base_url}/del/fa:task:{tid}:state", headers=cls._get_rest_headers())
+                await client.post(f"{base_url}/del/{user_tasks_key}", headers=cls._get_rest_headers())
+            except Exception as e:
+                logger.warning("Error flushing user task keys from Upstash Redis: %s", format_exception_detail(e))
+
+        rclient = cls.get_redis_client()
+        if rclient:
+            try:
+                user_tasks_key = f"fa:user:{user_id}:tasks"
+                redis_tids = list(rclient.smembers(user_tasks_key) or [])
+                keys = [f"fa:task:{tid}:state" for tid in set(task_ids_to_purge + redis_tids)]
+                keys.append(user_tasks_key)
+                if keys:
+                    rclient.delete(*keys)
+            except Exception as e:
+                logger.debug("Redis client flush user task keys error: %s", format_exception_detail(e))
 
         return True
 
@@ -307,9 +491,9 @@ class UpstashRedisService:
                         socket_connect_timeout=5.0,
                         health_check_interval=30,
                     )
-                    logger.info("[Redis] Initialized redis-py client pool")
+                    logger.info("Initialized Redis client connection pool (protocol=tcp_tls, ssl=True)")
                 except Exception as exc:
-                    logger.warning(f"[Redis] Could not initialize redis-py client: {exc}")
+                    logger.warning("Could not initialize Redis client connection pool: %s", format_exception_detail(exc))
         return cls._redis_client
 
     @classmethod
@@ -362,7 +546,10 @@ class UpstashRedisService:
                         "error": f"HTTP {resp.status_code}: {resp.text}",
                     }
             except Exception as exc:
-                logger.warning(f"[Upstash Redis] REST health probe error: {exc}")
+                logger.warning(
+                    "Upstash REST health probe failed: %s — falling back to TCP client pool",
+                    format_exception_detail(exc),
+                )
 
         # 2. Probe via standard TCP client if REST fails or not configured
         client = cls.get_redis_client()

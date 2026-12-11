@@ -40,7 +40,7 @@ export interface WorkspaceTreeFile {
 
 /**
  * VsCodeWebAdapter
- * Seamlessly integrates CodeMate AI with Code-OSS / VS Code Web / Monaco Workbench instances
+ * Seamlessly integrates FastAC with Code-OSS / VS Code Web / Monaco Workbench instances
  * embedded on CodeChef course, project, and lab practice pages.
  */
 export class VsCodeWebAdapter extends BaseEditorAdapter {
@@ -249,7 +249,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           }
         }
       } catch (e) {
-        console.warn('[CodeMate AI] monaco.editor.getEditors error:', e);
+        console.warn('[FastAC] monaco.editor.getEditors error:', e);
       }
     }
 
@@ -289,7 +289,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           }
         }
       } catch (e) {
-        console.warn('[CodeMate AI] monaco.editor.getModels error:', e);
+        console.warn('[FastAC] monaco.editor.getModels error:', e);
       }
     }
 
@@ -306,60 +306,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       } catch {}
     }
 
-    // 4. Fourth Priority: Monaco Unvirtualized Native Copy-Capture Protocol
-    // Selects entire model (all lines) via Ctrl+A on textarea.inputarea, intercepts synchronous copy dataTransfer,
-    // and captures the complete document without DOM virtualization truncation!
-    const textarea = this.getActiveTextarea();
-    if (textarea) {
-      try {
-        textarea.focus();
-        const selectAllEvt = new KeyboardEvent('keydown', {
-          key: 'a',
-          code: 'KeyA',
-          keyCode: 65,
-          which: 65,
-          ctrlKey: true,
-          metaKey: navigator.platform.includes('Mac'),
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        });
-        textarea.dispatchEvent(selectAllEvt);
-
-        let capturedFullText: any = null;
-        const originalSetData = DataTransfer.prototype.setData;
-        DataTransfer.prototype.setData = function (format: string, data: string) {
-          if (format.toLowerCase().includes('text')) {
-            capturedFullText = data;
-          }
-          return originalSetData.apply(this, arguments as any);
-        };
-
-        try {
-          document.execCommand('copy');
-        } finally {
-          DataTransfer.prototype.setData = originalSetData;
-        }
-
-        // Collapse selection back with Escape so view is pristine
-        const escEvt = new KeyboardEvent('keydown', {
-          key: 'Escape',
-          code: 'Escape',
-          keyCode: 27,
-          bubbles: true,
-          cancelable: true,
-        });
-        textarea.dispatchEvent(escEvt);
-
-        if (typeof capturedFullText === 'string' && capturedFullText.trim().length > 0) {
-          return capturedFullText;
-        }
-      } catch (copyErr) {
-        console.warn('[CodeMate AI] Copy-capture unvirtualized read warning:', copyErr);
-      }
-    }
-
-    // 5. Fifth Priority (Fallback DOM Extraction): View lines with strict vertical sort and non-breaking space replacement
+    // 4. Fourth Priority (Fallback DOM Extraction): View lines with strict vertical sort and non-breaking space replacement
     const viewLines = document.querySelector('.monaco-editor .view-lines');
     if (viewLines) {
       const lineElements = Array.from(viewLines.querySelectorAll('.view-line')) as HTMLElement[];
@@ -382,6 +329,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     }
 
     // 6. Sixth Priority: Check active textarea.inputarea value
+    const textarea = this.getActiveTextarea();
     if (textarea && textarea.value && textarea.value.trim().length > 0) {
       return textarea.value;
     }
@@ -461,7 +409,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
               return this.isMatchingFile(rawPath, targetFilename);
             });
             if (targetModel) {
-              console.log(`[CodeMate AI] Tier-1: Located model for explicit target '${targetFilename}'`);
+              console.log(`[FastAC] Tier-1: Located model for explicit target '${targetFilename}'`);
             }
           }
 
@@ -516,7 +464,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           }
         }
       } catch (e) {
-        console.warn('[CodeMate AI] Monaco direct pushEditOperations warning:', e);
+        console.warn('[FastAC] Monaco direct pushEditOperations warning:', e);
       }
     }
 
@@ -539,7 +487,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         if (ed && typeof ed.getModel === 'function') {
           const m = ed.getModel();
           if (mode === 'replace') {
-            ed.executeEdits('codemate', [
+            ed.executeEdits('fastac', [
               { range: m.getFullModelRange(), text: cleanCode, forceMoveMarkers: true },
             ]);
             if (m.getValue().trim().length === 0 && typeof m.setValue === 'function') {
@@ -557,7 +505,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           }
         }
       } catch (e) {
-        console.warn('[CodeMate AI] Editor executeEdits warning:', e);
+        console.warn('[FastAC] Editor executeEdits warning:', e);
       }
     }
 
@@ -566,7 +514,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     const curActiveTab = this.getActiveTab();
     if (targetFilename && curActiveTab && !this.isMatchingFile(curActiveTab, targetFilename)) {
       console.error(
-        `[CodeMate AI] SAFETY GUARD: Active editor '${curActiveTab}' does not match target '${targetFilename}'. Aborting DOM insertion to prevent file contamination!`
+        `[FastAC] SAFETY GUARD: Active editor '${curActiveTab}' does not match target '${targetFilename}'. Aborting DOM insertion to prevent file contamination!`
       );
       return {
         success: false,
@@ -613,7 +561,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           await win.workbench.commands.executeCommand('deleteLeft');
           await new Promise((r) => setTimeout(r, 40));
         } catch (e) {
-          console.warn('[CodeMate AI] Workbench selectAll + deleteLeft error:', e);
+          console.warn('[FastAC] Workbench selectAll + deleteLeft error:', e);
         }
       }
 
@@ -649,10 +597,10 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         await new Promise((r) => setTimeout(r, 60));
         if (this.getValue().trim().length > 0) {
           inserted = true;
-          console.log('[CodeMate AI] Pristine snippet insertion succeeded.');
+          console.log('[FastAC] Pristine snippet insertion succeeded.');
         }
       } catch (e) {
-        console.warn('[CodeMate AI] Workbench insertSnippet notice:', e);
+        console.warn('[FastAC] Workbench insertSnippet notice:', e);
       }
     }
 
@@ -672,10 +620,10 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         await new Promise((r) => setTimeout(r, 50));
         if (this.getValue().trim().length > 0) {
           inserted = true;
-          console.log('[CodeMate AI] Synthetic paste insertion succeeded.');
+          console.log('[FastAC] Synthetic paste insertion succeeded.');
         }
       } catch (pasteErr) {
-        console.warn('[CodeMate AI] Synthetic paste notice:', pasteErr);
+        console.warn('[FastAC] Synthetic paste notice:', pasteErr);
       }
     }
 
@@ -686,7 +634,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         inserted = document.execCommand('insertText', false, cleanCode);
         await new Promise((r) => setTimeout(r, 50));
       } catch (insertErr) {
-        console.warn('[CodeMate AI] execCommand insertText fallback notice:', insertErr);
+        console.warn('[FastAC] execCommand insertText fallback notice:', insertErr);
       }
     }
 
@@ -702,7 +650,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         // Deselect and place cursor at top
         await win.workbench.commands.executeCommand('cursorTop');
       } catch (reindentErr) {
-        console.warn('[CodeMate AI] Re-indentation normalizer notice:', reindentErr);
+        console.warn('[FastAC] Re-indentation normalizer notice:', reindentErr);
       }
     }
 
@@ -718,7 +666,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     let curTrimmed = curVal.trimStart();
     let codeTrimmed = cleanCode.trimStart();
     if (codeTrimmed.startsWith('package ') && (curTrimmed.startsWith('ackage ') || curTrimmed.startsWith('\nackage '))) {
-      console.warn('[CodeMate AI] Detected dropped leading character in editor! Auto-healing...');
+      console.warn('[FastAC] Detected dropped leading character in editor! Auto-healing...');
       try {
         textarea.focus();
         if (win.workbench?.commands?.executeCommand) {
@@ -767,7 +715,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     const hasDuplicateClass = classMatches && classMatches.length >= 2 && classMatches[0] === classMatches[1];
 
     if (hasDuplicatePackage || hasDuplicateClass) {
-      console.warn('[CodeMate AI] Detected duplicate code block in editor! Healing editor with single copy...');
+      console.warn('[FastAC] Detected duplicate code block in editor! Healing editor with single copy...');
       const monaco = this.getMonaco();
       if (monaco && typeof monaco.editor?.getModels === 'function') {
         try {
@@ -833,7 +781,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           textarea.dispatchEvent(pasteEvent);
           await new Promise((r) => setTimeout(r, 50));
         } catch (e) {
-          console.warn('[CodeMate AI] deduplicateEditorContent fallback warning:', e);
+          console.warn('[FastAC] deduplicateEditorContent fallback warning:', e);
         }
       }
     }
@@ -1083,7 +1031,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           return true;
         }
       } catch (cmdErr) {
-        console.warn('[CodeMate AI] openEditorAtIndex warning:', cmdErr);
+        console.warn('[FastAC] openEditorAtIndex warning:', cmdErr);
       }
     }
 
@@ -1157,7 +1105,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     }
 
     // Layer 4: Workspace Explorer Tree Fallback
-    console.warn(`[CodeMate AI] Direct tab click did not activate ${fileName}, falling back to Explorer tree...`);
+    console.warn(`[FastAC] Direct tab click did not activate ${fileName}, falling back to Explorer tree...`);
     const openedFromTree = await this.openWorkspaceFile(fileName);
     if (openedFromTree) {
       await new Promise((r) => setTimeout(r, 200));
@@ -1319,7 +1267,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         break;
       }
 
-      console.log(`[CodeMate AI] Auto-opening sibling project file via breadcrumbs: ${unopenedName}`);
+      console.log(`[FastAC] Auto-opening sibling project file via breadcrumbs: ${unopenedName}`);
       this.dispatchDomClick(unopenedRow);
       openedFiles.push(unopenedName);
       await new Promise((r) => setTimeout(r, 250));
@@ -1410,7 +1358,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     try {
       await this.autoDiscoverViaBreadcrumbs();
     } catch (e) {
-      console.warn('[CodeMate AI] Breadcrumbs auto-discovery notice:', e);
+      console.warn('[FastAC] Breadcrumbs auto-discovery notice:', e);
     }
 
     // Step 0B: Check Explorer tree for unopened project files (if Explorer sidebar is open)
@@ -1431,7 +1379,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
 
     if (unopenedTreeFiles.length > 0) {
       console.log(
-        `[CodeMate AI] Auto-discovering ${unopenedTreeFiles.length} unopened workspace files from Explorer tree:`,
+        `[FastAC] Auto-discovering ${unopenedTreeFiles.length} unopened workspace files from Explorer tree:`,
         unopenedTreeFiles.map((f) => f.name)
       );
       for (const uf of unopenedTreeFiles) {
@@ -1439,7 +1387,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           await this.openWorkspaceFile(uf.name);
           await new Promise((r) => setTimeout(r, 250));
         } catch (err) {
-          console.warn(`[CodeMate AI] Failed to auto-open ${uf.name}:`, err);
+          console.warn(`[FastAC] Failed to auto-open ${uf.name}:`, err);
         }
       }
       tabs = this.getOpenTabs();
@@ -1475,7 +1423,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           }
         }
       } catch (e) {
-        console.warn('[CodeMate AI] Monaco direct model harvest failed, falling back to tab switching:', e);
+        console.warn('[FastAC] Monaco direct model harvest failed, falling back to tab switching:', e);
       }
     }
 
@@ -1562,7 +1510,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           return { success: true, updatedFiles };
         }
       } catch (e) {
-        console.warn('[CodeMate AI] Direct Monaco model update failed, falling back to UI tab switching:', e);
+        console.warn('[FastAC] Direct Monaco model update failed, falling back to UI tab switching:', e);
       }
     }
 
@@ -1574,7 +1522,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         opened = await this.switchTab(fileName);
       }
       if (!opened) {
-        console.warn(`[CodeMate AI] Could not open file tab for update: ${fileName}`);
+        console.warn(`[FastAC] Could not open file tab for update: ${fileName}`);
         continue;
       }
 
@@ -1593,7 +1541,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       const isMatch = Boolean(activeTab && this.isMatchingFile(activeTab, fileName));
 
       if (!isMatch) {
-        console.error(`[CodeMate AI] SAFETY GUARD: Active editor is '${activeTab}', expected '${fileName}'. Aborting insertion into wrong file to prevent file contamination!`);
+        console.error(`[FastAC] SAFETY GUARD: Active editor is '${activeTab}', expected '${fileName}'. Aborting insertion into wrong file to prevent file contamination!`);
         continue;
       }
 
@@ -1619,7 +1567,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         await win.workbench.commands.executeCommand('workbench.action.files.saveAll');
         return true;
       } catch (e) {
-        console.warn('[CodeMate AI] saveAll command warning:', e);
+        console.warn('[FastAC] saveAll command warning:', e);
       }
     }
 

@@ -1,21 +1,24 @@
 {
   "manifest_version": 3,
-  "name": "CodeMate AI — Your Intelligent Coding Companion",
-  "short_name": "CodeMate AI",
+  "name": "FastAC — AI Coding Companion & Problem Solver",
+  "short_name": "FastAC",
   "version": "1.0.0",
-  "description": "Smart coding companion with verified in-editor integration, algorithmic practice hints, and smart clipboard tools for competitive programming on CodeChef.",
+  "description": "Smart algorithmic practice hints, in-editor integration, and natural coding companion for competitive programming and computer science labs.",
   "permissions": [
     "activeTab",
     "sidePanel",
     "storage",
-    "clipboardRead",
     "clipboardWrite"
   ],
   "host_permissions": [
     "https://*.codechef.com/*",
     "https://codechef.com/*",
-    "https://*.codemateai.com/*",
-    "https://codemateai.com/*"
+    "https://*.fastac.dev/*",
+    "https://fastac.dev/*",
+    "https://*.fastac.in/*",
+    "https://fastac.in/*",
+    "https://*.leetcode.com/*",
+    "https://leetcode.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
@@ -26,7 +29,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "CodeMate AI",
+    "default_title": "FastAC",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
@@ -46,11 +49,22 @@
       "all_frames": true
     },
     {
+      "matches": ["https://*.leetcode.com/*", "https://leetcode.com/*"],
+      "js": ["content-main.js"],
+      "world": "MAIN",
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
       "matches": [
         "https://*.codechef.com/*",
         "https://codechef.com/*",
-        "https://*.codemateai.com/*",
-        "https://codemateai.com/*"
+        "https://*.fastac.dev/*",
+        "https://fastac.dev/*",
+        "https://*.fastac.in/*",
+        "https://fastac.in/*",
+        "https://*.leetcode.com/*",
+        "https://leetcode.com/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle",

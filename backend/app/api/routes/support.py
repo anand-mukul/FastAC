@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Customer Support Endpoints
+FastAC — Phase 8 Customer Support Endpoints
 Customer ticketing with strict segregation between user-visible communications and staff-only internal notes.
 """
 
@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.db.base import utc_now
 from app.db.session import get_db
 from app.models.enums import UserRole
-from app.models.support import SupportAttachment, SupportMessage, SupportTicket
+from app.models.support import SupportMessage, SupportTicket
 from app.models.user import User
 from app.schemas.support import (
     SupportInternalNoteCreateRequest,

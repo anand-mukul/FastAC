@@ -1,5 +1,5 @@
 """
-CodeMate AI — Project Indexer Parsers
+FastAC — Project Indexer Parsers
 """
 
 from app.services.project_indexer.parsers.java_parser import JavaParser

@@ -76,7 +76,7 @@ const ThemeContext = createContext<ThemeContextType>({
   availableThemes: THEME_OPTIONS,
 });
 
-const THEME_STORAGE_KEY = 'codemate_theme_v1';
+const THEME_STORAGE_KEY = 'fastac_theme_v1';
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<ThemeId>(() => {

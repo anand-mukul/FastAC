@@ -13,15 +13,15 @@ import {
   Settings,
   Shield,
   LogOut,
-  Sparkles,
-  ExternalLink,
   ShieldAlert,
   ChevronRight,
   Terminal,
+  Download,
 } from "lucide-react";
+import { ChromeIcon } from "@/components/ui/icons";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { ExtensionModal } from "@/components/extension-modal";
 
 interface NavItem {
   title: string;
@@ -100,12 +100,12 @@ export function CustomerSidebar({ isOpen, onClose }: CustomerSidebarProps) {
       >
         {/* Brand Header */}
         <div className="flex h-14 items-center justify-between px-4 border-b border-border">
-          <Link href="/dashboard" className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-mono font-bold text-sm shadow-xs">
+          <Link href="/" className="flex items-center gap-2.5 group">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-mono font-bold text-sm shadow-xs group-hover:scale-105 transition">
               <Terminal className="size-4" />
             </div>
             <div className="flex flex-col">
-              <span className="font-bold text-xs tracking-tight text-foreground">CodeMate AI</span>
+              <span className="font-bold text-xs tracking-tight text-foreground">FastAC</span>
               <span className="text-[10px] text-muted-foreground font-mono">Developer Portal</span>
             </div>
           </Link>
@@ -149,6 +149,23 @@ export function CustomerSidebar({ isOpen, onClose }: CustomerSidebarProps) {
             </div>
           ))}
 
+          {/* Quick Extension Download Box */}
+          <div className="p-3 rounded-xl bg-muted/40 border border-border/80 space-y-2 mt-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+              <ChromeIcon className="size-3.5 text-amber-400" />
+              <span>Browser Extension</span>
+            </div>
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              Inject solutions directly into CodeChef with Monaco column safety.
+            </p>
+            <ExtensionModal>
+              <button className="w-full py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-[11px] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shadow-xs">
+                <Download className="size-3" />
+                <span>Get Extension (ZIP)</span>
+              </button>
+            </ExtensionModal>
+          </div>
+
           {/* Admin Switcher Shortcut (Rendered only for verified ADMIN users) */}
           {isAdmin && (
             <div className="pt-2 border-t border-border/80">
@@ -171,8 +188,16 @@ export function CustomerSidebar({ isOpen, onClose }: CustomerSidebarProps) {
           )}
         </div>
 
-        {/* User Account Footer */}
-        <div className="p-3 border-t border-border bg-card/60">
+        {/* Legal Links & User Account Footer */}
+        <div className="p-3 border-t border-border bg-card/60 space-y-2">
+          <div className="flex items-center justify-between text-[10px] text-muted-foreground px-1 font-mono">
+            <Link href="/privacy" className="hover:text-foreground transition">Privacy</Link>
+            <span>•</span>
+            <Link href="/terms" className="hover:text-foreground transition">Terms</Link>
+            <span>•</span>
+            <Link href="/refund" className="hover:text-foreground transition">Refunds</Link>
+          </div>
+
           <div className="flex items-center justify-between rounded-lg border border-border/70 bg-background/50 p-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
@@ -192,7 +217,7 @@ export function CustomerSidebar({ isOpen, onClose }: CustomerSidebarProps) {
               variant="ghost"
               size="icon"
               onClick={handleLogout}
-              className="size-7 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 shrink-0"
+              className="size-7 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 shrink-0 cursor-pointer"
               title="Sign Out"
             >
               <LogOut className="size-3.5" />
@@ -204,4 +229,3 @@ export function CustomerSidebar({ isOpen, onClose }: CustomerSidebarProps) {
     </>
   );
 }
-

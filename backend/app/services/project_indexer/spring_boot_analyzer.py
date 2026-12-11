@@ -1,12 +1,12 @@
 """
-CodeMate AI — Phase 7 Spring Boot Specialized Intelligence Engine
+FastAC — Phase 7 Spring Boot Specialized Intelligence Engine
 Identifies Spring components (@RestController, @Service, @Repository, @Entity),
 maps REST endpoints, checks JPA relationships, and detects architectural anti-patterns.
 """
 
 import json
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Tuple
 
 
 class SpringBootAnalyzer:
@@ -30,9 +30,6 @@ class SpringBootAnalyzer:
         dtos: List[Dict] = []
         endpoints: List[Dict] = []
         potential_issues: List[Dict] = []
-
-        # Map symbol_name -> symbol
-        sym_map = {s["symbol_name"]: s for s in symbols}
 
         for sym in symbols:
             name = sym["symbol_name"]
@@ -106,7 +103,6 @@ class SpringBootAnalyzer:
 
         # Architectural Layer Validation & Anti-Pattern Detection
         repo_names = {r["name"] for r in repositories}
-        service_names = {s["name"] for s in services}
 
         for dep in dependencies:
             src = dep["source_symbol_name"]

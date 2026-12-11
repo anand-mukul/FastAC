@@ -1,9 +1,9 @@
 """
-CodeMate AI — Authentication Endpoints
+FastAC — Authentication Endpoints
 Provides registration, Argon2id login, token refresh rotation, email verification, and password recovery.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
@@ -53,6 +53,15 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register_user(payload: UserRegisterRequest, db: AsyncSession = Depends(get_db)):
     """Registers a new user account with Argon2id password hashing and sends verification token."""
+    from app.services.platform_settings import get_platform_settings
+
+    plat_cfg = await get_platform_settings(db)
+    if not plat_cfg.get("allow_new_registrations", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="New user registrations are temporarily disabled by platform administrators.",
+        )
+
     email = normalize_email(payload.email)
 
     # Validate password strength
@@ -183,33 +192,55 @@ async def login_with_google(
 
     try:
         is_live_google_id = (
-            settings.ENVIRONMENT != "test"
-            and google_client_id
+            bool(google_client_id)
             and not (
                 "your_google_client_id_here" in google_client_id
                 or "mock" in google_client_id
             )
         )
-        if is_live_google_id:
+        if settings.ENVIRONMENT != "test" and not is_live_google_id:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Google OAuth is not configured on this server.",
+            )
+
+        if settings.ENVIRONMENT == "test":
+            from jose import jwt
+            header = jwt.get_unverified_header(token_str)
+            if header.get("alg") == "HS256":
+                # Strictly test-only HS256 verification (signature verification MUST remain enabled)
+                idinfo = jwt.decode(
+                    token_str,
+                    "secret",
+                    algorithms=["HS256"],
+                    options={"verify_signature": True, "verify_aud": False},
+                )
+            else:
+                from google.oauth2 import id_token as google_id_token
+                from google.auth.transport import requests as google_requests
+                idinfo = google_id_token.verify_oauth2_token(
+                    token_str, google_requests.Request(), google_client_id
+                )
+        else:
             from google.oauth2 import id_token as google_id_token
             from google.auth.transport import requests as google_requests
             idinfo = google_id_token.verify_oauth2_token(
                 token_str, google_requests.Request(), google_client_id
             )
-        else:
-            from jose import jwt
-            # Fallback decode for development/testing when placeholder or mock client ID is used
-            idinfo = jwt.decode(
-                token_str,
-                "secret",
-                algorithms=["HS256"],
-                options={"verify_signature": False, "verify_aud": False},
-            )
 
-        email = normalize_email(idinfo.get("email"))
+        raw_email = idinfo.get("email")
+        if not raw_email or idinfo.get("email_verified") is not True:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Google account email must be verified.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        email = normalize_email(raw_email)
         google_sub = idinfo.get("sub")
         display_name = idinfo.get("name") or idinfo.get("given_name") or email.split("@")[0]
-        email_verified = idinfo.get("email_verified", True)
+        email_verified = True
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -518,8 +549,9 @@ async def change_password(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
 
     user.password_hash = hash_password(payload.new_password)
+    await SessionService.terminate_all_sessions(db, user.id)
     await db.commit()
-    return {"success": True, "message": "Password changed successfully."}
+    return {"success": True, "message": "Password changed successfully. Active sessions revoked."}
 
 
 @router.post("/handoff/create", response_model=HandoffCreateResponse)

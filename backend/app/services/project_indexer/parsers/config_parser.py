@@ -1,11 +1,11 @@
 """
-CodeMate AI — Phase 7 Secure Build & Configuration Parser
+FastAC — Phase 7 Secure Build & Configuration Parser
 Parses pom.xml, build.gradle, and application.properties/yml files with XXE protection.
 """
 
 import re
 import xml.etree.ElementTree as ET
-from typing import Dict, List, Optional
+from typing import Dict
 
 
 class ConfigParser:
@@ -73,20 +73,4 @@ class ConfigParser:
             result["parse_error"] = str(e)
 
         return result
-
-    @classmethod
-    def parse_application_properties(cls, content: str) -> Dict[str, str]:
-        """Parses standard Java .properties key=value configurations."""
-        config: Dict[str, str] = {}
-        for line in content.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or line.startswith("!"):
-                continue
-            if "=" in line:
-                key, val = line.split("=", 1)
-                config[key.strip()] = val.strip()
-            elif ":" in line:
-                key, val = line.split(":", 1)
-                config[key.strip()] = val.strip()
-        return config
 

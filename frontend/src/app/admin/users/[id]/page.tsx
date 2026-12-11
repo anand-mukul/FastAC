@@ -5,20 +5,11 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
-  Shield,
-  CreditCard,
-  Laptop,
-  Clock,
-  FileText,
   Ban,
   UserCheck,
   UserX,
-  LogOut,
   Send,
-  CheckCircle2,
   AlertCircle,
-  ExternalLink,
-  Layers,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Button } from "@/components/ui/button";
@@ -54,7 +45,7 @@ export default function AdminUserDetailPage() {
   }, [userId]);
 
   React.useEffect(() => {
-    loadUser();
+    void Promise.resolve().then(() => loadUser());
   }, [loadUser]);
 
   const handleAddNote = async (e: React.FormEvent) => {
@@ -83,9 +74,9 @@ export default function AdminUserDetailPage() {
 
   const handleSuspendToggle = async () => {
     if (!data) return;
-    const isSuspended = data.user.account_status.toLowerCase() === "suspended";
+    const isCurrentlySuspended = (data.user.account_status || "").toUpperCase() === "SUSPENDED";
     try {
-      if (isSuspended) {
+      if (isCurrentlySuspended) {
         await adminApi.reactivateUser(userId);
       } else {
         await adminApi.suspendUser(userId, "Admin manual suspension");
@@ -98,9 +89,9 @@ export default function AdminUserDetailPage() {
 
   const handleBanToggle = async () => {
     if (!data) return;
-    const isBanned = data.user.account_status.toLowerCase() === "banned";
+    const isCurrentlyBanned = (data.user.account_status || "").toUpperCase() === "DISABLED" || (data.user.account_status || "").toUpperCase() === "BANNED";
     try {
-      if (isBanned) {
+      if (isCurrentlyBanned) {
         await adminApi.unbanUser(userId);
       } else {
         await adminApi.banUser(userId, "Admin manual ban");
@@ -133,9 +124,9 @@ export default function AdminUserDetailPage() {
   }
 
   const user = data.user;
-  const sub = data.subscription;
-  const isSuspended = user.account_status.toLowerCase() === "suspended";
-  const isBanned = user.account_status.toLowerCase() === "banned";
+  const sub = data.active_subscription || data.subscription || null;
+  const isSuspended = (user.account_status || "").toUpperCase() === "SUSPENDED";
+  const isBanned = (user.account_status || "").toUpperCase() === "DISABLED" || (user.account_status || "").toUpperCase() === "BANNED";
 
   return (
     <div className="space-y-6">
@@ -240,7 +231,7 @@ export default function AdminUserDetailPage() {
             <div className="space-y-3 text-xs">
               <div className="flex justify-between py-1 border-b border-border/50">
                 <span className="text-muted-foreground">Active Sessions</span>
-                <span className="font-mono font-medium text-foreground">{data.active_sessions?.length || 0} active</span>
+                <span className="font-mono font-medium text-foreground">{(data.sessions || data.active_sessions || []).filter((s) => (s.session_status || 'ACTIVE').toUpperCase() === 'ACTIVE').length} active</span>
               </div>
               <div className="flex justify-between py-1 border-b border-border/50">
                 <span className="text-muted-foreground">Bound Devices</span>
@@ -280,9 +271,9 @@ export default function AdminUserDetailPage() {
                 <span className="text-[11px] text-muted-foreground">Expires: {sub.current_period_end ? new Date(sub.current_period_end).toLocaleDateString() : "Never"}</span>
               </div>
               <div className="rounded-lg border border-border p-4 bg-muted/20">
-                <span className="text-xs text-muted-foreground">Daily AI Solve Quota</span>
-                <p className="mt-1 text-lg font-bold font-mono text-foreground">{sub.daily_ai_solves_used} / {sub.ai_usage_limit}</p>
-                <span className="text-[11px] text-muted-foreground">Resets at midnight UTC</span>
+                <span className="text-xs text-muted-foreground">AI Requests Recorded</span>
+                <p className="mt-1 text-lg font-bold font-mono text-foreground">{data.ai_requests_count ?? sub.usage_today ?? sub.daily_ai_solves_used ?? 0}</p>
+                <span className="text-[11px] text-muted-foreground">Account total</span>
               </div>
               <div className="rounded-lg border border-border p-4 bg-muted/20">
                 <span className="text-xs text-muted-foreground">Device Limit</span>
@@ -314,12 +305,12 @@ export default function AdminUserDetailPage() {
               {data.payments?.length ? (
                 data.payments.map((p) => (
                   <tr key={p.id} className="hover:bg-muted/20">
-                    <td className="p-3 font-mono text-foreground">{p.order_id}</td>
-                    <td className="p-3 font-mono text-muted-foreground">{p.payment_id || "—"}</td>
+                    <td className="p-3 font-mono text-foreground">{p.provider_order_id || p.order_id}</td>
+                    <td className="p-3 font-mono text-muted-foreground">{p.provider_payment_id || p.payment_id || "—"}</td>
                     <td className="p-3 font-mono font-semibold text-foreground">₹{p.amount_rupees.toLocaleString()}</td>
                     <td className="p-3">
                       <span className="inline-flex rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-mono font-medium uppercase text-emerald-500">
-                        {p.payment_status}
+                        {p.status || p.payment_status}
                       </span>
                     </td>
                     <td className="p-3 font-mono text-muted-foreground uppercase">{p.provider}</td>
@@ -362,7 +353,7 @@ export default function AdminUserDetailPage() {
                     <td className="p-3">
                       <span
                         className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-mono uppercase ${
-                          d.device_status === "active"
+                          (d.device_status || "").toUpperCase() === "ACTIVE"
                             ? "bg-emerald-500/10 text-emerald-500"
                             : "bg-rose-500/10 text-rose-500"
                         }`}
@@ -374,7 +365,7 @@ export default function AdminUserDetailPage() {
                       {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : "Recently"}
                     </td>
                     <td className="p-3 text-right">
-                      {d.device_status === "active" && (
+                      {(d.device_status || "").toUpperCase() === "ACTIVE" && (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -420,7 +411,7 @@ export default function AdminUserDetailPage() {
               data.notes.map((n) => (
                 <div key={n.id} className="p-4 space-y-1 text-xs">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                    <span className="font-mono">Admin ID: {n.admin_id.slice(0, 8)}...</span>
+                    <span className="font-mono">Actor: {n.admin_email || (n.admin_id ? `${n.admin_id.slice(0, 8)}...` : "Admin")}</span>
                     <span>{new Date(n.created_at).toLocaleString()}</span>
                   </div>
                   <p className="text-foreground leading-relaxed whitespace-pre-wrap">{n.note}</p>

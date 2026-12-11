@@ -1,5 +1,5 @@
 # ==============================================================================
-# CodeMate AI — Monorepo Production .gitignore
+# FastAC — Monorepo Production .gitignore
 # Production-grade gitignore covering Extension, Frontend (Next.js), and FastAPI
 # ==============================================================================
 
@@ -25,9 +25,9 @@ frontend/.next/
 frontend/out/
 *.tsbuildinfo
 *.zip
+!frontend/public/downloads/fastac-extension.zip
 *.crx
 *.xpi
-codemate-phase0-poc/
 
 # ------------------------------------------------------------------------------
 # 3. Test Automation Scripts, Temp Profiles & Test Run Artifacts
@@ -137,9 +137,10 @@ htmlcov/
 *.db-wal
 *.sqlite
 *.sqlite3
-codemate.db*
-backend/codemate.db*
-
+fastac.db*
+backend/fastac.db*
+backend/alembic/versions/*
+backend/app/tests/*
 # ------------------------------------------------------------------------------
 # 11. Prompts, Scratch Notes & Specs
 # ------------------------------------------------------------------------------
@@ -165,23 +166,3 @@ docs/
 extension/scripts/*
 !extension/scripts/build.cjs
 !extension/scripts/generate-icons.cjs
-scripts/*
-!scripts/build.cjs
-!scripts/generate-icons.cjs
-
-backend/alembic/versions/8c937f1b2d4e_phase_8_schema.py
-
-# ------------------------------------------------------------------------------
-# 14. Extension Test Automation & Debug Runner Scripts (Non-production)
-# Retain only production build scripts; exclude dev/debug test runners
-# ------------------------------------------------------------------------------
-extension/scripts/*
-!extension/scripts/build.cjs
-!extension/scripts/generate-icons.cjs
-scripts/*
-!scripts/build.cjs
-!scripts/generate-icons.cjs
-
-backend/alembic/versions/8c937f1b2d4e_phase_8_schema.py
-backend/app/tests/*
-backend/alembic/versions/*

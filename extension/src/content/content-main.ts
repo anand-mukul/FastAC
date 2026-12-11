@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — MAIN World Script (content-main.ts)
+ * FastAC — MAIN World Script (content-main.ts)
  * 
  * Runs in the webpage execution realm to directly access `window.ace`
  * and DOM expando properties (`#submit-ide-v2.env.editor`).
@@ -14,8 +14,8 @@ import { EditorOperation, InsertionMode } from '../types/editor';
 (function () {
   'use strict';
 
-  const CHANNEL_REQUEST = 'CODEMATE_REQUEST';
-  const CHANNEL_RESPONSE = 'CODEMATE_RESPONSE';
+  const CHANNEL_REQUEST = 'FASTAC_REQUEST';
+  const CHANNEL_RESPONSE = 'FASTAC_RESPONSE';
 
   // Secure session authentication handshake for isolated world bridge
   const sessionSecret =
@@ -23,12 +23,21 @@ import { EditorOperation, InsertionMode } from '../types/editor';
       ? crypto.randomUUID()
       : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
-  document.documentElement.setAttribute('data-cm-sec', sessionSecret);
-  setTimeout(() => {
-    if (document.documentElement.hasAttribute('data-cm-sec')) {
-      document.documentElement.removeAttribute('data-cm-sec');
+  document.documentElement.setAttribute('data-fastac-sec', sessionSecret);
+  const cleanupHandshakeSecret = () => {
+    if (document.documentElement.hasAttribute('data-fastac-sec')) {
+      document.documentElement.removeAttribute('data-fastac-sec');
     }
-  }, 250);
+  };
+  const onHandshakeAck = () => {
+    cleanupHandshakeSecret();
+    window.removeEventListener('FASTAC_HANDSHAKE', onHandshakeAck);
+  };
+  window.addEventListener('FASTAC_HANDSHAKE', onHandshakeAck);
+  setTimeout(() => {
+    cleanupHandshakeSecret();
+    window.removeEventListener('FASTAC_HANDSHAKE', onHandshakeAck);
+  }, 5000);
 
   const editorManager = EditorManager.getInstance();
 
@@ -49,14 +58,14 @@ import { EditorOperation, InsertionMode } from '../types/editor';
     };
   }
 
-  window.addEventListener(CHANNEL_REQUEST, async (event: Event) => {
+  const handleBridgeRequest = async (event: Event) => {
     const customEvent = event as CustomEvent<CustomEventDetail>;
     const detail = customEvent.detail;
     if (!detail) return;
 
     // Reject unauthenticated requests from untrusted webpage scripts
     if (!detail.secret || detail.secret !== sessionSecret) {
-      console.warn('[CodeMate AI Security] Rejected unauthenticated editor bridge request');
+      console.warn('[FastAC Security] Rejected unauthenticated editor bridge request');
       return;
     }
 
@@ -199,7 +208,7 @@ import { EditorOperation, InsertionMode } from '../types/editor';
             if (openTabs.length > 1) {
               const activeTab = adapter.getActiveTab();
               if (activeTab && !adapter.isMatchingFile(activeTab, targetFile)) {
-                console.log(`[CodeMate AI] Auto-switching tab from '${activeTab}' to '${targetFile}' before insertion`);
+                console.log(`[FastAC] Auto-switching tab from '${activeTab}' to '${targetFile}' before insertion`);
                 const switched = await adapter.switchTab(targetFile);
                 if (!switched) {
                   await adapter.openWorkspaceFile(targetFile);
@@ -219,7 +228,7 @@ import { EditorOperation, InsertionMode } from '../types/editor';
 
               if (currentActive && !adapter.isMatchingFile(currentActive, targetFile)) {
                 console.warn(
-                  `[CodeMate AI] Active editor tab '${currentActive}' did not switch to '${targetFile}', but Tier-1 will locate model by URI path.`
+                  `[FastAC] Active editor tab '${currentActive}' did not switch to '${targetFile}', but Tier-1 will locate model by URI path.`
                 );
               }
             }
@@ -343,18 +352,17 @@ import { EditorOperation, InsertionMode } from '../types/editor';
     }
 
     // Dispatch typed response back to isolated world
-    window.dispatchEvent(
-      new CustomEvent(CHANNEL_RESPONSE, {
-        detail: {
-          nonce,
-          requestId: nonce, // backwards compatibility
-          success,
-          data: responseData,
-          error: success ? undefined : { code: errorCode, message: errorMessage },
-        },
-      })
-    );
-  });
+    const responseDetail = {
+      nonce,
+      requestId: nonce, // backwards compatibility
+      success,
+      data: responseData,
+      error: success ? undefined : { code: errorCode, message: errorMessage },
+    };
+    window.dispatchEvent(new CustomEvent(CHANNEL_RESPONSE, { detail: responseDetail }));
+  };
+
+  window.addEventListener(CHANNEL_REQUEST, handleBridgeRequest);
 
   function findRunButton(): HTMLElement | null {
     const selectors = [
@@ -466,5 +474,5 @@ import { EditorOperation, InsertionMode } from '../types/editor';
     return { status: 'IDLE' };
   }
 
-  console.log('[CodeMate AI] Main world adapter initialized.');
+  console.log('[FastAC] Main world adapter initialized.');
 })();

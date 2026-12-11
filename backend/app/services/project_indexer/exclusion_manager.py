@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 7 Exclusion Manager
+FastAC — Phase 7 Exclusion Manager
 Enforces repository exclusion rules (.gitignore, .env, build artifacts, binaries, and credentials).
 """
 

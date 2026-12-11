@@ -1,11 +1,11 @@
 """
-CodeMate AI — Phase 8 Analytics Models
+FastAC — Phase 8 Analytics Models
 Privacy-preserving event logging, daily rollups, and user telemetry preferences.
 """
 
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, generate_uuid, utc_now
@@ -24,6 +24,13 @@ class AnalyticsEvent(Base):
     failure_category: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     token_usage: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     model_identifier: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    provider: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
+    prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    error_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
+    error_message: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    cascade_trail_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     plan_identifier: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     application_version: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     request_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)

@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Analytics Event Validator
+FastAC — Phase 8 Analytics Event Validator
 Enforces strict allowlists, rejects client-forged billing events, and enforces temporal validity.
 """
 
@@ -26,6 +26,8 @@ ALLOWLISTED_EVENTS = {
     "ai_request_started",
     "ai_request_completed",
     "ai_request_failed",
+    "ai_model_failure",
+    "ai_fallback_triggered",
     "code_generated",
     "code_explained",
     "code_analyzed",

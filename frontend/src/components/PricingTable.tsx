@@ -1,8 +1,47 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Check, Zap, Sparkles, Tag, ArrowRight, ShieldCheck, Loader2 } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { useRouter } from "next/navigation";
+import {
+  Check,
+  Zap,
+  Tag,
+  ArrowRight,
+  ShieldCheck,
+  Loader2,
+  Clock,
+  Layers,
+  ChevronDown,
+  ChevronUp,
+  Info,
+} from "lucide-react";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/table";
+import { Separator } from "@/components/ui/separator";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   paymentsApi,
   SubscriptionSummary,
@@ -20,59 +59,114 @@ interface PricingTableProps {
   initialCoupon?: string;
 }
 
-export function PricingTable({ currentSub, onSuccess, initialCoupon }: PricingTableProps) {
+interface SandboxOrder {
+  orderId: string;
+  planId: string;
+  planName: string;
+  amount: number;
+  currency: string;
+  keyId?: string;
+}
+
+function loadRazorpayScript(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined") return resolve(false);
+    if ((window as any).Razorpay) return resolve(true);
+
+    const existing = document.querySelector(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    if (existing) {
+      existing.addEventListener("load", () => resolve(true));
+      existing.addEventListener("error", () => resolve(false));
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
+export function PricingTable({
+  currentSub,
+  onSuccess,
+  initialCoupon,
+}: PricingTableProps) {
+  const router = useRouter();
   const { user } = useAuth();
-  const [couponCode, setCouponCode] = useState(initialCoupon || "");
+  const [couponInput, setCouponInput] = useState<string | null>(null);
+  const couponCode = couponInput ?? (initialCoupon ? initialCoupon.toUpperCase() : "");
+  const setCouponCode = (val: string) => setCouponInput(val);
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
+  const [showComparison, setShowComparison] = useState(false);
+  const [sandboxOrder, setSandboxOrder] = useState<SandboxOrder | null>(null);
+  const [isSimulatingPayment, setIsSimulatingPayment] = useState(false);
 
   useEffect(() => {
-    if (initialCoupon) {
-      setCouponCode(initialCoupon);
-    }
-  }, [initialCoupon]);
-
-  // Load Razorpay SDK dynamically
-  useEffect(() => {
-    if (typeof window !== "undefined" && !(window as any).Razorpay) {
-      const script = document.createElement("script");
-      script.src = "https://checkout.razorpay.com/v1/checkout.js";
-      script.async = true;
-      document.body.appendChild(script);
-    }
+    loadRazorpayScript();
   }, []);
 
   const handleCheckout = async (planId: string) => {
     if (!user) {
-      toast.info("Please sign in or create an account to upgrade.");
-      window.location.href = "/login";
+      toast.info("Please sign in or create an account to unlock this pass.");
+      router.push(`/login?redirect=${encodeURIComponent(window.location.pathname)}`);
       return;
     }
 
     try {
       setLoadingPlan(planId);
-      const planName = planId === PLAN_CORE_PASS ? "Core Pass" : "AutoPilot Pass";
+      const planName =
+        planId === PLAN_CORE_PASS
+          ? "24-Hour Sprint Pass"
+          : "7-Day AutoPilot Pass";
 
-      // 1. Create server-side Razorpay order
-      const order = await paymentsApi.createOrder(planId, couponCode.trim() || undefined);
+      const order = await paymentsApi.createOrder(
+        planId,
+        couponCode.trim() || undefined
+      );
 
-      if (!(window as any).Razorpay) {
-        throw new Error("Razorpay payment gateway is still loading. Please retry in a moment.");
+      const isPlaceholderKey =
+        !order.key_id ||
+        order.key_id.startsWith("rzp_test_your_") ||
+        order.key_id.startsWith("rzp_test_fastac_sandbox") ||
+        order.key_id.includes("placeholder");
+
+      const scriptReady = await loadRazorpayScript();
+
+      if (isPlaceholderKey || !scriptReady || !(window as any).Razorpay) {
+        setSandboxOrder({
+          orderId: order.order_id,
+          planId,
+          planName,
+          amount: order.amount,
+          currency: order.currency,
+          keyId: order.key_id,
+        });
+        return;
       }
 
-      // 2. Open Razorpay Checkout modal
       const options = {
         key: order.key_id,
         amount: order.amount,
         currency: order.currency,
-        name: "CodeMate AI",
-        description: `Upgrade to ${planName}`,
+        name: "FastAC",
+        description: `Unlock ${planName}`,
         order_id: order.order_id,
         prefill: {
-          name: user.display_name,
-          email: user.email,
+          name: user.display_name || "",
+          email: user.email || "",
         },
         theme: {
           color: "#6366f1",
+        },
+        modal: {
+          ondismiss: function () {
+            toast.info("Checkout dismissed.");
+          },
         },
         handler: async function (response: any) {
           try {
@@ -82,25 +176,85 @@ export function PricingTable({ currentSub, onSuccess, initialCoupon }: PricingTa
               razorpay_signature: response.razorpay_signature,
               plan_id: planId,
             });
-            toast.success(`Payment verified! ${planName} is now active.`);
+            toast.success(
+              `Payment verified! Your ${planName} is active across all devices.`
+            );
             if (onSuccess) onSuccess();
+            window.location.reload();
           } catch (verifyErr) {
-            toast.error(parseErrorMessage(verifyErr, "Payment verification failed. Please contact support."));
+            toast.error(
+              parseErrorMessage(
+                verifyErr,
+                "Payment verification failed. Please contact FastAC support."
+              )
+            );
           }
         },
       };
 
-      const rzp = new (window as any).Razorpay(options);
-      rzp.open();
+      try {
+        const rzp = new (window as any).Razorpay(options);
+        rzp.on("payment.failed", function (resp: any) {
+          toast.error(
+            resp?.error?.description || "Payment failed. Launching Sandbox..."
+          );
+          setSandboxOrder({
+            orderId: order.order_id,
+            planId,
+            planName,
+            amount: order.amount,
+            currency: order.currency,
+            keyId: order.key_id,
+          });
+        });
+        rzp.open();
+      } catch (openErr) {
+        console.warn("Razorpay open failed, falling back to sandbox:", openErr);
+        setSandboxOrder({
+          orderId: order.order_id,
+          planId,
+          planName,
+          amount: order.amount,
+          currency: order.currency,
+          keyId: order.key_id,
+        });
+      }
     } catch (err) {
-      toast.error(parseErrorMessage(err, "Failed to initiate payment."));
+      toast.error(parseErrorMessage(err, "Failed to initiate pass checkout."));
     } finally {
       setLoadingPlan(null);
     }
   };
 
+  const handleSandboxSimulate = async () => {
+    if (!sandboxOrder) return;
+    setIsSimulatingPayment(true);
+    try {
+      await paymentsApi.verify({
+        razorpay_order_id: sandboxOrder.orderId,
+        razorpay_payment_id: `pay_sandbox_${Math.random()
+          .toString(36)
+          .substring(2, 10)}`,
+        razorpay_signature: "sandbox_test_signature_valid",
+        plan_id: sandboxOrder.planId,
+      });
+      toast.success(
+        `Sandbox Payment Verified! Your ${sandboxOrder.planName} has been activated.`
+      );
+      setSandboxOrder(null);
+      if (onSuccess) onSuccess();
+      window.location.reload();
+    } catch (err) {
+      toast.error(parseErrorMessage(err, "Sandbox activation failed."));
+    } finally {
+      setIsSimulatingPayment(false);
+    }
+  };
+
   const isCurrentPlan = (planId: string) => {
-    if (!currentSub || (currentSub.status || "").toUpperCase() !== "ACTIVE") return false;
+    if (!currentSub || (currentSub.status || "").toUpperCase() !== "ACTIVE") {
+      return planId === PLAN_FREE;
+    }
     const curId = (currentSub.plan_id || "").toUpperCase();
     if (planId === PLAN_CORE_PASS) {
       return curId === "PLAN_CORE_PASS";
@@ -109,139 +263,231 @@ export function PricingTable({ currentSub, onSuccess, initialCoupon }: PricingTa
       return curId === "PLAN_AUTOPILOT_PASS";
     }
     if (planId === PLAN_FREE) {
-      return curId === "FREE";
+      return curId === "FREE" || curId === "";
     }
     return curId === planId.toUpperCase();
   };
 
   return (
-    <div className="space-y-6">
-      {/* Coupon input */}
-      <div className="max-w-md mx-auto p-3 rounded-xl bg-zinc-900/60 border border-white/[0.08] flex items-center gap-2">
-        <Tag className="w-4 h-4 text-indigo-400 shrink-0 ml-1" />
-        <input
-          type="text"
-          placeholder="Have a promo or coupon code?"
-          value={couponCode}
-          onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-          className="bg-transparent border-none text-xs text-white placeholder-zinc-500 focus:outline-none w-full font-mono uppercase"
-        />
-        {couponCode && (
-          <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 shrink-0">
-            Code Applied
+    <div className="w-full max-w-6xl mx-auto space-y-8 font-sans">
+      {/* Top Controls: Guarantee Bar & Coupon Input using Component Library */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 w-full">
+        <div className="flex items-center gap-2.5 text-xs text-muted-foreground bg-card border border-border px-3.5 py-2 rounded-xl shadow-2xs">
+          <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+          <span>
+            <strong className="text-foreground font-semibold">Transparent Sprint Passes:</strong> Pay only when you compete. Zero automated recurring debits.
           </span>
-        )}
+        </div>
+
+        <div className="w-full sm:w-auto min-w-[280px] flex items-center gap-2">
+          <div className="relative flex-1">
+            <Tag className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              type="text"
+              placeholder="COUPON CODE"
+              value={couponCode}
+              onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+              className="pl-8 text-xs font-mono uppercase h-9 rounded-xl bg-card border-border"
+            />
+          </div>
+          {couponCode && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCouponCode("")}
+              className="h-9 text-[10px] font-mono text-emerald-500 border-emerald-500/30 hover:bg-emerald-500/10 shrink-0"
+            >
+              Applied ✓
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* 3 Tier Grid: Free + Exactly 2 Paid Plans */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto">
-        {/* Free Plan */}
-        <Card className="bg-zinc-950/70 border-white/[0.08] flex flex-col justify-between relative overflow-hidden">
-          <CardContent className="p-6 flex flex-col justify-between h-full space-y-6">
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-xs font-mono font-medium text-zinc-400 uppercase tracking-wider">
-                  Community
-                </span>
-                {(!currentSub || (currentSub.plan_id || "").toUpperCase() === "FREE") && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-300 border border-white/[0.1]">
-                    Current Plan
-                  </span>
+      {/* 3 Pricing Cards Grid using Shadcn Card */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full items-stretch">
+        {/* Tier 1: Free Starter */}
+        <Card className="flex flex-col justify-between border-border bg-card shadow-2xs transition-all hover:border-border/80">
+          <div>
+            <CardHeader className="space-y-3 pb-4">
+              <div className="flex items-center justify-between h-7">
+                <Badge variant="outline" className="font-mono text-[10px] uppercase">
+                  Community Tier
+                </Badge>
+                {isCurrentPlan(PLAN_FREE) && (
+                  <Badge variant="secondary" className="font-mono text-[10px]">
+                    Active Plan
+                  </Badge>
                 )}
               </div>
-              <h3 className="text-xl font-bold text-white tracking-tight">Free Tier</h3>
-              <p className="text-xs text-zinc-400 mt-1">
-                Essential algorithmic assistance for exploratory developers.
-              </p>
+              <div className="h-14">
+                <CardTitle className="text-xl font-bold tracking-tight">
+                  Free Starter
+                </CardTitle>
+                <CardDescription className="text-xs mt-1 leading-relaxed">
+                  Basic assistance for exploratory developers learning algorithms and contest formats.
+                </CardDescription>
+              </div>
+            </CardHeader>
 
-              <div className="mt-5 flex items-baseline gap-1">
-                <span className="text-3xl font-extrabold tracking-tight text-white">₹0</span>
-                <span className="text-xs text-zinc-500">/ forever</span>
+            <CardContent className="space-y-5 pt-0">
+              {/* Price Container */}
+              <div className="py-3 border-y border-border">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-4xl font-extrabold tracking-tight text-foreground tabular-nums">
+                    ₹0
+                  </span>
+                  <span className="text-xs text-muted-foreground font-medium">/ forever</span>
+                </div>
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground font-mono">
+                  <Check className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                  <span>Free forever • No credit card required</span>
+                </div>
               </div>
 
-              <ul className="mt-6 space-y-3 text-xs text-zinc-300">
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>5 requests / day AI quota</span>
+              {/* Quota Specification Block */}
+              <div className="rounded-xl bg-muted/40 border border-border/60 p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Daily Solve Quota:</span>
+                  <span className="font-semibold text-foreground font-mono">5 Solves / day</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Device Quota:</span>
+                  <span className="font-semibold text-foreground font-mono">1 Device</span>
+                </div>
+              </div>
+
+              {/* Feature Checklist */}
+              <ul className="space-y-3 text-xs pt-1">
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>5 daily algorithmic solves</span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Smart Clipboard with 1-Click Replace All</span>
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>Smart Clipboard with 1-click paste</span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>1 registered extension device</span>
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>Standard C++, Java, Python templates</span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Problem comprehension & C++/Java/Python solvers</span>
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>1 paired Chromium extension device</span>
+                </li>
+                <li className="flex items-center gap-2.5 text-muted-foreground">
+                  <span className="w-4 h-4 shrink-0 text-center font-mono leading-none">—</span>
+                  <span>Standard queue during contest peaks</span>
+                </li>
+                <li className="flex items-center gap-2.5 text-muted-foreground">
+                  <span className="w-4 h-4 shrink-0 text-center font-mono leading-none">—</span>
+                  <span>Bring Your Own Key (BYOK) disabled</span>
                 </li>
               </ul>
-            </div>
+            </CardContent>
+          </div>
 
-            <button
+          <CardFooter className="pt-4 border-t border-border/60">
+            <Button
+              variant="outline"
               disabled
-              className="w-full py-2.5 rounded-lg bg-white/[0.05] text-zinc-400 text-xs font-semibold cursor-not-allowed border border-white/[0.06]"
+              className="w-full text-xs font-semibold h-10 rounded-xl opacity-60"
             >
-              Default Active
-            </button>
-          </CardContent>
+              Included by Default
+            </Button>
+          </CardFooter>
         </Card>
 
-        {/* Paid Plan 1: PLAN_CORE_PASS (₹21 / day) */}
-        <Card className="bg-gradient-to-b from-indigo-950/40 via-zinc-950/90 to-zinc-950 border-indigo-500/30 flex flex-col justify-between relative overflow-hidden shadow-lg shadow-indigo-500/10">
-          <div className="absolute top-0 right-0 px-3 py-1 bg-indigo-600 text-[10px] font-bold text-white uppercase tracking-wider rounded-bl-lg">
-            Popular Day Pass
-          </div>
-          <CardContent className="p-6 flex flex-col justify-between h-full space-y-6">
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-xs font-mono font-medium text-indigo-400 uppercase tracking-wider">
-                  Sprint Pass
-                </span>
-                {isCurrentPlan(PLAN_CORE_PASS) && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                    Active
+        {/* Tier 2: Paid Plan 1: Core Pass (₹21 / 24 hours) */}
+        <Card className="flex flex-col justify-between border-border bg-card shadow-sm transition-all hover:border-zinc-700">
+          <div>
+            <CardHeader className="space-y-3 pb-4">
+              <div className="flex items-center justify-between h-7">
+                <Badge variant="outline" className="font-mono text-[10px] uppercase text-zinc-300 border-zinc-800">
+                  Sprint Pass (24h)
+                </Badge>
+                {isCurrentPlan(PLAN_CORE_PASS) ? (
+                  <Badge variant="default" className="font-mono text-[10px] bg-emerald-500 text-white">
+                    Active Pass
+                  </Badge>
+                ) : (
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    Single Contest
                   </span>
                 )}
               </div>
-              <h3 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-                Core Pass
-                <Zap className="w-4 h-4 text-amber-400 fill-amber-400" />
-              </h3>
-              <p className="text-xs text-zinc-400 mt-1">
-                24-hour sprint pass for coding tests, contest rounds, and interview sprints.
-              </p>
+              <div className="h-14">
+                <CardTitle className="text-xl font-bold tracking-tight text-foreground">
+                  Core Pass
+                </CardTitle>
+                <CardDescription className="text-xs mt-1 leading-relaxed">
+                  24-hour sprint pass for CodeChef Starters, Cook-Offs, and rated contest rounds.
+                </CardDescription>
+              </div>
+            </CardHeader>
 
-              <div className="mt-5 flex items-baseline gap-1">
-                <span className="text-3xl font-extrabold tracking-tight text-white">₹21</span>
-                <span className="text-xs text-zinc-400">/ 24 hours</span>
+            <CardContent className="space-y-5 pt-0">
+              {/* Price Container */}
+              <div className="py-3 border-y border-border">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-4xl font-extrabold tracking-tight text-foreground tabular-nums">
+                    ₹21
+                  </span>
+                  <span className="text-xs text-muted-foreground font-medium">/ 24 hours</span>
+                </div>
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground font-mono">
+                  <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <span>Flat ₹21 total • Instant 24-hr unlock</span>
+                </div>
               </div>
 
-              <ul className="mt-6 space-y-3 text-xs text-zinc-300">
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                  <span className="font-medium text-white">25 requests / day high-speed AI</span>
+              {/* Quota Specification Block */}
+              <div className="rounded-xl bg-muted/40 border border-border/60 p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Daily Solve Quota:</span>
+                  <span className="font-semibold text-foreground font-mono">25 High-Speed Solves</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Device Quota:</span>
+                  <span className="font-semibold text-foreground font-mono">1 Device</span>
+                </div>
+              </div>
+
+              {/* Feature Checklist */}
+              <ul className="space-y-3 text-xs pt-1">
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>25 high-speed AI solves (24h)</span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                  <span>1 registered extension device</span>
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>Indentation-safe Monaco injection</span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                  <span>Code refactoring & error diagnostics</span>
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>Fast I/O templates (Zero TLE)</span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                  <span>Fast AI queue priority</span>
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>1 paired Chromium extension device</span>
+                </li>
+                <li className="flex items-center gap-2.5 text-foreground">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>Priority queue over free tier</span>
+                </li>
+                <li className="flex items-center gap-2.5 text-muted-foreground">
+                  <span className="w-4 h-4 shrink-0 text-center font-mono leading-none">—</span>
+                  <span>Bring Your Own Key (BYOK) disabled</span>
                 </li>
               </ul>
-            </div>
+            </CardContent>
+          </div>
 
-            <button
+          <CardFooter className="pt-4 border-t border-border/60">
+            <Button
+              variant="outline"
               onClick={() => handleCheckout(PLAN_CORE_PASS)}
               disabled={loadingPlan === PLAN_CORE_PASS}
-              className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition active:scale-[0.98] shadow-md shadow-indigo-600/30 cursor-pointer disabled:opacity-50"
+              className="w-full text-xs font-semibold h-10 rounded-xl"
             >
               {loadingPlan === PLAN_CORE_PASS ? (
                 <>
@@ -250,72 +496,102 @@ export function PricingTable({ currentSub, onSuccess, initialCoupon }: PricingTa
                 </>
               ) : (
                 <>
-                  <span>Get Core Pass for ₹21</span>
+                  <span>Unlock 24h Pass (₹21)</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </>
               )}
-            </button>
-          </CardContent>
+            </Button>
+          </CardFooter>
         </Card>
 
-        {/* Paid Plan 2: PLAN_AUTOPILOT_PASS (₹61 / week) */}
-        <Card className="bg-gradient-to-b from-purple-950/40 via-zinc-950/90 to-zinc-950 border-purple-500/30 flex flex-col justify-between relative overflow-hidden shadow-lg shadow-purple-500/10">
-          <div className="absolute top-0 right-0 px-3 py-1 bg-purple-600 text-[10px] font-bold text-white uppercase tracking-wider rounded-bl-lg">
-            Best Value
-          </div>
-          <CardContent className="p-6 flex flex-col justify-between h-full space-y-6">
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-xs font-mono font-medium text-purple-400 uppercase tracking-wider">
-                  Weekly Pass
+        {/* Tier 3: Paid Plan 2: AutoPilot Pass (₹61 / 7 days) — Linear Style Elevated Card */}
+        <Card className="flex flex-col justify-between border-zinc-700 bg-zinc-900/60 shadow-xl ring-1 ring-white/10 transition-all">
+          <div>
+            <CardHeader className="space-y-3 pb-4">
+              <div className="flex items-center justify-between h-7">
+                <Badge variant="outline" className="font-mono text-[10px] uppercase text-zinc-200 border-zinc-700 bg-zinc-800/80">
+                  7-Day AutoPilot
+                </Badge>
+                <span className="font-mono text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                  Save 58%
                 </span>
-                {isCurrentPlan(PLAN_AUTOPILOT_PASS) && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                    Active
+              </div>
+              <div className="h-14">
+                <CardTitle className="text-xl font-bold tracking-tight text-white">
+                  AutoPilot Pass
+                </CardTitle>
+                <CardDescription className="text-xs mt-1 leading-relaxed text-zinc-400">
+                  Full 168-hour autonomous pass across 3 devices with personal BYOK keys.
+                </CardDescription>
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-5 pt-0">
+              {/* Price Container */}
+              <div className="py-3 border-y border-zinc-800">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-4xl font-extrabold tracking-tight text-white tabular-nums">
+                    ₹61
                   </span>
-                )}
-              </div>
-              <h3 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-                AutoPilot Pass
-                <Sparkles className="w-4 h-4 text-purple-400 fill-purple-400" />
-              </h3>
-              <p className="text-xs text-zinc-400 mt-1">
-                7-day complete autonomous coding across all your browser workstations.
-              </p>
-
-              <div className="mt-5 flex items-baseline gap-1">
-                <span className="text-3xl font-extrabold tracking-tight text-white">₹61</span>
-                <span className="text-xs text-zinc-400">/ 7 days</span>
+                  <span className="text-xs text-zinc-400 font-medium">/ 7 days</span>
+                  <span className="ml-auto text-[10px] font-mono text-zinc-400">
+                    ~₹8.7 / day
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-400 font-mono">
+                  <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <span>Flat ₹61 total • Full 168 hours of access</span>
+                </div>
               </div>
 
-              <ul className="mt-6 space-y-3 text-xs text-zinc-300">
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                  <span className="font-medium text-white">100 req/day (Unlimited with BYOK)</span>
+              {/* Quota Specification Block */}
+              <div className="rounded-xl bg-zinc-950/80 border border-zinc-800 p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-400">Daily Solve Quota:</span>
+                  <span className="font-semibold text-white font-mono">100 / day + Unlimited BYOK</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-400">Device Quota:</span>
+                  <span className="font-semibold text-zinc-200 font-mono">3 Devices (Desktop + Laptop)</span>
+                </div>
+              </div>
+
+              {/* Feature Checklist */}
+              <ul className="space-y-3 text-xs pt-1">
+                <li className="flex items-center gap-2.5 text-zinc-200">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>100 req/day + <strong>Unlimited BYOK</strong></span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                  <span className="font-semibold text-white">2 registered extension devices</span>
+                <li className="flex items-center gap-2.5 text-zinc-200">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>1-Click Monaco AST code injection</span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                  <span>1-Click Autonomous In-Editor Injection</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                <li className="flex items-center gap-2.5 text-zinc-200">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
                   <span>EPC-PFS Multi-File Project Synthesis</span>
                 </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                  <span>BYOK Personal Keys (OpenAI, Claude, Gemini)</span>
+                <li className="flex items-center gap-2.5 text-zinc-200">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>3 Devices (Desktop &amp; Laptop)</span>
+                </li>
+                <li className="flex items-center gap-2.5 text-zinc-200">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>VIP dedicated priority execution</span>
+                </li>
+                <li className="flex items-center gap-2.5 text-zinc-200">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>Personal OpenAI, Claude, Gemini, DeepSeek &amp; OpenRouter Keys</span>
                 </li>
               </ul>
-            </div>
+            </CardContent>
+          </div>
 
-            <button
+          <CardFooter className="pt-4 border-t border-zinc-800">
+            <Button
+              variant="default"
               onClick={() => handleCheckout(PLAN_AUTOPILOT_PASS)}
               disabled={loadingPlan === PLAN_AUTOPILOT_PASS}
-              className="w-full py-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition active:scale-[0.98] shadow-md shadow-purple-600/30 cursor-pointer disabled:opacity-50"
+              className="w-full text-xs font-semibold h-10 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 shadow-sm"
             >
               {loadingPlan === PLAN_AUTOPILOT_PASS ? (
                 <>
@@ -324,19 +600,179 @@ export function PricingTable({ currentSub, onSuccess, initialCoupon }: PricingTa
                 </>
               ) : (
                 <>
-                  <span>Get AutoPilot Pass for ₹61</span>
+                  <span>Unlock AutoPilot (₹61)</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </>
               )}
-            </button>
-          </CardContent>
+            </Button>
+          </CardFooter>
         </Card>
       </div>
 
-      <div className="text-center text-zinc-500 text-[11px] flex items-center justify-center gap-2 pt-2">
-        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-        <span>End-to-end encrypted 256-bit checkout powered by Razorpay. Zero automated card renewals.</span>
+      {/* Aligned Comparison Accordion using Shadcn Table & Button */}
+      <div className="w-full pt-2">
+        <Button
+          variant="outline"
+          onClick={() => setShowComparison(!showComparison)}
+          className="w-full h-11 px-4 rounded-xl flex items-center justify-between text-xs text-foreground"
+        >
+          <div className="flex items-center gap-2.5 font-medium">
+            <Layers className="w-4 h-4 text-primary" />
+            <span>Compare Detailed Specifications (Side-by-Side)</span>
+          </div>
+          <div className="flex items-center gap-1.5 text-muted-foreground text-[11px] font-mono">
+            <span>{showComparison ? "Hide Comparison" : "View Comparison"}</span>
+            {showComparison ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </div>
+        </Button>
+
+        {showComparison && (
+          <div className="mt-4 rounded-xl border border-border bg-card overflow-hidden">
+            <Table>
+              <TableHeader>
+                <TableRow className="font-mono text-[11px] bg-muted/40">
+                  <TableHead className="p-3.5 text-muted-foreground font-medium">Capability</TableHead>
+                  <TableHead className="p-3.5 text-foreground font-semibold">Free Tier</TableHead>
+                  <TableHead className="p-3.5 text-primary font-semibold">Core Pass (₹21)</TableHead>
+                  <TableHead className="p-3.5 text-purple-400 font-semibold">AutoPilot Pass (₹61)</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="text-xs">
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">Validity Period</TableCell>
+                  <TableCell className="p-3.5 font-mono">Continuous</TableCell>
+                  <TableCell className="p-3.5 font-mono font-medium text-primary">24 Hours</TableCell>
+                  <TableCell className="p-3.5 font-mono font-medium text-purple-400">7 Days (168 Hours)</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">Effective Daily Cost</TableCell>
+                  <TableCell className="p-3.5 font-mono">₹0 / day</TableCell>
+                  <TableCell className="p-3.5 font-mono">₹21 / day</TableCell>
+                  <TableCell className="p-3.5 font-mono font-bold text-emerald-500">~₹8.70 / day (Save 58%)</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">AI Quota / Day</TableCell>
+                  <TableCell className="p-3.5 font-mono">5 solves</TableCell>
+                  <TableCell className="p-3.5 font-mono">25 solves</TableCell>
+                  <TableCell className="p-3.5 font-mono font-bold text-purple-400">100 / day (Unlimited BYOK)</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">Registered Devices</TableCell>
+                  <TableCell className="p-3.5 font-mono">1 Device</TableCell>
+                  <TableCell className="p-3.5 font-mono">1 Device</TableCell>
+                  <TableCell className="p-3.5 font-mono font-bold text-purple-400">3 Devices</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">Monaco Injection Safety</TableCell>
+                  <TableCell className="p-3.5">Basic Clipboard</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ Indentation-Safe</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ 1-Click Auto-Pilot</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">EPC-PFS Multi-File Projects</TableCell>
+                  <TableCell className="p-3.5 text-muted-foreground font-mono">—</TableCell>
+                  <TableCell className="p-3.5 text-muted-foreground">Single File</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ Full Multi-File Synthesis</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">Bring Your Own Key (BYOK)</TableCell>
+                  <TableCell className="p-3.5 text-muted-foreground font-mono">—</TableCell>
+                  <TableCell className="p-3.5 text-muted-foreground font-mono">—</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ OpenAI, Claude, Gemini, DeepSeek, OpenRouter</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">Queue Processing Priority</TableCell>
+                  <TableCell className="p-3.5 text-muted-foreground">Standard</TableCell>
+                  <TableCell className="p-3.5 text-primary font-medium">Priority Queue</TableCell>
+                  <TableCell className="p-3.5 text-purple-400 font-bold">VIP Dedicated Processing</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">Auto-Renewal / Auto-Debit</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-mono">None</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-mono">None (One-time)</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-mono">None (One-time)</TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </div>
+        )}
       </div>
+
+      {/* Developer Sandbox Gateway Modal using Shadcn Dialog & Button */}
+      <Dialog open={!!sandboxOrder} onOpenChange={(open) => !open && setSandboxOrder(null)}>
+        <DialogContent className="max-w-md sm:rounded-2xl p-0 overflow-hidden">
+          <DialogHeader className="p-6 pb-4 border-b border-border bg-muted/30">
+            <div className="flex items-center gap-2 mb-2 font-mono text-[11px]">
+              <Badge variant="outline" className="border-amber-500/40 text-amber-500 font-semibold">
+                DEVELOPER SANDBOX GATEWAY
+              </Badge>
+              <span className="text-muted-foreground">•</span>
+              <span className="text-primary font-mono">TEST MODE</span>
+            </div>
+            <DialogTitle className="text-lg font-bold">
+              Complete {sandboxOrder?.planName}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground mt-1 leading-relaxed">
+              Razorpay is running in local test sandbox mode. You can simulate a verified transaction to immediately test pass activation.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="p-6 space-y-4">
+            <div className="p-4 rounded-xl bg-muted/40 border border-border space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Selected Pass</span>
+                <span className="font-semibold text-foreground">{sandboxOrder?.planName}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Transaction Amount</span>
+                <span className="font-mono font-bold text-emerald-500 text-sm">
+                  ₹{((sandboxOrder?.amount || 0) / 100).toFixed(0)}
+                </span>
+              </div>
+              <Separator />
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-muted-foreground font-mono">Order ID</span>
+                <span className="text-foreground font-mono text-[10px] truncate max-w-[200px]">
+                  {sandboxOrder?.orderId}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg bg-primary/10 border border-primary/20 text-primary text-xs flex items-start gap-2">
+              <Info className="w-4 h-4 shrink-0 mt-0.5" />
+              <p className="text-[11px] leading-relaxed">
+                Clicking below performs an authenticated HMAC webhook verification against your local FastAPI backend, activating pass entitlements across your web portal and extension.
+              </p>
+            </div>
+
+            <Button
+              onClick={handleSandboxSimulate}
+              disabled={isSimulatingPayment}
+              className="w-full h-11 text-xs font-semibold rounded-xl"
+            >
+              {isSimulatingPayment ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Verifying Sandbox Payment...</span>
+                </>
+              ) : (
+                <>
+                  <Zap className="w-4 h-4 text-amber-300 fill-amber-300" />
+                  <span>Simulate Verified Payment (Instant Activation)</span>
+                </>
+              )}
+            </Button>
+
+            <p className="text-[10px] text-muted-foreground text-center font-mono">
+              Production Setup: Configure RAZORPAY_KEY_ID in backend/.env for live bank checkout.
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

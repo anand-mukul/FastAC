@@ -28,9 +28,11 @@ export function proxy(request: NextRequest) {
   // 2. Reverse proxy /api calls to backend (resolves CORS and enables unified origin)
   if (pathname.startsWith("/api/")) {
     const targetUrl = new URL(`${pathname}${search}`, BACKEND_URL);
+    const fwdHeaders = new Headers(request.headers);
+    fwdHeaders.delete("host");
     return NextResponse.rewrite(targetUrl, {
       request: {
-        headers: new Headers(request.headers),
+        headers: fwdHeaders,
       },
     });
   }
@@ -40,16 +42,14 @@ export function proxy(request: NextRequest) {
   response.headers.set("X-Frame-Options", "SAMEORIGIN");
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  response.headers.set("X-XSS-Protection", "1; mode=block");
 
   return response;
 }
 
 export const config = {
   matcher: [
-    "/portal",
-    "/portal/:path*",
-    "/api/:path*",
-    "/dashboard/:path*",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|zip)$).*)",
   ],
 };
 

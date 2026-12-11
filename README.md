@@ -1,19 +1,14 @@
-# CodeMate AI — Your Intelligent Coding Companion
+# FastAC — Autonomous AI Coding & Lab Companion
 
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?logo=googlechrome&logoColor=white)](https://developer.chrome.com/docs/extensions/mv3/intro/)
 [![React 18](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript Strict](https://img.shields.io/badge/TypeScript-Strict_Mode-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Backend Tests](https://img.shields.io/badge/Backend_Tests-44%2F44_Passing-brightgreen)](docs/reports/phase-7/PHASE7_TEST_REPORT.md)
-[![Phase 7 Intelligence](https://img.shields.io/badge/Phase_7_Intelligence-9%2F9_Passing-brightgreen)](docs/reports/phase-7/PHASE7_TEST_REPORT.md)
-[![Phase 6 SaaS Tests](https://img.shields.io/badge/Phase_6_SaaS_Tests-16%2F16_Passing-brightgreen)](docs/reports/phase-6/PHASE6_TEST_REPORT.md)
-[![Phase 5 Security](https://img.shields.io/badge/Phase_5_Security-10%2F10_Passing-brightgreen)](docs/reports/phase-5/PHASE5_TEST_REPORT.md)
-[![Phase 5 Reliability](https://img.shields.io/badge/Phase_5_Reliability-6%2F6_Passing-brightgreen)](docs/reports/phase-5/PHASE5_TEST_REPORT.md)
 
-**CodeMate AI** is an intelligent Chrome extension and AI backend companion engineered to transform the student coding practice experience on competitive programming platforms such as CodeChef, LeetCode, and HackerRank.
+**FastAC** is an independent, high-performance Chrome extension, AI backend, and web platform engineered to transform student programming practice and academic lab coursework.
 
-By combining native web editor API integration, a hardened smart clipboard engine, reusable template management, and generative AI, CodeMate AI empowers students to practice efficiently without the friction of repetitive boilerplate typing or platform copy-paste restrictions.
+By combining native web editor integration, academic course module support, MOSS-resistant structural diversity generation, hardened hardware-safe BYOK crypto vaults, and multi-file project comprehension, FastAC empowers students to master coding problems and university lab assignments with zero friction.
 
 ---
 
@@ -41,15 +36,15 @@ By combining native web editor API integration, a hardened smart clipboard engin
 - **🔐 Multi-Tier Identity & Security Engine (`/api/auth`):**  
   Enterprise authentication infrastructure with Argon2id password hashing (`time_cost=3`, `memory_cost=64MB`), 15-minute JWT access tokens (`HS256`), rotating cryptographically random refresh tokens stored as SHA-256 digests, and strict password strength validation.
 - **📱 Layer 1 — Hardware-Independent Device Registration (`/api/devices`):**  
-  Privacy-preserving device management using installation-generated UUIDs (`codemate_device_id`). Enforces plan-based device limits (Free: 1, Pro: 3, Premium: 5) with structured `DEVICE_LIMIT_REACHED` error models and one-click remote device revocation without invasive hardware/canvas fingerprinting.
+  Privacy-preserving device management using installation-generated UUIDs (`fastac_device_id`). Enforces plan-based device limits (Free: 1, Core Pass: 3, Autopilot Pass: 5) with structured `DEVICE_LIMIT_REACHED` error models and one-click remote device revocation without invasive hardware/canvas fingerprinting.
 - **💻 Layer 2 — Concurrent Session Governance (`/api/sessions`):**  
-  Active session tracking enforcing concurrent login limits (Free: 1, Pro: 2, Premium: 5). Emits structured `SESSION_LIMIT_REACHED` alerts and supports selective session termination and "Sign Out All Other Sessions".
+  Active session tracking enforcing concurrent login limits. Emits structured `SESSION_LIMIT_REACHED` alerts and supports selective session termination and "Sign Out All Other Sessions".
 - **🛡️ Layer 3 — Replay Attack & Suspicious Activity Detection:**  
   Automatic detection of refresh token reuse. Any presentation of a previously rotated or revoked token instantly revokes **all** active sessions across all devices for that account and logs a critical event in `SecurityLog`.
 - **👑 Server-Side Subscription & Entitlement Service:**  
   Centralized server-side entitlement guards (`require_feature_entitlement`, `enforce_daily_quota`) protecting all AI generation, optimization, fix, explanation, and analysis endpoints. Zero trust in client-supplied status; authoritative state resolved directly from PostgreSQL/SQLite.
 - **💳 Razorpay Payment Gateway & Server-Enforced Pricing (`/api/payments`):**  
-  End-to-end checkout pipeline for Pro (₹499/mo) and Premium (₹999/mo) subscriptions. Server calculates amounts in paise (client-supplied prices rejected), HMAC-SHA256 signature verification, raw-body webhook signature checks, and deduplicated idempotent webhook processing.
+  End-to-end checkout pipeline for Core Pass (₹21/day) and Autopilot Pass (₹61/week) subscriptions. Server calculates amounts in paise (client-supplied prices rejected), HMAC-SHA256 signature verification, raw-body webhook signature checks, and deduplicated idempotent webhook processing.
 - **🖥️ In-Extension Account & Billing Dashboard (`AccountView.tsx`):**  
   Dedicated React 18 management view featuring Profile, Active Devices, Live Sessions, Subscription Plans with feature comparisons, and comprehensive Payment Transaction History.
 
@@ -57,7 +52,7 @@ By combining native web editor API integration, a hardened smart clipboard engin
 - **🛡️ Safe Auto-Pilot 8-Stage State Workflow (`SafeAutoPilot.tsx`):**  
   Replaces unverified one-click overwrites with an explicit, educational, state-driven workflow: `IDLE` → `EXTRACTING` → `GENERATING` → `REVIEW_SOLUTION` → `APPLIED_TO_EDITOR` → `DIAGNOSING_FIX` → `REVIEW_PATCH` → `COOLDOWN`. Requires explicit student approval before replacing code in the editor.
 - **🚫 Zero Platform Cheating / Academic Integrity Compliance:**  
-  Strictly prohibits automated contest submissions, auto-run loops, proctoring evasion, or stealth disguise techniques. Code replacement retains original student code snapshots and native Ace `UndoManager` stack (`Ctrl+Z`).
+  Strictly avoids contest interference, auto-run loops, or anti-proctoring evasion. Code replacement retains original student code snapshots and native Ace `UndoManager` stack (`Ctrl+Z`).
 - **🩺 Diagnostic Error Patching & Diff Engine (`POST /api/solution/fix`):**  
   Diagnoses compiler errors, runtime exceptions, and test case failures, categorizing bugs (`COMPILATION_ERROR`, `LOGICAL_ERROR`, etc.) and generating minimal, clean diff patches without executing untrusted code on the server.
 - **🔒 Enterprise Security & Message Bridge Hardening:**  
@@ -65,33 +60,33 @@ By combining native web editor API integration, a hardened smart clipboard engin
 - **📊 Technical Observability & Tracing:**  
   End-to-end request tracing via correlation IDs (`X-Request-ID`), structured logging without sensitive body/token leakage, and container readiness probes (`GET /api/ready`).
 - **🔐 Versioned Storage & Data Privacy (`StorageService.ts`):**  
-  Versioned schema validation (`version: 1`), local student activity history (ring buffer of 25), and a complete local data purge utility (`clearAllLocalData`) honoring student privacy rights.
+  Versioned schema validation (`fastac_settings_v1`), local student activity history (ring buffer of 25), and a complete local data purge utility (`clearAllLocalData`) honoring student privacy rights.
 
-### Phase 4: AI Frontend Integration (Complete & Enhanced)
+### Phase 4: AI Frontend Integration
 - **✨ Interactive AI Practice Workspace (`AIActions.tsx`):**  
   Dedicated, tabbed developer workspace for **Solution Generation**, **Algorithmic Analysis**, **Plain-Language Explanations**, and **Code Optimization**.
 - **⚡ 1-Click Auto Solve & Expandable Pill Launcher (`floating-launcher.ts`):**  
-  Modern glassmorphic floating pill widget anchored safely above CodeChef footer controls (`bottom: 85px; right: 24px;`). Expands on hover with dual actions: `[ ⚡ 1-Click Solve ]` to automatically read editor starter code, query the AI, and replace code in the Ace Editor; and `[ 🤖 CodeMate ]` to open the full companion side panel.
+  Modern glassmorphic floating pill widget anchored safely above editor footer controls (`bottom: 85px; right: 24px;`). Expands on hover with dual actions: `[ ⚡ 1-Click Solve ]` to automatically read editor starter code, query the AI, and replace code in the Ace Editor; and `[ ⚡ FastAC ]` to open the full companion side panel.
 - **🧩 Starter Code Completion Engine:**  
-  Detects pre-populated platform function/class signatures (e.g. `class Solution { public: Node* createBST(vector<int> &nums) }`) and generates the completed implementation preserving signatures instead of emitting conflicting `main()` functions.
-- **🎓 Natural Student Competitive Programming Style:**  
-  Generates idiomatic competitive programming code using `using namespace std;`, `typedef long long ll;`, and natural, logical variable names (`low, high, mid, ans, res, cnt`) with human variance.
+  Detects pre-populated platform function/class signatures and generates the completed implementation preserving signatures instead of emitting conflicting `main()` functions.
+- **🎓 Natural Student Competitive Programming Style & MOSS Diversity:**  
+  Generates idiomatic competitive programming code using variable variance, randomized algorithmic structures, and natural human styling to preserve academic originality.
 - **⚡ Direct One-Click Code Replacement (`SolutionPreview.tsx`):**  
-  Primary `[ ⚡ Replace in Editor ]` action alongside `[ Copy ]` button, inserting code directly into CodeChef's Ace Editor with full `UndoManager` stack preservation (`Ctrl+Z`).
-- **🔍 Deep Problem Statement & Section Extractor (`PageDetector`):**  
-  Automatically extracts problem statements, input/output formats, constraints, and sample test cases directly from CodeChef practice DOMs, with a built-in manual statement fallback drawer.
+  Primary `[ ⚡ Replace in Editor ]` action alongside `[ Copy ]` button, inserting code directly into the editor with full `UndoManager` stack preservation (`Ctrl+Z`).
+- **🔍 Deep Problem Statement & Course Section Extractor (`PageDetector`):**  
+  Automatically extracts problem statements, input/output formats, constraints, university course IDs (`/learn/course/...`), and sample test cases directly from practice DOMs, with a built-in manual statement fallback drawer.
 - **🛠️ In-Extension Code Optimization with Editor Fetching:**  
-  Pulls active student code directly from CodeChef's Ace Editor via `ExtensionMessagingService.getEditorCode()`, eliminates quadratic/bottleneck loops, and displays complexity deltas ($O(N) \rightarrow O(1)$).
+  Pulls active student code directly from the editor via `ExtensionMessagingService.getEditorCode()`, eliminates quadratic/bottleneck loops, and displays complexity deltas ($O(N) \rightarrow O(1)$).
 - **🌐 Real-Time Backend Connection & Provider Switcher:**  
-  Live health status pill (🟢 Online / 🔴 Offline) and an in-extension Settings drawer supporting seamless switching between offline Mock practice and live Google Gemini AI.
+  Live health status pill (🟢 Online / 🔴 Offline) and an in-extension Settings drawer supporting seamless switching between offline Mock practice, Gemini, OpenAI, DeepSeek, Anthropic, and xAI.
 
 ### Phase 3: AI Backend & Multi-Provider LLM Integration
 - **🧠 Provider-Agnostic LLM Architecture:**  
-  Pluggable AI layer with support for **Google Gemini** (Gemini 2.0 / 2.5 / 3.8 via `google-genai` Interactions API), **OpenAI** (GPT-4o / GPT-4o-mini REST), and a high-fidelity **Deterministic Mock Provider** (`mock`) for zero-cost offline testing.
-- **🔍 Algorithmic Problem Comprehension & Student Explainer:**  
-  Decomposes competitive programming statements, identifies optimal algorithm families (DP, Greedy, Graphs, Two Pointers), calculates constraint-based Big-O time budgets, and provides plain-English walkthroughs with real-world analogies.
+  Pluggable AI layer with support for **Google Gemini** (Gemini 2.0 / 2.5 / 3.8 via `google-genai` Interactions API), **OpenAI**, **Anthropic**, **DeepSeek**, **xAI Grok**, **OpenRouter**, and a high-fidelity **Deterministic Mock Provider** (`mock`) for zero-cost offline testing.
+- **🔍 Algorithmic Problem Comprehension & Academic Course Explainer:**  
+  Decomposes competitive programming statements and university lab modules, identifies optimal algorithm families (DP, Greedy, Graphs, Two Pointers), calculates constraint-based Big-O time budgets, and provides plain-English walkthroughs with real-world analogies.
 - **⚡ Multi-Language Solution Generator (C++, Python, Java, C, JS, Go):**  
-  Generates complete, runnable, and syntactically clean competitive code equipped with platform-optimized fast I/O idioms (e.g. `ios_base::sync_with_stdio(false); cin.tie(NULL);` for C++, `sys.stdin.readline` for Python, `BufferedReader` for Java).
+  Generates complete, runnable, and syntactically clean code equipped with platform-optimized fast I/O idioms (e.g. `ios_base::sync_with_stdio(false); cin.tie(NULL);` for C++, `sys.stdin.readline` for Python, `BufferedReader` for Java).
 - **📊 Asymptotic Big-O Complexity Analyzer:**  
   Computes normalized Big-O time and auxiliary space complexity ($O(N)$, $O(N \log N)$, $O(1)$) with mathematical proofs, edge-case analysis, and input vs. auxiliary memory segregation.
 
@@ -103,15 +98,15 @@ By combining native web editor API integration, a hardened smart clipboard engin
 - **🛡️ Safe Insertion Modes & Confirmation Modal:**  
   Two distinct insertion behaviors: **Insert at Cursor** (default, preserving surroundings) and **Replace All** (with an explicit confirmation dialog warning students before destructive code overwrites).
 - **🔒 Hardened Ace v1.42.0 Adapter:**  
-  Verified against CodeChef `#submit-ide-v2.env.editor` with post-insertion content verification, full undo/redo preservation, and read-only state guards.
+  Verified against Ace Editor `#submit-ide-v2.env.editor` with post-insertion content verification, full undo/redo preservation, and read-only state guards.
 
 ### Phase 1: Extension Foundation & Core Architecture
 - **⚡ Verified Native Ace Editor Integration:**  
-  Directly interfaces with CodeChef's production **Ace Editor (v1.42.0)** at `#submit-ide-v2.env.editor`. Operates independent of client-side paste blockers.
+  Directly interfaces with production **Ace Editor (v1.42.0)** at `#submit-ide-v2.env.editor`. Operates independent of client-side paste blockers.
 - **🛡️ Full Undo / Redo Stack Preservation:**  
   All programmatic insertions register discrete delta operations within Ace's built-in `UndoManager` (`Ctrl+Z` / `Ctrl+Y`).
 - **✨ Non-Intrusive Floating Action Launcher:**  
-  A circular launcher button (`#codemate-floating-launcher`) injected into verified practice problem pages at `bottom: 24px; right: 24px`.
+  A circular launcher button (`#fastac-floating-launcher`) injected into verified practice problem pages at `bottom: 24px; right: 24px`.
 - **📱 Dual-Surface Developer Interface:**  
   - **Extension Popup** (`popup.html`): High-density 380×600px dropdown for quick clipboard operations and code inspection.
   - **Chromium Side Panel** (`sidepanel.html`): Dedicated 420×850px docked side-by-side workspace next to the editor.
@@ -122,14 +117,14 @@ By combining native web editor API integration, a hardened smart clipboard engin
 
 ```
 +---------------------------------------------------------------------------------------------------+
-|                                CodeMate AI Full-Stack Architecture                                |
+|                                  FastAC Full-Stack Architecture                                   |
 +---------------------------------------------------------------------------------------------------+
 |                                                                                                   |
 |  [EXTENSION FRONTEND: React 18 + TypeScript in Chromium Side Panel / Popup]                       |
 |  ├── AIActions Workspace (Generate, Analyze, Explain, Optimize)                                  |
-|  ├── Deep DOM Problem Extractor (#problem-statement, constraints, samples)                        |
+|  ├── Deep DOM Problem Extractor (#problem-statement, university course_id, samples)               |
 |  ├── Solution Preview & Code Copying via ClipboardManager                                         |
-|  └── CodeMateApiClient (src/services/api.ts)                                                      |
+|  └── FastACApiClient (src/services/api.ts)                                                        |
 |         │                                                                                         |
 |         ├───────────────────────────────────┐                                                     |
 |         │ chrome.tabs.sendMessage()         │ HTTP/1.1 REST (JSON)                                |
@@ -144,7 +139,7 @@ By combining native web editor API integration, a hardened smart clipboard engin
 |  │ - Interacts with window.ace       │                                                            |
 |  │ - Reads student code (GET_VALUE)  ├── Provider Manager:                                        |
 |  ▼                                   │   ├── MockAIProvider (Deterministic offline engine)        |
-|  [CODECHEF ACE EDITOR v1.42.0]       │   ├── GeminiProvider (google-genai SDK Interactions API)   |
+|  [ACE EDITOR v1.42.0]                │   ├── GeminiProvider (google-genai SDK Interactions API)   |
 |  #submit-ide-v2.env.editor           │   └── OpenAIProvider (GPT-4o / Compatible REST)            |
 |                                                                                                   |
 +---------------------------------------------------------------------------------------------------+
@@ -235,7 +230,7 @@ This compiles:
 
 ## 🧪 Testing & Verification
 
-CodeMate AI features comprehensive test coverage across backend and frontend:
+FastAC features comprehensive test coverage across backend and frontend:
 
 ```bash
 # 1. Run 34 Python Backend Unit & Integration Tests (Async DB, Auth, Sessions, Payments)

@@ -1,10 +1,10 @@
 """
-CodeMate AI — Subscription, Plan & Payment Schemas
+FastAC — Subscription, Plan & Payment Schemas
 Pydantic V2 schemas for Plan retrieval, Subscription state, Razorpay Orders, and Webhook verification.
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 

@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Phase 6 Authentication, Device & Subscription Types
+ * FastAC — Phase 6 Authentication, Device & Subscription Types
  */
 
 export const PLAN_FREE = 'FREE';

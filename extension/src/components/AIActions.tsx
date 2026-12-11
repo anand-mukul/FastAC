@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   FileCode,
   Trash2,
+  Sparkles,
 } from 'lucide-react';
 import { ProblemContext } from '../types/problem';
 import {
@@ -26,6 +27,7 @@ import { SUPPORTED_LANGUAGES } from './LanguageSelector';
 import { usePersistentDraft } from '../hooks/usePersistentDraft';
 import { useAuth } from '../context/AuthContext';
 import { ClipboardManager } from '../clipboard/clipboard-manager';
+import { StorageService } from '../services/storage';
 
 interface AIActionsProps {
   problemContext: ProblemContext | null;
@@ -102,16 +104,16 @@ export const AIActions: React.FC<AIActionsProps> = ({
   useEffect(() => {
     const loadSession = () => {
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['codemate_multifile_session_v1'], (st) => {
-          setMultiFileSession(st?.codemate_multifile_session_v1 || null);
+        chrome.storage.local.get(['fastac_multifile_session_v1'], (st) => {
+          setMultiFileSession(st?.fastac_multifile_session_v1 || null);
         });
       }
     };
     loadSession();
 
     const storageListener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
-      if (areaName === 'local' && changes['codemate_multifile_session_v1']) {
-        setMultiFileSession(changes['codemate_multifile_session_v1'].newValue || null);
+      if (areaName === 'local' && changes['fastac_multifile_session_v1']) {
+        setMultiFileSession(changes['fastac_multifile_session_v1'].newValue || null);
       }
     };
     chrome.storage?.onChanged?.addListener(storageListener);
@@ -127,7 +129,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
       const sessTitle = (multiFileSession.problem_title || '').trim();
       if (sessTitle !== currentTitle) {
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.remove(['codemate_multifile_session_v1'], () => {
+          chrome.storage.local.remove(['fastac_multifile_session_v1'], () => {
             setMultiFileSession(null);
           });
           ProjectService.clearEphemeralContext();
@@ -138,7 +140,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
   const handleClearSession = () => {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.remove(['codemate_multifile_session_v1'], () => {
+      chrome.storage.local.remove(['fastac_multifile_session_v1'], () => {
         setMultiFileSession(null);
         onNotify('Multi-file project session cleared.', false);
       });
@@ -234,13 +236,11 @@ export const AIActions: React.FC<AIActionsProps> = ({
         }
       }
 
-      const settings: any = await new Promise((res) => {
-        chrome.storage.local.get(['codemate_ai_settings_v1', 'codemate_provider_selection_v1', 'codemate_api_keys_v1'], res);
-      });
-      const baseUrl = settings?.codemate_ai_settings_v1?.backendUrl || 'http://localhost:8000';
-      const activeProvider = providerOverride || settings?.codemate_provider_selection_v1?.provider || 'gemini';
-      const activeModel = settings?.codemate_provider_selection_v1?.model || 'gemini-3.8-flash';
-      const apiKey = settings?.codemate_api_keys_v1?.[activeProvider] || undefined;
+      const settings = await StorageService.getSettings();
+      const isManaged = settings.aiMode === 'managed';
+      const activeProvider = isManaged ? undefined : (providerOverride || settings.activeProvider || 'openrouter');
+      const activeModel = isManaged ? undefined : (settings.selectedModel || 'cohere/north-mini-code:free');
+      const apiKey = settings.aiMode === 'byok' && activeProvider ? (settings.byokVault?.[activeProvider.toLowerCase()] || undefined) : undefined;
 
       const targetFileObj = multiFileSession.files?.find((f: any) => f.filename === filename);
       const initialCode =
@@ -264,7 +264,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
             type: 'SECURE_FORWARD_API',
             endpoint: '/api/projects/ephemeral/complete-file',
             payload: reqPayload,
-            baseUrl,
+            baseUrl: settings.backendUrl,
             provider: activeProvider,
             model: activeModel,
             apiKey,
@@ -289,7 +289,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
             target.status = 'completed';
           }
         }
-        chrome.storage.local.set({ codemate_multifile_session_v1: updated });
+        chrome.storage.local.set({ fastac_multifile_session_v1: updated });
         setMultiFileSession(updated);
 
         // Update Solution Preview as well
@@ -312,8 +312,8 @@ export const AIActions: React.FC<AIActionsProps> = ({
           edge_cases: [],
           sample_case_analysis: [],
           warnings: [],
-          provider: activeProvider,
-          model: activeModel,
+          provider: activeProvider || 'managed',
+          model: activeModel || 'default',
         });
 
         if (hasOneClick) {
@@ -427,13 +427,12 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
       // Check if this is a Multi-File Project (>= 2 files harvested)
       if (workspaceFiles && Object.keys(workspaceFiles).length >= 2) {
-        const settings: any = await new Promise((res) => {
-          chrome.storage.local.get(['codemate_ai_settings_v1', 'codemate_provider_selection_v1', 'codemate_api_keys_v1'], res);
-        });
-        const baseUrl = settings?.codemate_ai_settings_v1?.backendUrl || 'http://localhost:8000';
-        const activeProvider = providerOverride || settings?.codemate_provider_selection_v1?.provider || 'gemini';
-        const activeModel = settings?.codemate_provider_selection_v1?.model || 'gemini-3.8-flash';
-        const apiKey = settings?.codemate_api_keys_v1?.[activeProvider] || undefined;
+        const settings = await StorageService.getSettings();
+        const baseUrl = settings.backendUrl;
+        const isManaged = settings.aiMode === 'managed';
+        const activeProvider = isManaged ? undefined : (providerOverride || settings.activeProvider || 'openrouter');
+        const activeModel = isManaged ? undefined : (settings.selectedModel || 'cohere/north-mini-code:free');
+        const apiKey = settings.aiMode === 'byok' && activeProvider ? (settings.byokVault?.[activeProvider.toLowerCase()] || undefined) : undefined;
 
         let session = multiFileSession;
         const currentTitle = (problemContext?.problemTitle || problemContext?.problemCode || 'Task').trim();
@@ -532,7 +531,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
                 };
               }),
             };
-            chrome.storage.local.set({ codemate_multifile_session_v1: session });
+            chrome.storage.local.set({ fastac_multifile_session_v1: session });
             setMultiFileSession(session);
           }
         }
@@ -625,7 +624,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
                 tgt.status = 'completed';
               }
             }
-            chrome.storage.local.set({ codemate_multifile_session_v1: updated });
+            chrome.storage.local.set({ fastac_multifile_session_v1: updated });
             setMultiFileSession(updated);
 
             // Display in Solution Preview below
@@ -648,8 +647,8 @@ export const AIActions: React.FC<AIActionsProps> = ({
               edge_cases: [],
               sample_case_analysis: [],
               warnings: [],
-              provider: activeProvider,
-              model: activeModel,
+              provider: activeProvider || 'managed',
+              model: activeModel || 'default',
             });
 
             // Action: Auto-insert if Paid (Core / AutoPilot), or copy to clipboard if Free
@@ -983,6 +982,30 @@ export const AIActions: React.FC<AIActionsProps> = ({
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>{solutionResult ? 'Regenerate solution' : 'Generate solution'}</span>
             </button>
+          )}
+
+          {/* Execution Telemetry Badge */}
+          {solutionResult && !loadingGenerate && (
+            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-[10px] text-slate-400">
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="w-3 h-3 text-indigo-400" />
+                <span>
+                  Synthesized via <strong className="text-slate-200">{(solutionResult as any)._meta?.model || (solutionResult as any)._meta?.provider || 'AI Engine'}</strong>
+                </span>
+              </span>
+              <div className="flex items-center gap-2">
+                {(solutionResult as any)._meta?.fallbackUsed && (
+                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 font-medium">
+                    ⚡ Fallback recovered
+                  </span>
+                )}
+                {(solutionResult as any)._meta?.latencyMs && (
+                  <span className="font-mono text-slate-400">
+                    {((solutionResult as any)._meta.latencyMs / 1000).toFixed(1)}s
+                  </span>
+                )}
+              </div>
+            </div>
           )}
 
           {/* Solution Preview with Honest Actions & Line-Wrapping */}

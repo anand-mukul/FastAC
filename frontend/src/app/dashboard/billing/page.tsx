@@ -4,21 +4,14 @@ import * as React from "react";
 import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table";
 import {
-  Receipt,
-  CreditCard,
   RefreshCw,
-  ExternalLink,
   ShieldCheck,
-  CheckCircle2,
-  XCircle,
-  Clock,
   Sparkles,
 } from "lucide-react";
 import { paymentsApi, CustomerPaymentItem } from "@/lib/api";
 import { DataTable } from "@/components/data-table/data-table";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 export default function CustomerBillingPage() {
@@ -40,10 +33,13 @@ export default function CustomerBillingPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchPayments();
+    void Promise.resolve().then(() => fetchPayments());
   }, [fetchPayments]);
 
-  const totalPaise = payments.reduce((sum, p) => (p.payment_status.toLowerCase() === "paid" ? sum + p.amount : sum), 0);
+  const totalPaise = payments.reduce((sum, p) => {
+    const s = p.payment_status.toUpperCase();
+    return s === "CAPTURED" || s === "PAID" || s === "AUTHORIZED" ? sum + p.amount : sum;
+  }, 0);
   const totalRupees = Math.round(totalPaise / 100);
 
   const columns: ColumnDef<CustomerPaymentItem>[] = [
@@ -168,7 +164,7 @@ export default function CustomerBillingPage() {
         searchKey="provider_order_id"
         searchPlaceholder="Filter receipts by order ID..."
         isLoading={loading}
-        exportFilename="codemate_my_receipts.csv"
+        exportFilename="fastac_my_receipts.csv"
       />
     </div>
   );

@@ -1,5 +1,5 @@
 """
-CodeMate AI — Ephemeral Multi-File Agent Task Service
+FastAC — Ephemeral Multi-File Agent Task Service
 Coordinates dependency DAG sequencing, context compression, and contract-aware file synthesis.
 Ensures zero contract drift across multi-step project execution on CodeChef.
 """
@@ -9,10 +9,10 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 from app.ai.provider import AIProvider
-from app.ai.provider_manager import ProviderManager
-from app.core.logging import logger
-from app.services.upstash_service import UpstashRedisService
+from app.core.logging import get_logger, format_exception_detail
 from app.services.starter_fidelity import StarterFidelityEngine
+
+logger = get_logger("fastac.tasks")
 
 
 class EphemeralTaskService:
@@ -64,7 +64,7 @@ class EphemeralTaskService:
 
         # Prompt LLM to refine DAG ordering
         prompt = (
-            f"You are the Lead Software Architect for CodeMate AI.\n"
+            f"You are the Lead Software Architect for FastAC.\n"
             f"Analyze this multi-file competitive project task on CodeChef:\n\n"
             f"PROBLEM TITLE: {problem_title}\n"
             f"PROBLEM SPECIFICATION:\n{problem_statement[:2500]}\n\n"
@@ -96,7 +96,7 @@ class EphemeralTaskService:
                 summary = data.get("summary", f"Multi-file {framework} implementation plan across {len(final_order)} files.")
                 return framework, final_order, summary
         except Exception as e:
-            logger.warning(f"[EphemeralTaskService] Fast heuristic fallback engaged: {e}")
+            logger.warning("Fast heuristic dependency fallback engaged: %s", format_exception_detail(e))
 
         # Fallback heuristic
         detected_fw = target_framework or ("springboot" if any(f.endswith(".java") for f in file_list) else "react")
@@ -136,7 +136,7 @@ class EphemeralTaskService:
         history_summary = "\n".join(f"- {s}" for s in step_summaries) if step_summaries else "Initial step."
 
         prompt = (
-            f"You are CodeMate AI's specialized multi-file software engineering agent.\n"
+            f"You are FastAC's specialized multi-file software engineering agent.\n"
             f"TASK: Implement step {step_index + 1} of {total_steps}: file '{target_file}' for problem '{problem_title}'.\n\n"
             f"PROBLEM STATEMENT:\n{problem_statement[:15000]}\n\n"
             f"CUMULATIVE WORKING MEMORY CONTRACTS (Must match existing declarations exactly):\n"

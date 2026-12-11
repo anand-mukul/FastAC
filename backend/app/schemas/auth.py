@@ -1,5 +1,5 @@
 """
-CodeMate AI — Authentication, Device & Session Schemas
+FastAC — Authentication, Device & Session Schemas
 Pydantic V2 models for authentication, token exchange, device registration, and session control.
 """
 
@@ -133,13 +133,6 @@ class ActiveSessionSummary(BaseModel):
     last_seen_at: datetime
     device_name: str
     browser_name: str
-
-
-class SessionLimitReachedResponse(BaseModel):
-    detail: str = "Active session limit reached for your subscription plan."
-    code: str = "SESSION_LIMIT_REACHED"
-    allowed_limit: int
-    active_sessions: List[ActiveSessionSummary]
 
 
 class DeviceLimitReachedResponse(BaseModel):

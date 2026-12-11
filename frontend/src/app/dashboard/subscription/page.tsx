@@ -1,22 +1,14 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft,
-  CreditCard,
-  ShieldCheck,
   Zap,
-  Calendar,
-  AlertCircle,
   RefreshCw,
   XCircle,
-  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { PricingTable } from "@/components/PricingTable";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -28,9 +20,8 @@ import { toast } from "sonner";
 
 export default function UserSubscriptionPage() {
   const router = useRouter();
-  const { user, token, isLoading } = useAuth();
+  const { token, isLoading } = useAuth();
   const [subscription, setSubscription] = useState<SubscriptionSummary | null>(null);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [canceling, setCanceling] = useState(false);
 
@@ -48,14 +39,13 @@ export default function UserSubscriptionPage() {
     } catch (err) {
       console.error("Failed to load subscription:", err);
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
     if (token) {
-      loadSub();
+      void Promise.resolve().then(() => loadSub());
     }
   }, [token, loadSub]);
 
@@ -75,8 +65,8 @@ export default function UserSubscriptionPage() {
     }
   };
 
-  const isPaid = subscription && subscription.plan_id !== PLAN_FREE && subscription.status === "active";
-  const used = subscription?.daily_ai_solves_used ?? 0;
+  const isPaid = subscription && subscription.plan_id !== PLAN_FREE && subscription.status.toUpperCase() === "ACTIVE";
+  const used = subscription?.usage_today ?? subscription?.daily_ai_solves_used ?? 0;
   const limit = subscription?.ai_usage_limit ?? 5;
   const pct = Math.min(100, Math.round((used / (limit || 1)) * 100));
 

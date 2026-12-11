@@ -1,5 +1,5 @@
 """
-CodeMate AI — Subscription, Plan, Payment, and Entitlement Models
+FastAC — Subscription, Plan, Payment, and Entitlement Models
 Defines subscription tiers, payment records, webhook tracking, and feature quotas.
 """
 
@@ -61,6 +61,7 @@ class Payment(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    plan_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     subscription_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("subscriptions.id", ondelete="SET NULL"), nullable=True)
     provider: Mapped[str] = mapped_column(String(30), nullable=False, default="razorpay")
     provider_order_id: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)

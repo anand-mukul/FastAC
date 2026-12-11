@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Hardened Isolated World Content Script (content.ts)
+ * FastAC — Hardened Isolated World Content Script (content.ts)
  * 
  * Bridges Chrome Extension messaging to content-main.ts via cryptographically
  * randomized nonces, strict message payload validation, and teardown timeouts.
@@ -12,16 +12,38 @@ import { ExtensionMessage, MessageResponse } from '../types/messaging';
 import { EditorStatus, InsertionResult, EditorOperation } from '../types/editor';
 import { ClipboardManager } from '../clipboard/clipboard-manager';
 
+function isValidJWT(token: string): boolean {
+  if (typeof token !== 'string' || !token) return false;
+  const parts = token.split('.');
+  return parts.length === 3 && parts.every(p => p.length > 0);
+}
+
 (function () {
   'use strict';
 
-  const CHANNEL_REQUEST = 'CODEMATE_REQUEST';
-  const CHANNEL_RESPONSE = 'CODEMATE_RESPONSE';
+  const CHANNEL_REQUEST = 'FASTAC_REQUEST';
+  const CHANNEL_RESPONSE = 'FASTAC_RESPONSE';
 
-  // Secure session authentication handshake with content-main.ts
-  const bridgeSecret = document.documentElement.getAttribute('data-cm-sec') || '';
+  // Secure session authentication handshake with content-main.ts (race-free in any load order)
+  let bridgeSecret = document.documentElement.getAttribute('data-fastac-sec') || '';
   if (bridgeSecret) {
-    document.documentElement.removeAttribute('data-cm-sec');
+    document.documentElement.removeAttribute('data-fastac-sec');
+    window.dispatchEvent(new CustomEvent('FASTAC_HANDSHAKE'));
+  } else if (typeof MutationObserver !== 'undefined') {
+    const observer = new MutationObserver(() => {
+      const incoming = document.documentElement.getAttribute('data-fastac-sec');
+      if (incoming) {
+        bridgeSecret = incoming;
+        document.documentElement.removeAttribute('data-fastac-sec');
+        window.dispatchEvent(new CustomEvent('FASTAC_HANDSHAKE'));
+        if (PageDetector.isCodeChef()) {
+          FloatingLauncher.setBridgeSecret(bridgeSecret);
+        }
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-fastac-sec'] });
+    setTimeout(() => observer.disconnect(), 5000);
   }
 
   function generateSecureNonce(): string {
@@ -43,7 +65,7 @@ import { ClipboardManager } from '../clipboard/clipboard-manager';
   >();
 
   // Listen for responses dispatched by content-main.ts
-  window.addEventListener(CHANNEL_RESPONSE, (event: Event) => {
+  const handleBridgeResponse = (event: Event) => {
     const customEvent = event as CustomEvent<{
       nonce?: string;
       requestId?: string;
@@ -68,14 +90,16 @@ import { ClipboardManager } from '../clipboard/clipboard-manager';
         entry.reject(new Error(errMsg));
       }
     }
-  });
+  };
+
+  window.addEventListener(CHANNEL_RESPONSE, handleBridgeResponse);
 
   /**
    * Dispatches a typed request to content-main.ts and awaits response with timeout
    */
   function sendToMainWorld<T>(operation: EditorOperation | string, payload?: unknown): Promise<T> {
     return new Promise((resolve, reject) => {
-      const nonce = `cm_${generateSecureNonce()}`;
+      const nonce = `fa_${generateSecureNonce()}`;
 
       const timer = setTimeout(() => {
         if (pendingRequests.has(nonce)) {
@@ -114,12 +138,14 @@ import { ClipboardManager } from '../clipboard/clipboard-manager';
           // Evict stale multi-file working memory whenever the user switches problem statements
           if (lastProblemIdentifier && currentId && lastProblemIdentifier !== currentId) {
             if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-              chrome.storage.local.remove(['codemate_multifile_session_v1']);
-              chrome.storage.local.get(['codemate_ai_settings_v1'], (st) => {
-                const defaultApi = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000';
-                const baseUrl = st?.codemate_ai_settings_v1?.backendUrl || defaultApi;
-                fetch(`${baseUrl}/api/projects/ephemeral/clear-context`, { method: 'POST' }).catch(() => {});
-              });
+              chrome.storage.local.remove(['fastac_multifile_session_v1']);
+              if (chrome.runtime && chrome.runtime.sendMessage) {
+                chrome.runtime.sendMessage({
+                  type: 'SECURE_FORWARD_API',
+                  endpoint: '/api/projects/ephemeral/clear-context',
+                  method: 'POST',
+                }).catch(() => {});
+              }
             }
           }
           if (currentId) {
@@ -127,13 +153,13 @@ import { ClipboardManager } from '../clipboard/clipboard-manager';
           }
 
           if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-            chrome.storage.local.set({ codemate_active_problem_v1: problem });
+            chrome.storage.local.set({ fastac_active_problem_v1: problem });
           }
           if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
             chrome.runtime.sendMessage({ type: 'PAGE_PROBLEM_UPDATED', problem }).catch(() => {});
           }
         } catch (err) {
-          console.warn('[CodeMate AI] Error syncing problem context:', err);
+          console.warn('[FastAC] Error syncing problem context:', err);
         }
       }
     };
@@ -178,17 +204,17 @@ import { ClipboardManager } from '../clipboard/clipboard-manager';
     } catch {}
   });
 
-  const isCodemateWeb = TRUSTED_PORTAL_ORIGINS.has(window.location.origin);
+  const isFastACWeb = TRUSTED_PORTAL_ORIGINS.has(window.location.origin);
 
-  if (isCodemateWeb) {
+  if (isFastACWeb) {
     // 1. Proactively push existing extension session to web dashboard on load with exact targetOrigin
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get(['codemate_auth_tokens_v1', 'codemate_user_v1'], (st) => {
-        if (st?.codemate_auth_tokens_v1?.access_token) {
+      chrome.storage.local.get(['fastac_auth_tokens_v1', 'fastac_user_v1'], (st) => {
+        if (st?.fastac_auth_tokens_v1?.access_token) {
           window.postMessage(
             {
-              type: 'CODEMATE_EXT_AUTH_SYNC',
-              tokens: st.codemate_auth_tokens_v1,
+              type: 'FASTAC_EXT_AUTH_SYNC',
+              tokens: st.fastac_auth_tokens_v1,
             },
             window.location.origin
           );
@@ -207,26 +233,38 @@ import { ClipboardManager } from '../clipboard/clipboard-manager';
         return;
       }
 
-      if (event.data.type === 'CODEMATE_WEB_AUTH_SYNC' && typeof event.data.tokens?.access_token === 'string') {
+      if (
+        event.data.type === 'FASTAC_WEB_AUTH_SYNC' &&
+        typeof event.data.tokens?.access_token === 'string'
+      ) {
         const tokens = event.data.tokens;
+        // Validate both tokens before writing to storage
+        if (tokens?.access_token && !isValidJWT(tokens.access_token)) {
+          console.warn('[FastAC] Rejected malformed access token from web sync');
+          return;
+        }
+        if (tokens?.refresh_token && !isValidJWT(tokens.refresh_token)) {
+          console.warn('[FastAC] Rejected malformed refresh token from web sync');
+          return;
+        }
         chrome.storage.local.set({
-          codemate_auth_tokens_v1: {
+          fastac_auth_tokens_v1: {
             access_token: tokens.access_token,
             refresh_token: tokens.refresh_token || tokens.access_token,
             user: tokens.user,
           },
-          codemate_user_v1: tokens.user,
+          fastac_user_v1: tokens.user,
         });
-      } else if (event.data.type === 'CODEMATE_WEB_LOGOUT_SYNC') {
-        chrome.storage.local.remove(['codemate_auth_tokens_v1', 'codemate_user_v1', 'codemate_subscription_v1']);
-      } else if (event.data.type === 'CODEMATE_REQUEST_AUTH_SYNC') {
+      } else if (event.data.type === 'FASTAC_WEB_LOGOUT_SYNC') {
+        chrome.storage.local.remove(['fastac_auth_tokens_v1', 'fastac_user_v1', 'fastac_subscription_v1']);
+      } else if (event.data.type === 'FASTAC_REQUEST_AUTH_SYNC') {
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.get(['codemate_auth_tokens_v1', 'codemate_user_v1'], (st) => {
-            if (st?.codemate_auth_tokens_v1?.access_token) {
+          chrome.storage.local.get(['fastac_auth_tokens_v1', 'fastac_user_v1'], (st) => {
+            if (st?.fastac_auth_tokens_v1?.access_token) {
               window.postMessage(
                 {
-                  type: 'CODEMATE_EXT_AUTH_SYNC',
-                  tokens: st.codemate_auth_tokens_v1,
+                  type: 'FASTAC_EXT_AUTH_SYNC',
+                  tokens: st.fastac_auth_tokens_v1,
                 },
                 window.location.origin
               );
@@ -403,5 +441,5 @@ import { ClipboardManager } from '../clipboard/clipboard-manager';
     }
   );
 
-  console.log('[CodeMate AI] Hardened Isolated content script initialized.');
+  console.log('[FastAC] Hardened Isolated content script initialized.');
 })();

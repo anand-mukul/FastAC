@@ -1,10 +1,9 @@
 """
-CodeMate AI — Device Management Service (Layer 1 Device Registration)
+FastAC — Device Management Service (Layer 1 Device Registration)
 Handles registration of client installation UUIDs, enforcing plan limits and handling revocation.
 """
 
-from datetime import datetime, timezone
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
@@ -13,7 +12,7 @@ from app.models.user import User
 from app.models.device import UserDevice
 from app.models.subscription import Plan, Subscription
 from app.models.enums import DeviceStatus, SubscriptionStatus, UserRole, PlanTier
-from app.schemas.auth import DeviceRegisterRequest, DeviceResponse, DeviceLimitReachedResponse
+from app.schemas.auth import DeviceRegisterRequest
 from app.db.base import utc_now
 
 

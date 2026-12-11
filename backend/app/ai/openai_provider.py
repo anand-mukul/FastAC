@@ -1,5 +1,5 @@
 """
-CodeMate AI — OpenAI / Compatible Provider Implementation
+FastAC — OpenAI / Compatible Provider Implementation
 Supports OpenAI models (gpt-4o, gpt-4o-mini) and OpenAI-compatible endpoints (Groq, DeepSeek, LocalAI).
 """
 
@@ -27,11 +27,10 @@ class OpenAIProvider(AIProvider):
         base_url: Optional[str] = None,
     ):
         raw_key = api_key.strip() if (api_key and isinstance(api_key, str)) else None
-        self._api_key = raw_key or settings.AI_API_KEY
-        self._model_name = model_name or settings.AI_MODEL or "gpt-4o-mini"
+        self._api_key = raw_key or settings.OPENAI_API_KEY
+        self._model_name = model_name or settings.OPENAI_MODEL or "gpt-4o-mini"
         self._base_url = (
             base_url
-            or settings.AI_BASE_URL
             or "https://api.openai.com/v1"
         ).rstrip("/")
 
@@ -64,6 +63,7 @@ class OpenAIProvider(AIProvider):
         prompt: str,
         system_prompt: Optional[str] = None,
     ) -> str:
+        self.last_usage = None
         headers = self._get_headers()
         messages = []
         if system_prompt:
@@ -95,6 +95,9 @@ class OpenAIProvider(AIProvider):
             raise RuntimeError(f"OpenAI API responded with HTTP {response.status_code}")
 
         data = response.json()
+        usage = data.get("usage") or {}
+        if usage:
+            self._record_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
         try:
             return data["choices"][0]["message"]["content"]
         except (KeyError, IndexError) as exc:
@@ -106,6 +109,7 @@ class OpenAIProvider(AIProvider):
         response_schema: Type[T],
         system_prompt: Optional[str] = None,
     ) -> T:
+        self.last_usage = None
         headers = self._get_headers()
         schema_instruction = (
             f"You MUST respond ONLY with a valid JSON object strictly matching this JSON schema:\n"
@@ -143,12 +147,27 @@ class OpenAIProvider(AIProvider):
             raise RuntimeError(f"OpenAI API error (HTTP {response.status_code})")
 
         data = response.json()
+        usage = data.get("usage") or {}
+        if usage:
+            self._record_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
         try:
             choice = data["choices"][0]
-            raw_text = choice["message"]["content"]
+            message_obj = choice.get("message", {})
+            raw_text = message_obj.get("content")
+            refusal = message_obj.get("refusal")
             finish_reason = choice.get("finish_reason")
         except (KeyError, IndexError) as exc:
             raise ValueError(f"Malformed OpenAI JSON response: {data}") from exc
+
+        if refusal:
+            raise RuntimeError(f"OpenAI refused to generate response: {refusal}")
+
+        if raw_text is None or not str(raw_text).strip():
+            if finish_reason == "length":
+                raise TimeoutError(
+                    f"OpenAI response truncated: output token limit ({settings.AI_MAX_OUTPUT_TOKENS}) exhausted before completion."
+                )
+            raise ValueError(f"OpenAI returned empty content (finish_reason={finish_reason}).")
 
         return parse_structured_response(raw_text, response_schema, finish_reason=finish_reason)
 

@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { FolderSearch, Inbox } from "lucide-react";
+import { Inbox } from "lucide-react";
 
 interface DataTableEmptyStateProps {
   title?: string;

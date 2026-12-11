@@ -1,8 +1,8 @@
 # ==============================================================================
-# CodeMate AI — Render Multi-Service Production Blueprint (render.yaml)
+# FastAC — Render Multi-Service Production Blueprint (render.yaml)
 # Full 3-Tier Production Architecture:
-# 1. codemate-backend (FastAPI REST service connected to Neon Serverless PostgreSQL)
-# 2. codemate-frontend (Next.js 16 App Router SaaS platform with proxy.ts & shadcn)
+# 1. fastac-backend (FastAPI REST service connected to Neon Serverless PostgreSQL)
+# 2. fastac-frontend (Next.js 16 App Router SaaS platform with proxy.ts & shadcn)
 # Docs: https://render.com/docs/blueprint-spec
 # ==============================================================================
 
@@ -11,7 +11,7 @@ services:
   # Backend API Service (FastAPI)
   # ----------------------------------------------------------------------------
   - type: web
-    name: codemate-backend
+    name: fastac-backend
     runtime: python
     region: singapore # ap-southeast-1 region
     plan: free
@@ -28,9 +28,9 @@ services:
       - key: LOG_LEVEL
         value: INFO
       - key: FRONTEND_URL
-        value: https://codemate-frontend.onrender.com
+        value: https://fastac-frontend.onrender.com
       - key: ALLOWED_ORIGINS
-        value: https://codemateai.com,https://app.codemateai.com,https://codemate-frontend.onrender.com,http://localhost:3000,chrome-extension://*
+        value: https://fastac.dev,https://app.fastac.dev,https://fastac.in,https://fastac-frontend.onrender.com,http://localhost:3000,chrome-extension://*
       
       # External Neon PostgreSQL Database Connection URL
       - key: DATABASE_URL
@@ -50,7 +50,7 @@ services:
       - key: AI_PROVIDER
         value: gemini
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.8-flash
       - key: GEMINI_API_KEY
         sync: false
       - key: OPENROUTER_MODEL
@@ -84,7 +84,7 @@ services:
   # Frontend Web Platform (Next.js 16 + Tailwind CSS 4 + Shadcn)
   # ----------------------------------------------------------------------------
   - type: web
-    name: codemate-frontend
+    name: fastac-frontend
     runtime: node
     region: singapore
     plan: free
@@ -96,6 +96,6 @@ services:
       - key: NODE_VERSION
         value: 20.18.0
       - key: NEXT_PUBLIC_API_URL
-        value: https://codemate-backend-wsi1.onrender.com
+        value: https://fastac-backend.onrender.com
       - key: BACKEND_URL
-        value: https://codemate-backend-wsi1.onrender.com
+        value: https://fastac-backend.onrender.com

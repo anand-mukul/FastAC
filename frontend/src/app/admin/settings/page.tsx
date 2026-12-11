@@ -2,15 +2,11 @@
 
 import * as React from "react";
 import {
-  Settings,
   ShieldAlert,
   Megaphone,
   Cpu,
-  UserPlus,
   Save,
   RefreshCw,
-  CheckCircle2,
-  AlertTriangle,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Button } from "@/components/ui/button";
@@ -21,7 +17,6 @@ import { toast } from "sonner";
 
 export default function AdminSettingsPage() {
   const [settings, setSettings] = React.useState<AdminPlatformSettings | null>(null);
-  const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
 
@@ -43,13 +38,12 @@ export default function AdminSettingsPage() {
     } catch (err) {
       console.error("Failed to load platform settings:", err);
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   React.useEffect(() => {
-    fetchSettings();
+    void Promise.resolve().then(() => fetchSettings());
   }, [fetchSettings]);
 
   const handleSave = async (e: React.FormEvent) => {

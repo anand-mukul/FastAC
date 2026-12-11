@@ -1,9 +1,13 @@
 /**
- * CodeMate AI — Hardened Service Worker (background/service-worker.ts)
+ * FastAC — Hardened Service Worker (background/service-worker.ts)
  * 
- * Secure message broker handling side panel triggers and trusted API forwarding.
- * Strictly validates message senders, target origins, and request timeouts.
+ * Secure message broker handling Chromium side panel triggers, zero-trust BYOK
+ * key injection, and origin-validated API forwarding with strict 30-second timeouts.
  */
+
+import { StorageService } from '../services/storage';
+
+const activeRequests = new Map<string, AbortController>();
 
 // Dynamically resolve trusted API origins from environment variables (.env)
 function getTrustedApiOrigins(): Set<string> {
@@ -27,7 +31,10 @@ function getTrustedApiOrigins(): Set<string> {
   if (origins.size === 0) {
     origins.add('http://localhost:8000');
     origins.add('http://127.0.0.1:8000');
-    origins.add('https://api.codemateai.com');
+    origins.add('https://api.fastac.dev');
+    origins.add('https://api.fastac.in');
+    origins.add('https://fastac.dev');
+    origins.add('https://fastac.in');
   }
 
   return origins;
@@ -40,12 +47,10 @@ function isOriginAllowed(urlStr: string): boolean {
     const parsed = new URL(urlStr);
     const origin = parsed.origin;
 
-    // Direct match against environment-configured origins
     if (TRUSTED_API_ORIGINS.has(origin)) {
       return true;
     }
 
-    // Support local testing port variations if localhost/127.0.0.1 is configured in .env
     const isLocalConfigured = Array.from(TRUSTED_API_ORIGINS).some(
       (o) => o.includes('localhost') || o.includes('127.0.0.1')
     );
@@ -60,21 +65,28 @@ function isOriginAllowed(urlStr: string): boolean {
 }
 
 chrome.runtime.onInstalled.addListener((details) => {
-  console.log('[CodeMate AI] Installed/updated:', details.reason);
+  console.log('[FastAC] Installed/updated:', details.reason);
 
   // Enable sidepanel behavior where supported (Chrome 116+)
   if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch((err) => {
-      console.warn('[CodeMate AI] SidePanel behavior config:', err);
+      console.warn('[FastAC] SidePanel behavior config:', err);
+    });
+  }
+
+  // Enforce zero-trust storage access level: only trusted extension contexts can read session storage
+  if (chrome.storage && chrome.storage.session && (chrome.storage.session as any).setAccessLevel) {
+    (chrome.storage.session as any).setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch((err: any) => {
+      console.warn('[FastAC Security] Could not set session storage access level:', err);
     });
   }
 });
 
 // Centralized Secure Message Dispatcher
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // 1. Sender Authentication: Must originate from this extension
+  // 1. Sender Authentication: Must originate strictly from this extension
   if (sender.id !== chrome.runtime.id) {
-    console.warn('[CodeMate AI Security] Rejected message from unauthorized sender:', sender.id);
+    console.warn('[FastAC Security] Rejected message from unauthorized sender:', sender.id);
     sendResponse({ success: false, error: 'Unauthorized sender' });
     return false;
   }
@@ -82,6 +94,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // 2. Validate message object structure
   if (!message || typeof message !== 'object' || typeof message.type !== 'string') {
     sendResponse({ success: false, error: 'Malformed message' });
+    return false;
+  }
+
+  // Handle: Abort active API requests for caller tab
+  if (message.type === 'ABORT_ACTIVE_REQUEST') {
+    const tabPrefix = `${sender.tab?.id ?? 'panel'}:`;
+    for (const [reqKey, ctrl] of activeRequests.entries()) {
+      if (reqKey.startsWith(tabPrefix)) {
+        ctrl.abort();
+        activeRequests.delete(reqKey);
+      }
+    }
+    sendResponse({ success: true });
     return false;
   }
 
@@ -100,15 +125,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
   }
 
-  // Handle: Secure API Forwarding (Avoids mixed-content restrictions on HTTPS problem pages)
+  // Handle: Secure API Forwarding with strict 30-second timeout
   if (message.type === 'SOLVE_PROBLEM_AUTO' || message.type === 'SECURE_FORWARD_API') {
     const defaultApiUrl = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000';
     const rawBaseUrl = message.baseUrl || defaultApiUrl;
     if (!isOriginAllowed(rawBaseUrl)) {
-      console.error('[CodeMate AI Security] Blocked API forwarding to unapproved origin:', rawBaseUrl);
+      console.error('[FastAC Security] Blocked API forwarding to unapproved origin:', rawBaseUrl);
       sendResponse({
         success: false,
-        error: 'The requested service endpoint is not permitted by extension security policy.',
+        error: 'The requested service endpoint is not permitted by FastAC security policy.',
       });
       return false;
     }
@@ -116,36 +141,61 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const endpoint = message.endpoint || '/api/solution/generate';
     const targetUrl = `${rawBaseUrl.replace(/\/$/, '')}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
+    // Damage containment: Hard ceiling strictly at 30,000 ms before Chrome worker idle tear-down
     const controller = new AbortController();
-    const timeoutTimer = setTimeout(() => controller.abort(), 75000);
+    const requestKey = `${sender.tab?.id ?? 'panel'}:${endpoint}:${Date.now()}`;
+    activeRequests.set(requestKey, controller);
+    const timeoutTimer = setTimeout(() => controller.abort(), 30000);
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'X-CodeMate-Client': 'Chrome-MV3-SW',
+      'X-FastAC-Client': 'Chrome-MV3-SW',
     };
-    if (message.provider) headers['X-CodeMate-Provider'] = message.provider;
-    if (message.model) headers['X-CodeMate-Model'] = message.model;
-    if (message.apiKey) headers['X-CodeMate-API-Key'] = message.apiKey;
 
     const method = (message.method || 'POST').toUpperCase();
 
-    // Check if endpoint is public or requires authentication
     const isPublicEndpoint =
       endpoint.startsWith('/api/auth/login') ||
       endpoint.startsWith('/api/auth/register') ||
       endpoint.startsWith('/api/auth/google') ||
       endpoint.startsWith('/api/plans') ||
+      endpoint.startsWith('/api/subscription/plans') ||
       endpoint.startsWith('/api/health') ||
       endpoint.startsWith('/api/ready');
 
-    chrome.storage.local.get(['codemate_auth_tokens_v1', 'codemate_auth_tokens'], async (store) => {
-      let tokens = store.codemate_auth_tokens_v1 || store.codemate_auth_tokens;
+    // Retrieve auth tokens and session BYOK keys concurrently
+    chrome.storage.local.get(['fastac_auth_tokens_v1', 'fastac_auth_tokens'], async (store) => {
+      let tokens = store.fastac_auth_tokens_v1 || store.fastac_auth_tokens;
+
+      // Enforce Managed / BYOK / Free mode header discipline
+      try {
+        const settings = await StorageService.getSettings();
+        if (settings.aiMode !== 'managed') {
+          if (message.provider) headers['X-FastAC-Provider'] = message.provider;
+          if (message.model) headers['X-FastAC-Model'] = message.model;
+          if (settings.aiMode === 'byok') {
+            if (message.apiKey) {
+              headers['X-FastAC-API-Key'] = message.apiKey;
+            } else if (message.provider) {
+              const key = settings.byokVault?.[message.provider.toLowerCase()];
+              if (key) {
+                headers['X-FastAC-API-Key'] = key;
+              }
+            }
+          }
+        }
+      } catch {
+        if (message.provider) headers['X-FastAC-Provider'] = message.provider;
+        if (message.model) headers['X-FastAC-Model'] = message.model;
+        if (message.apiKey) headers['X-FastAC-API-Key'] = message.apiKey;
+      }
+
       if (!isPublicEndpoint && (!tokens || !tokens.access_token)) {
         clearTimeout(timeoutTimer);
         sendResponse({
           success: false,
-          error: 'Authentication required. Please sign in to CodeMate.',
+          error: 'Authentication required. Please sign in to FastAC.',
           status: 401,
         });
         return;
@@ -165,7 +215,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         // 401 Catch & Token Refresh Interceptor
         if (res.status === 401 && tokens && tokens.refresh_token) {
-          console.info('[CodeMate AI ServiceWorker] Access token expired (401). Refreshing token...');
+          console.info('[FastAC ServiceWorker] Access token expired (401). Refreshing token...');
           try {
             const refreshUrl = `${rawBaseUrl.replace(/\/$/, '')}/api/auth/refresh`;
             const refreshRes = await fetch(refreshUrl, {
@@ -183,8 +233,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                   refresh_token: newTokens.refresh_token || tokens.refresh_token,
                 };
                 chrome.storage.local.set({
-                  codemate_auth_tokens_v1: tokens,
-                  codemate_auth_tokens: tokens,
+                  fastac_auth_tokens_v1: tokens,
                 });
                 headers['Authorization'] = `Bearer ${tokens.access_token}`;
 
@@ -197,10 +246,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 });
               }
             } else {
-              console.warn('[CodeMate AI ServiceWorker] Token refresh failed with status:', refreshRes.status);
+              console.warn('[FastAC ServiceWorker] Token refresh failed with status:', refreshRes.status);
             }
           } catch (refreshErr) {
-            console.warn('[CodeMate AI ServiceWorker] Error during token refresh:', refreshErr);
+            console.warn('[FastAC ServiceWorker] Error during token refresh:', refreshErr);
           }
         }
 
@@ -213,8 +262,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true, data });
       } catch (err: any) {
         clearTimeout(timeoutTimer);
-        const errMsg = err.name === 'AbortError' ? 'Request timed out. Please try again.' : err.message || 'Network communication error';
+        const errMsg =
+          err.name === 'AbortError'
+            ? 'FastAC analysis timed out after 30 seconds. Please try again.'
+            : err.message || 'Network communication error';
         sendResponse({ success: false, error: errMsg });
+      } finally {
+        activeRequests.delete(requestKey);
       }
     });
 

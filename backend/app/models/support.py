@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Customer Support Models
+FastAC — Phase 8 Customer Support Models
 Multi-role ticketing with strict isolation between user-facing messages and internal staff notes.
 """
 

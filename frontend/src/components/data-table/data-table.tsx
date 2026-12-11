@@ -53,6 +53,7 @@ export function DataTable<TData, TValue>({
   exportFilename,
   onRowClick,
 }: DataTableProps<TData, TValue>) {
+  "use no memo";
   const [rowSelection, setRowSelection] = React.useState({});
   const [columnVisibility, setColumnVisibility] =
     React.useState<VisibilityState>({});
@@ -62,6 +63,7 @@ export function DataTable<TData, TValue>({
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = React.useState("");
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data,
     columns,
@@ -108,7 +110,7 @@ export function DataTable<TData, TValue>({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `${exportFilename || "codemate-export"}-${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute("download", `${exportFilename || "fastac-export"}-${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

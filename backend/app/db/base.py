@@ -1,12 +1,12 @@
 """
-CodeMate AI — Database Declarative Base & Model Utilities
+FastAC — Database Declarative Base & Model Utilities
 SQLAlchemy 2.0 compatible declarative base with UTC timestamp helpers and UUID generation.
 """
 
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import DateTime, String
+from sqlalchemy import DateTime
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 

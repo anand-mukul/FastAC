@@ -4,15 +4,9 @@ import * as React from "react";
 import {
   Laptop,
   Shield,
-  Smartphone,
-  Trash2,
   RefreshCw,
-  CheckCircle2,
-  XCircle,
-  Clock,
   Terminal,
   LogOut,
-  AlertTriangle,
 } from "lucide-react";
 import {
   devicesApi,
@@ -27,7 +21,6 @@ import { toast } from "sonner";
 export default function CustomerDevicesPage() {
   const [devices, setDevices] = React.useState<DeviceItem[]>([]);
   const [sessions, setSessions] = React.useState<CustomerSessionItem[]>([]);
-  const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
 
@@ -44,13 +37,12 @@ export default function CustomerDevicesPage() {
     } catch (err) {
       console.error("Failed to load device data:", err);
     } finally {
-      setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   React.useEffect(() => {
-    fetchData();
+    void Promise.resolve().then(() => fetchData());
   }, [fetchData]);
 
   const handleRevokeDevice = async (deviceId: string) => {
@@ -116,7 +108,7 @@ export default function CustomerDevicesPage() {
           <h3 className="text-sm font-semibold text-foreground">How Extension Device Binding Works</h3>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          When you install the CodeMate AI Chrome extension, clicking &quot;Connect to Portal&quot; binds a hardware-safe device identifier to your account. This ensures your daily quota is synced seamlessly between your web portal and your browser side panel.
+          When you install the FastAC Chrome extension, clicking &quot;Connect to Portal&quot; binds a hardware-safe device identifier to your account. This ensures your daily quota is synced seamlessly between your web portal and your browser side panel.
         </p>
       </div>
 
@@ -178,7 +170,7 @@ export default function CustomerDevicesPage() {
             ))
           ) : (
             <div className="py-8 text-center text-xs text-muted-foreground">
-              No devices registered yet. Open the CodeMate AI Chrome extension to connect.
+              No devices registered yet. Open the FastAC Chrome extension to connect.
             </div>
           )}
         </div>

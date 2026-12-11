@@ -1,18 +1,17 @@
 """
-CodeMate AI — Phase 7 Index Manager
+FastAC — Phase 7 Index Manager
 Orchestrates incremental file scanning, AST parsing, symbol extraction,
 and dependency graph persistence into PostgreSQL/SQLite.
 """
 
 import hashlib
-import json
 import time
-from datetime import datetime
 from typing import Dict, List, Optional
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utc_now
+from app.models.enums import ProjectIndexStatus
 from app.models.project import Project, ProjectDependency, ProjectFile, ProjectIndexJob, ProjectSymbol
 from app.services.project_indexer.parsers.config_parser import ConfigParser
 from app.services.project_indexer.parsers.java_parser import JavaParser
@@ -37,7 +36,7 @@ class IndexManager:
         """
         start_time = time.time()
         if job:
-            job.status = "indexing"
+            job.status = ProjectIndexStatus.INDEXING.value
             job.total_files = len(files_data)
             await db.commit()
 
@@ -170,7 +169,7 @@ class IndexManager:
 
         duration_ms = int((time.time() - start_time) * 1000)
         if job:
-            job.status = "completed"
+            job.status = ProjectIndexStatus.COMPLETED.value
             job.indexed_files = indexed_count
             job.duration_ms = duration_ms
 

@@ -1,9 +1,9 @@
 """
-CodeMate AI — Algorithm Planning Engine
+FastAC — Algorithm Planning Engine
 Recommends optimal algorithmic paradigms, suitable data structures, and evaluates trade-offs.
 """
 
-from typing import Dict, List, Any
+from typing import Dict, Any
 from app.services.constraint_analyzer import ConstraintAnalyzer
 
 

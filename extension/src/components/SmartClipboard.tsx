@@ -17,7 +17,7 @@ import { ClipboardStatus } from '../types/clipboard';
 import { InsertionMode } from '../types/editor';
 import { ExtensionMessagingService } from '../services/extension-messaging';
 import { ConfirmationModal } from './ConfirmationModal';
-import { CodeMateError } from '../clipboard/clipboard-errors';
+import { FastACError } from '../clipboard/clipboard-errors';
 
 interface SmartClipboardProps {
   onInsertionSuccess?: () => void;
@@ -106,8 +106,8 @@ export const SmartClipboard: React.FC<SmartClipboardProps> = ({
 
       notify(`✓ Clipboard read successfully (${result.lineCount} lines, ${result.charCount} chars).`);
     } catch (err) {
-      const code = err instanceof CodeMateError ? err.code : 'UNKNOWN_ERROR';
-      const msg = err instanceof CodeMateError ? err.userMessage : String(err);
+      const code = err instanceof FastACError ? err.code : 'UNKNOWN_ERROR';
+      const msg = err instanceof FastACError ? err.userMessage : String(err);
 
       setStatus((prev) => ({
         permission: code === 'CLIPBOARD_PERMISSION_DENIED' ? 'denied' : prev?.permission || 'prompt',

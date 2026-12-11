@@ -1,5 +1,5 @@
 """
-CodeMate AI — User Model
+FastAC — User Model
 Represents registered users with Argon2id password hash, email verification, and relationships.
 """
 

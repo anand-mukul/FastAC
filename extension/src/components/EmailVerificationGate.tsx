@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Mandatory Email Verification Gate (EmailVerificationGate.tsx)
+ * FastAC — Mandatory Email Verification Gate (EmailVerificationGate.tsx)
  * Enforces email verification before granting access to code generation & AutoPilot.
  */
 
@@ -104,7 +104,7 @@ export const EmailVerificationGate: React.FC<EmailVerificationGateProps> = ({
         </div>
 
         <p className="text-xs text-slate-300 leading-relaxed mt-2">
-          Your account (<strong className="text-white">{user.email}</strong>) must be verified before using CodeMate AI code generation, AutoPilot, and multi-file intelligence.
+          Your account (<strong className="text-white">{user.email}</strong>) must be verified before using FastAC code generation, AutoPilot, and multi-file intelligence.
         </p>
 
         {/* Feedback Messages */}

@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Administrative & Audit Models
+FastAC — Phase 8 Administrative & Audit Models
 Maintains immutable records of privileged staff actions and security investigations.
 """
 

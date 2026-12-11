@@ -1,10 +1,10 @@
 """
-CodeMate AI — Phase 7 Context Retrieval & Compression Engine
+FastAC — Phase 7 Context Retrieval & Compression Engine
 Hybrid retrieval combining exact symbol matching, graph traversal, and token budget compression
 to synthesize targeted AI prompts without sending the entire repository.
 """
 
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Set
 from app.services.project_indexer.project_graph import ProjectGraph
 
 

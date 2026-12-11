@@ -135,7 +135,7 @@ export function AdminSidebar({
           </div>
           {!isCollapsed && (
             <div className="flex flex-col leading-none">
-              <span className="text-sm font-semibold tracking-tight text-foreground">CodeMate</span>
+              <span className="text-sm font-semibold tracking-tight text-foreground">FastAC</span>
               <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-widest mt-0.5">Admin Control</span>
             </div>
           )}

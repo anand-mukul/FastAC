@@ -1,11 +1,16 @@
 /**
- * CodeMate AI — Versioned Secure Storage Service (services/storage.ts)
+ * FastAC — Hardened Secure Storage Service (services/storage.ts)
  * 
- * Manages chrome.storage.local with versioned migrations, schema validation,
- * corruption fallbacks, activity history logging, and full local data purging.
+ * Manages extension settings, session-isolated in-memory secrets,
+ * and authenticated AES-GCM-256 encrypted persistence for BYOK API keys.
  * 
- * NEVER stores API keys or authorization secrets.
+ * Security specs:
+ * - Active BYOK keys stored in chrome.storage.session (RAM only, destroyed on browser exit)
+ * - Persistent keys stored in chrome.storage.local ONLY after AES-GCM-256 encryption
+ * - Zero plaintext secrets on disk
  */
+
+import { CryptoVault, EncryptedPayload } from './crypto-vault';
 
 export type AIMode = 'managed' | 'byok' | 'free';
 
@@ -29,15 +34,30 @@ export interface ActivityEntry {
   language: string;
   status: 'SUCCESS' | 'CANCELLED' | 'ERROR';
   details?: string;
+  modelUsed?: string;
+  providerUsed?: string;
+  latencyMs?: number;
+  fallbackTriggered?: boolean;
+  errorMessage?: string;
+  errorCategory?: string;
 }
 
-const SETTINGS_KEY = 'codemate_settings_v2';
-const LEGACY_SETTINGS_KEY = 'codemate_settings_v1';
-const ACTIVITY_KEY = 'codemate_activity_v1';
-const LEGACY_SNIPPETS_KEY = 'codemate_saved_snippets';
+export interface EngineStatus {
+  provider: string;
+  model: string;
+  latencyMs?: number;
+  fallbackUsed?: boolean;
+  timestamp: number;
+}
+
+const SETTINGS_KEY = 'fastac_settings_v1';
+const ACTIVITY_KEY = 'fastac_activity_v1';
+const ENGINE_STATUS_KEY = 'fastac_engine_status_v1';
+const ENCRYPTED_VAULT_KEY = 'fastac_encrypted_vault_v1';
+const SESSION_VAULT_KEY = 'fastac_session_byok_v1';
 
 const DEFAULT_SETTINGS: UserSettings = {
-  version: 2,
+  version: 1,
   backendUrl: (
     (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL) ||
     'http://localhost:8000'
@@ -54,6 +74,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 export class StorageService {
   private static memorySettings: UserSettings = { ...DEFAULT_SETTINGS };
   private static memoryActivity: ActivityEntry[] = [];
+  private static memorySessionVault: Record<string, string> = {};
 
   /**
    * Validates and normalizes target backend URLs
@@ -73,26 +94,115 @@ export class StorageService {
     }
   }
 
+  private static isPrivilegedExtensionOrigin(): boolean {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.id) return false;
+    if (typeof location !== 'undefined' && location.protocol && location.protocol !== 'chrome-extension:') {
+      return false;
+    }
+    return true;
+  }
+
   /**
-   * Loads user settings with version migration and corruption fallback
+   * Decrypts persistent BYOK vault from chrome.storage.local (privileged extension origin only)
+   */
+  private static async loadDecryptedVault(): Promise<Record<string, string>> {
+    if (!this.isPrivilegedExtensionOrigin()) {
+      return {};
+    }
+
+    // 1. First check in-memory session storage (fastest, zero disk decryption)
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
+      try {
+        const sessionRes = await chrome.storage.session.get([SESSION_VAULT_KEY]);
+        if (sessionRes && sessionRes[SESSION_VAULT_KEY] && typeof sessionRes[SESSION_VAULT_KEY] === 'object') {
+          return sessionRes[SESSION_VAULT_KEY];
+        }
+      } catch {}
+    } else if (Object.keys(this.memorySessionVault).length > 0) {
+      return { ...this.memorySessionVault };
+    }
+
+    // 2. Fallback to encrypted payload on disk
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      try {
+        const localRes = await chrome.storage.local.get([ENCRYPTED_VAULT_KEY]);
+        const encrypted = localRes[ENCRYPTED_VAULT_KEY] as EncryptedPayload | undefined;
+        if (encrypted && encrypted.ciphertext) {
+          const decryptedJson = await CryptoVault.decrypt(encrypted);
+          const vault = JSON.parse(decryptedJson);
+          if (vault && typeof vault === 'object') {
+            if (encrypted.v !== 3) {
+              const upgraded = await CryptoVault.migrateIfLegacy(encrypted);
+              if (upgraded) {
+                await chrome.storage.local.set({ [ENCRYPTED_VAULT_KEY]: upgraded }).catch(() => {});
+              }
+            }
+            if (chrome.storage.session) {
+              await chrome.storage.session.set({ [SESSION_VAULT_KEY]: vault }).catch(() => {});
+            }
+            return vault;
+          }
+        }
+      } catch (err) {
+        console.warn('[FastAC Security] Could not decrypt persistent vault:', err);
+      }
+    }
+
+    return {};
+  }
+
+  /**
+   * Encrypts and persists BYOK vault to chrome.storage.local & session
+   */
+  private static async persistEncryptedVault(vault: Record<string, string>): Promise<void> {
+    // 1. Update session storage immediately (RAM)
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
+      try {
+        await chrome.storage.session.set({ [SESSION_VAULT_KEY]: vault });
+      } catch {}
+    }
+    this.memorySessionVault = { ...vault };
+
+    // 2. Encrypt and persist to local storage (Disk)
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      try {
+        const jsonStr = JSON.stringify(vault);
+        const encryptedPayload = await CryptoVault.encrypt(jsonStr);
+        await chrome.storage.local.set({ [ENCRYPTED_VAULT_KEY]: encryptedPayload });
+      } catch (err) {
+        console.error('[FastAC Security] Failed to encrypt BYOK vault:', err);
+      }
+    }
+  }
+
+  /**
+   * Loads user settings with decrypted BYOK vault
    */
   public static async getSettings(): Promise<UserSettings> {
+    const vault = await this.loadDecryptedVault();
+
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       return new Promise((resolve) => {
-        chrome.storage.local.get([SETTINGS_KEY, LEGACY_SETTINGS_KEY], (res) => {
-          const raw = res[SETTINGS_KEY] || res[LEGACY_SETTINGS_KEY];
+        chrome.storage.local.get([SETTINGS_KEY], (res) => {
+          if (chrome.runtime.lastError) {
+            console.error('[FastAC Storage] chrome.storage.local.get failed:', chrome.runtime.lastError.message);
+            resolve({ ...DEFAULT_SETTINGS, byokVault: vault });
+            return;
+          }
+          const raw = res[SETTINGS_KEY];
           if (!raw || typeof raw !== 'object') {
-            resolve({ ...DEFAULT_SETTINGS });
+            const defaults = { ...DEFAULT_SETTINGS, byokVault: vault };
+            resolve(defaults);
             return;
           }
 
           const validated: UserSettings = {
-            version: 2,
+            version: 1,
             backendUrl: this.sanitizeBackendUrl(raw.backendUrl),
             activeProvider: typeof raw.activeProvider === 'string' ? raw.activeProvider : 'openrouter',
             aiMode: (['managed', 'byok', 'free'].includes(raw.aiMode) ? raw.aiMode : 'free') as AIMode,
             selectedModel: typeof raw.selectedModel === 'string' && raw.selectedModel ? raw.selectedModel : 'cohere/north-mini-code:free',
-            byokVault: raw.byokVault && typeof raw.byokVault === 'object' ? raw.byokVault : {},
+            byokVault: vault, // Loaded strictly from decrypted vault
             safeWorkflowEnabled: typeof raw.safeWorkflowEnabled === 'boolean' ? raw.safeWorkflowEnabled : true,
             actionCooldownSeconds: typeof raw.actionCooldownSeconds === 'number' ? Math.max(1, raw.actionCooldownSeconds) : 3,
             lastUpdated: typeof raw.lastUpdated === 'number' ? raw.lastUpdated : Date.now(),
@@ -102,25 +212,35 @@ export class StorageService {
       });
     }
 
-    return { ...this.memorySettings };
+    return { ...this.memorySettings, byokVault: vault };
   }
 
   /**
-   * Persists updated settings
+   * Persists updated settings (non-secret settings in plaintext, secret keys in AES-GCM vault)
    */
   public static async saveSettings(updates: Partial<UserSettings>): Promise<UserSettings> {
     const current = await this.getSettings();
+
+    // If byokVault is being updated, encrypt it separately
+    if (updates.byokVault) {
+      await this.persistEncryptedVault(updates.byokVault);
+    }
+
+    const { byokVault: _ignored, ...publicSettings } = updates;
+
     const updated: UserSettings = {
       ...current,
-      ...updates,
-      version: 2,
+      ...publicSettings,
+      version: 1,
       backendUrl: updates.backendUrl ? this.sanitizeBackendUrl(updates.backendUrl) : current.backendUrl,
       lastUpdated: Date.now(),
     };
 
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      // Omit plaintext byokVault from the settings object stored in chrome.storage.local
+      const toSave = { ...updated, byokVault: {} };
       await new Promise<void>((resolve) => {
-        chrome.storage.local.set({ [SETTINGS_KEY]: updated }, () => resolve());
+        chrome.storage.local.set({ [SETTINGS_KEY]: toSave }, () => resolve());
       });
     } else {
       this.memorySettings = updated;
@@ -130,7 +250,7 @@ export class StorageService {
   }
 
   /**
-   * Stores an API key for a specific provider in the BYOK vault
+   * Stores an API key for a specific provider in the AES-GCM BYOK vault
    */
   public static async saveByokKey(provider: string, apiKey: string): Promise<void> {
     const current = await this.getSettings();
@@ -142,8 +262,8 @@ export class StorageService {
    * Retrieves an API key from the BYOK vault
    */
   public static async getByokKey(provider: string): Promise<string | undefined> {
-    const current = await this.getSettings();
-    return current.byokVault[provider.toLowerCase()];
+    const vault = await this.loadDecryptedVault();
+    return vault[provider.toLowerCase()];
   }
 
   /**
@@ -157,12 +277,17 @@ export class StorageService {
   }
 
   /**
-   * Retrieves the user-initiated activity log (last 20 entries)
+   * Retrieves user activity log (last 25 entries)
    */
   public static async getActivityLog(): Promise<ActivityEntry[]> {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       return new Promise((resolve) => {
         chrome.storage.local.get([ACTIVITY_KEY], (res) => {
+          if (chrome.runtime.lastError) {
+            console.error('[FastAC Storage] getActivityLog failed:', chrome.runtime.lastError.message);
+            resolve([]);
+            return;
+          }
           const list = Array.isArray(res[ACTIVITY_KEY]) ? res[ACTIVITY_KEY] : [];
           resolve(list);
         });
@@ -173,19 +298,21 @@ export class StorageService {
   }
 
   /**
-   * Appends an entry to the user activity history
+   * Appends an entry to user activity history
    */
   public static async logActivity(
     entry: Omit<ActivityEntry, 'id' | 'timestamp'>
   ): Promise<void> {
     const fullEntry: ActivityEntry = {
       ...entry,
-      id: `act_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: typeof crypto !== 'undefined' && crypto.randomUUID
+        ? `act_${crypto.randomUUID()}`
+        : `act_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`,
       timestamp: Date.now(),
     };
 
     const current = await this.getActivityLog();
-    const updated = [fullEntry, ...current].slice(0, 25); // Ring buffer of 25
+    const updated = [fullEntry, ...current].slice(0, 25);
 
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       await new Promise<void>((resolve) => {
@@ -197,17 +324,58 @@ export class StorageService {
   }
 
   /**
-   * Fully purges all local CodeMate data (snippets, settings, activity logs)
-   * Implements complete local cleanup for student data privacy
+   * Clears the user's local activity history
+   */
+  public static async clearActivityLog(): Promise<void> {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      await new Promise<void>((resolve) => {
+        chrome.storage.local.remove([ACTIVITY_KEY], () => resolve());
+      });
+    }
+    this.memoryActivity = [];
+  }
+
+  /**
+   * Retrieves last observed engine health and latency status
+   */
+  public static async getEngineStatus(): Promise<EngineStatus | null> {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      return new Promise((resolve) => {
+        chrome.storage.local.get([ENGINE_STATUS_KEY], (res) => {
+          resolve((res[ENGINE_STATUS_KEY] as EngineStatus) || null);
+        });
+      });
+    }
+    return null;
+  }
+
+  /**
+   * Records last observed engine status from telemetry response headers
+   */
+  public static async setEngineStatus(status: EngineStatus): Promise<void> {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      await new Promise<void>((resolve) => {
+        chrome.storage.local.set({ [ENGINE_STATUS_KEY]: status }, () => resolve());
+      });
+    }
+  }
+
+  /**
+   * Fully purges all local FastAC data (settings, encrypted vault, activity logs)
    */
   public static async clearAllLocalData(): Promise<void> {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       await new Promise<void>((resolve) => {
-        chrome.storage.local.remove([SETTINGS_KEY, ACTIVITY_KEY, LEGACY_SNIPPETS_KEY], () => resolve());
+        chrome.storage.local.remove([SETTINGS_KEY, ACTIVITY_KEY, ENCRYPTED_VAULT_KEY], () => resolve());
       });
+    }
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
+      try {
+        await chrome.storage.session.remove([SESSION_VAULT_KEY]);
+      } catch {}
     }
     this.memorySettings = { ...DEFAULT_SETTINGS };
     this.memoryActivity = [];
+    this.memorySessionVault = {};
   }
 }
-

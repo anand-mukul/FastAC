@@ -1,5 +1,5 @@
 """
-CodeMate AI — xAI (Grok) AI Provider Implementation
+FastAC — xAI (Grok) AI Provider Implementation
 Integrates with xAI API via OpenAI-compatible Chat Completions.
 Reference: https://docs.x.ai/overview
 """

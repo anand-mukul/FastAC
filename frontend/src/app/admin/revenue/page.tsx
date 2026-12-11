@@ -4,18 +4,14 @@ import * as React from "react";
 import {
   TrendingUp,
   DollarSign,
-  CreditCard,
   RotateCcw,
   RefreshCw,
   Layers,
-  ArrowUpRight,
   ShieldCheck,
 } from "lucide-react";
 import {
   AreaChart,
   Area,
-  BarChart,
-  Bar,
   XAxis,
   YAxis,
   Tooltip,
@@ -47,7 +43,7 @@ export default function AdminRevenuePage() {
   }, [days]);
 
   React.useEffect(() => {
-    fetchRevenue();
+    void Promise.resolve().then(() => fetchRevenue());
   }, [fetchRevenue]);
 
   const timelineData = revenue?.daily_revenue_timeline?.map((item) => ({
@@ -95,34 +91,26 @@ export default function AdminRevenuePage() {
         <AdminStatCard
           title="Gross Collected"
           value={loading ? "..." : `₹${(revenue?.gross_collected_rupees ?? 0).toLocaleString()}`}
-          change={+32.4}
-          changeLabel="vs prior period"
           icon={<DollarSign className="size-4 text-emerald-500" />}
           subtitle={`$${(revenue?.gross_collected_usd ?? 0).toFixed(2)} USD`}
         />
         <AdminStatCard
           title="Total Refunds"
           value={loading ? "..." : `₹${(revenue?.total_refunds_rupees ?? 0).toLocaleString()}`}
-          change={0}
-          changeLabel="0.0% chargeback rate"
           icon={<RotateCcw className="size-4 text-amber-500" />}
           subtitle="Reversed settlement"
         />
         <AdminStatCard
           title="Net Revenue"
           value={loading ? "..." : `₹${(revenue?.net_revenue_rupees ?? 0).toLocaleString()}`}
-          change={+32.4}
-          changeLabel="post-refund net"
           icon={<TrendingUp className="size-4 text-emerald-500" />}
-          subtitle={`$${(revenue?.net_revenue_usd ?? 0).toFixed(2)} USD`}
+          subtitle={`$${(revenue?.net_revenue_usd ?? 0).toFixed(2)} USD post-refund`}
         />
         <AdminStatCard
           title="Estimated MRR"
           value={loading ? "..." : `₹${(revenue?.estimated_mrr_rupees ?? 0).toLocaleString()}`}
-          change={+18.7}
-          changeLabel={`ARR ~₹${(revenue?.estimated_arr_rupees ?? 0).toLocaleString()}`}
           icon={<Layers className="size-4 text-primary" />}
-          subtitle={`${revenue?.active_paid_subscriptions ?? 0} active subscribers`}
+          subtitle={`ARR ~₹${(revenue?.estimated_arr_rupees ?? 0).toLocaleString()} • ${revenue?.active_paid_subscriptions ?? 0} active`}
         />
       </div>
 

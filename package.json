@@ -1,8 +1,8 @@
 {
-  "name": "codemate-ai-workspace",
+  "name": "fastac-workspace",
   "version": "1.0.0",
   "private": true,
-  "description": "CodeMate AI — Decoupled Monorepo (Extension, Backend, Frontend)",
+  "description": "FastAC — Production Monorepo (Extension, Backend, Frontend)",
   "scripts": {
     "build:all": "npm run build:extension && npm run build:frontend",
     "build:extension": "cd extension && npm run build",

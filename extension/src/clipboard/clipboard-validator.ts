@@ -1,5 +1,5 @@
 import { ClipboardValidationResult } from '../types/clipboard';
-import { CodeMateError } from './clipboard-errors';
+import { FastACError } from './clipboard-errors';
 
 export class ClipboardValidator {
   /**
@@ -13,7 +13,7 @@ export class ClipboardValidator {
         charCount: 0,
         lineCount: 0,
         detectedLanguage: 'Text',
-        error: CodeMateError.getMessage('CLIPBOARD_EMPTY'),
+        error: FastACError.getMessage('CLIPBOARD_EMPTY'),
         errorCode: 'CLIPBOARD_EMPTY',
       };
     }
@@ -26,7 +26,7 @@ export class ClipboardValidator {
         charCount: 0,
         lineCount: 0,
         detectedLanguage: 'Text',
-        error: CodeMateError.getMessage('CLIPBOARD_EMPTY'),
+        error: FastACError.getMessage('CLIPBOARD_EMPTY'),
         errorCode: 'CLIPBOARD_EMPTY',
       };
     }

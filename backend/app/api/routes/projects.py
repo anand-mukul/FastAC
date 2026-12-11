@@ -1,13 +1,13 @@
 """
-CodeMate AI — Phase 7 Project Intelligence Endpoints
+FastAC — Phase 7 Project Intelligence Endpoints
 Provides project import, multi-file indexing, architecture intelligence, planning, coordinated patches, and diagnostic repair.
 """
 
 import hashlib
 import os
 import re
-from typing import List, Optional
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from typing import List
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,11 +35,12 @@ from app.schemas.project import (
 )
 from app.ai.provider_manager import ProviderManager
 from app.core.security import sanitize_untrusted_text
-from app.core.logging import logger
+from app.core.logging import get_logger
+
+logger = get_logger("fastac.projects")
 from app.services.project_indexer.language_detector import LanguageDetector
 from app.services.solution_generator import SolutionGeneratorService
 from app.services.starter_fidelity import StarterFidelityEngine
-from fastapi import Request
 from app.services.entitlement_service import (
     get_current_user,
     require_feature_entitlement,
@@ -84,8 +85,13 @@ async def import_project_zip(
     """
     # 1. Check User Subscription Quota for Max Files
     sub = await SubscriptionService.get_active_subscription(db, user.id)
-    plan_tier = sub.plan_id.lower() if (sub and hasattr(sub, "plan_id")) else "free"
-    max_files = 10 if plan_tier == "free" else (100 if plan_tier == "pro" else 2000)
+    plan_tier = sub.plan_id.upper() if (sub and hasattr(sub, "plan_id") and sub.plan_id) else "FREE"
+    if (user.role or "").upper() == "ADMIN" or plan_tier == "PLAN_AUTOPILOT_PASS":
+        max_files = 2000
+    elif plan_tier in ("PLAN_CORE_PASS", "PRO"):
+        max_files = 100
+    else:
+        max_files = 10
 
     zip_bytes = await file.read()
     try:
@@ -253,6 +259,8 @@ async def plan_task(
 async def generate_patches(
     project_id: str,
     payload: GeneratePatchRequest,
+    request: Request,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -276,10 +284,14 @@ async def generate_patches(
         files=list(files_by_path.values()),
     )
 
-    patch_files_data = CodeGenerator.generate_patches_for_task(
+    patch_files_data = await CodeGenerator.generate_patches_for_task_async(
         task_description=payload.task_description,
         plan=plan,
         files_by_path=files_by_path,
+        db=db,
+        user_id=user.id,
+        request=request,
+        response=response,
     )
 
     # Create Patch Record
@@ -429,6 +441,8 @@ async def rollback_patch(
 async def diagnose_and_fix(
     project_id: str,
     payload: DiagnoseRequest,
+    request: Request,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -455,10 +469,14 @@ async def diagnose_and_fix(
 
     proposed_fix = None
     if target_file and target_file.content:
-        proposed_fix = RepairWorkflow.generate_targeted_fix(
+        proposed_fix = await RepairWorkflow.generate_targeted_fix_async(
             diagnostic=first_diag,
             file_content=target_file.content,
             attempt_number=payload.attempt_number or 1,
+            db=db,
+            user_id=user.id,
+            request=request,
+            response=response,
         )
 
     return DiagnoseResponse(
@@ -473,14 +491,15 @@ async def diagnose_and_fix(
 # =========================================================================
 
 @router.post("/ephemeral/clear-context")
-async def clear_ephemeral_context():
+async def clear_ephemeral_context(
+    user: User = Depends(get_current_user),
+):
     """
-    Clears all active ephemeral task context and working memory across Redis and local memory stores.
-    Invoked when problem statement changes, session is deleted, or page is reloaded.
+    Clears active ephemeral task context and working memory strictly for the authenticated user.
     """
     from app.services.upstash_service import UpstashRedisService
-    await UpstashRedisService.clear_all_task_contexts()
-    return {"success": True, "message": "Ephemeral context purged successfully."}
+    await UpstashRedisService.clear_user_task_contexts(user.id)
+    return {"success": True, "message": "User ephemeral context purged successfully."}
 
 
 @router.post(
@@ -527,7 +546,6 @@ async def generate_ephemeral_blueprint(
         return 6
 
     sorted_files = sorted(files.keys(), key=file_order_key)
-    statement_lower = (payload.problem_statement or "").lower() + " " + (payload.problem_title or "").lower()
 
     plan_steps: List[EphemeralPlanStep] = []
     for idx, fname in enumerate(sorted_files, 1):
@@ -537,9 +555,16 @@ async def generate_ephemeral_blueprint(
 
         # Universal Architectural Role Detection
         role = "SERVICE"
-        if "model" in fn_lower or "entity" in fn_lower or "type" in fn_lower or "schema" in fn_lower or "dto" in fn_lower:
+        if "test" in fn_lower:
+            role = "TEST"
+        elif "model" in fn_lower or "entity" in fn_lower or "type" in fn_lower or "schema" in fn_lower or "dto" in fn_lower:
             role = "MODEL"
-        elif any(s.lower().startswith(fn_base) and ("repo" in s.lower() or "controller" in s.lower() or "service" in s.lower()) for s in files.keys()):
+        elif any(
+            s.lower() != fn_lower
+            and s.lower().startswith(fn_base)
+            and ("repo" in s.lower() or "controller" in s.lower() or "service" in s.lower())
+            for s in files.keys()
+        ):
             role = "MODEL"
         elif "repo" in fn_lower or "dao" in fn_lower:
             role = "REPOSITORY"
@@ -547,8 +572,6 @@ async def generate_ephemeral_blueprint(
             role = "COMPONENT"
         elif "app" in fn_lower or "runner" in fn_lower or "main" in fn_lower:
             role = "RUNNER"
-        elif "test" in fn_lower:
-            role = "TEST"
         elif "service" in fn_lower or "helper" in fn_lower or "manager" in fn_lower:
             role = "SERVICE"
 
@@ -571,6 +594,10 @@ async def generate_ephemeral_blueprint(
         )
         is_java_bootstrap = (
             "@springbootapplication" in fcontent.lower()
+            or (
+                fn_lower.endswith("application.java")
+                and not bool(re.search(r"@(?:Component|Service|RestController|Controller|Repository)\b", fcontent))
+            )
             or (
                 "public static void main" in fcontent
                 and "commandlinerunner" not in fcontent.lower()
@@ -633,13 +660,12 @@ async def generate_ephemeral_blueprint(
     has_modify_step = any(step.action == "MODIFY" for step in plan_steps)
     if not has_modify_step and plan_steps:
         candidate_step = next(
-            (step for step in plan_steps if step.role in ("SERVICE", "CONTROLLER", "UI", "UTILITY")),
+            (step for step in plan_steps if step.role in ("SERVICE", "COMPONENT", "CONTROLLER", "UI", "UTILITY")),
             plan_steps[-1]
         )
         candidate_step.action = "MODIFY"
         candidate_step.reason = "Primary implementation target designated for task requirements."
 
-    import hashlib
     project_hash = hashlib.sha256((payload.problem_title + "".join(sorted_files)).encode("utf-8")).hexdigest()[:12]
 
     await EventCollector.record_server_event(
@@ -675,6 +701,7 @@ async def generate_ephemeral_blueprint(
 async def complete_ephemeral_file(
     payload: EphemeralCompleteFileRequest,
     request: Request,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -684,9 +711,9 @@ async def complete_ephemeral_file(
     and completed files context. Guarantees zero token truncation, sub-2s generation,
     and 100% compile accuracy.
     """
-    provider_override = request.headers.get("x-codemate-provider")
-    model_override = request.headers.get("x-codemate-model")
-    api_key_override = request.headers.get("x-codemate-api-key")
+    provider_override = request.headers.get("x-fastac-provider")
+    model_override = request.headers.get("x-fastac-model")
+    api_key_override = request.headers.get("x-fastac-api-key")
     provider = ProviderManager.get_provider(
         override=provider_override,
         model_override=model_override,
@@ -906,7 +933,19 @@ async def complete_ephemeral_file(
     )
 
     try:
-        res = await provider.generate_text(file_prompt, system_prompt=system_prompt)
+        from app.services.ai_gateway.gateway import AIGateway
+
+        res = await AIGateway.execute_text(
+            prompt=file_prompt,
+            system_prompt=system_prompt,
+            primary_provider=provider,
+            user_id=user.id,
+            request=request,
+            response=response,
+            db=db,
+            feature_name="autopilot",
+            event_name="ephemeral_file_completed",
+        )
         extracted = SolutionGeneratorService._extract_code(res)
         code = extracted if (extracted and len(extracted.strip()) > 20) else orig_code
     except Exception as err:
@@ -1010,9 +1049,18 @@ async def delete_ephemeral_project(
     user: User = Depends(get_current_user),
 ):
     """
-    Terminates and purges the ephemeral multi-file session context after completion.
+    Terminates and purges the user's ephemeral multi-file session context after completion.
     """
-    logger.info(f"[Projects] Ephemeral project session {project_id} terminated and memory released for {user.email}")
+    from app.services.upstash_service import UpstashRedisService
+    task_state = await UpstashRedisService.get_task_state(project_id)
+    if task_state and task_state.get("user_id") != user.id and (user.role or "").upper() != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Unauthorized access to ephemeral project context.",
+        )
+    if task_state:
+        await UpstashRedisService.purge_task(project_id)
+    logger.info("Ephemeral project session %s terminated and memory released for %s", project_id, user.email)
     return {"success": True, "project_id": project_id, "message": "Memory context purged."}
 
 

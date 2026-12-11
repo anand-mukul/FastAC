@@ -1,2 +1,2 @@
-"""CodeMate AI Services"""
+"""FastAC Services"""
 

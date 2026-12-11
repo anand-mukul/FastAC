@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Feature Flag Schemas
+FastAC — Phase 8 Feature Flag Schemas
 Contracts for runtime feature toggling, percentage rollouts, and audit trails.
 """
 
@@ -14,7 +14,7 @@ class FeatureFlagCreateRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=500)
     is_enabled: bool = Field(default=False)
     target_audience: str = Field(default="all", pattern=r"^(all|beta_users|internal_staff|subscribers_only)$")
-    minimum_plan: Optional[str] = Field(default=None, pattern=r"^(pro|premium)$")
+    minimum_plan: Optional[str] = Field(default=None, pattern=r"^(FREE|PLAN_CORE_PASS|PLAN_AUTOPILOT_PASS|pro|premium)$")
     rollout_percentage: int = Field(default=100, ge=0, le=100)
 
 
@@ -23,7 +23,7 @@ class FeatureFlagUpdateRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=500)
     is_enabled: Optional[bool] = None
     target_audience: Optional[str] = Field(default=None, pattern=r"^(all|beta_users|internal_staff|subscribers_only)$")
-    minimum_plan: Optional[str] = Field(default=None, pattern=r"^(pro|premium)$")
+    minimum_plan: Optional[str] = Field(default=None, pattern=r"^(FREE|PLAN_CORE_PASS|PLAN_AUTOPILOT_PASS|pro|premium)$")
     rollout_percentage: Optional[int] = Field(default=None, ge=0, le=100)
     change_reason: str = Field(..., min_length=5, max_length=255)
 

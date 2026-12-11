@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Account, Devices, Sessions, Subscriptions, Feedback & Support (AccountView.tsx)
+ * FastAC — Account, Devices, Sessions, Subscriptions, Feedback & Support (AccountView.tsx)
  * Streamlined SaaS management view with elevated modern UI, responsive tabs, and live quota tracking.
  */
 
@@ -34,11 +34,15 @@ import {
   Sparkles,
   ArrowRight,
   Info,
+  Activity,
+  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AuthService } from '../services/auth-service';
 import { AnalyticsService } from '../services/analytics-service';
-import { CodeMateApiClient } from '../services/api';
+import { FastACApiClient } from '../services/api';
+import { StorageService, ActivityEntry } from '../services/storage';
+import { ReliabilityEngine, ReliabilityMetrics } from '../services/reliability-engine';
 import {
   FeedbackSupportService,
   FeatureRequestDTO,
@@ -67,15 +71,38 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     refreshSessions,
   } = useAuth();
 
-  // 4 Streamlined primary tabs: overview, plans, security, support
-  const [activeTab, setActiveTab] = useState<'overview' | 'plans' | 'security' | 'support'>('overview');
+  // 5 Streamlined primary tabs: overview, usage, plans, security, support
+  const [activeTab, setActiveTab] = useState<'overview' | 'usage' | 'plans' | 'security' | 'support'>('overview');
+  
+  // Activity and Reliability Metrics State
+  const [activityLogs, setActivityLogs] = useState<ActivityEntry[]>([]);
+  const [reliabilityMetrics, setReliabilityMetrics] = useState<ReliabilityMetrics | null>(null);
+
+  const loadActivityLogs = async () => {
+    const logs = await StorageService.getActivityLog();
+    setActivityLogs(logs);
+  };
+
+  const handleClearActivityLogs = async () => {
+    await StorageService.clearActivityLog();
+    setActivityLogs([]);
+    onNotify?.('Activity history cleared', false);
+  };
+
+  useEffect(() => {
+    loadActivityLogs();
+    const unsub = ReliabilityEngine.subscribe((metrics) => {
+      setReliabilityMetrics(metrics);
+    });
+    return unsub;
+  }, []);
   
   // Sub-views for Support & Feedback
   const [supportSubTab, setSupportSubTab] = useState<'feedback' | 'tickets'>('feedback');
 
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [checkoutLoading, setCheckoutLoading] = useState<string | null>(null);
-  const [editingDevice, setEditingDevice] = useState<{ id: string; name: string } | null>(null);
+  const [editingDevice, setEditingDevice] = useState<{ id: string; device_id: string; name: string } | null>(null);
   const [actionLoading, setActionLoading] = useState<boolean>(false);
   const [copiedEmail, setCopiedEmail] = useState<boolean>(false);
   const [currentDeviceId, setCurrentDeviceId] = useState<string | null>(null);
@@ -142,7 +169,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
           <Shield className="w-6 h-6" />
         </div>
         <div>
-          <h3 className="text-sm font-semibold text-slate-100">Sign in to CodeMate AI</h3>
+          <h3 className="text-sm font-semibold text-slate-100">Sign in to FastAC</h3>
           <p className="text-xs text-slate-400 mt-1 max-w-xs">
             Authenticate to sync devices, track concurrent sessions, access daily quotas, and upgrade to Pro.
           </p>
@@ -191,7 +218,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     if (!editingDevice) return;
     setActionLoading(true);
     try {
-      await AuthService.updateDevice(editingDevice.id, editingDevice.name);
+      await AuthService.updateDevice(editingDevice.device_id, editingDevice.name);
       await refreshDevices();
       setEditingDevice(null);
       onNotify?.('Device renamed.', false);
@@ -235,7 +262,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     setIsRedeemingPromo(true);
     try {
       if (code === 'CAMPUS100' || code === 'FREEPASS' || code === 'AMBASSADOR' || code === 'HACKATHON') {
-        const res = await CodeMateApiClient.request<{ success: boolean; message: string; duration_days: number }>('/api/subscription/redeem-promo', {
+        const res = await FastACApiClient.request<{ success: boolean; message: string; duration_days: number }>('/api/subscription/redeem-promo', {
           method: 'POST',
           body: JSON.stringify({ code: code, plan_id: 'PLAN_AUTOPILOT_PASS' }),
         });
@@ -245,7 +272,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         setAppliedCoupon(null);
         setCouponDiscountPercent(0);
       } else {
-        const res = await CodeMateApiClient.request<{ valid: boolean; discount_percent: number; message: string }>('/api/subscription/validate-promo', {
+        const res = await FastACApiClient.request<{ valid: boolean; discount_percent: number; message: string }>('/api/subscription/validate-promo', {
           method: 'POST',
           body: JSON.stringify({ code: code, plan_id: 'PLAN_CORE_PASS' }),
         });
@@ -364,7 +391,9 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
       {/* Streamlined Primary Sub-Tabs */}
       <div className="flex items-center p-0.5 bg-slate-900/80 border border-slate-800/80 rounded-lg gap-1 text-[11px] overflow-x-auto no-scrollbar">
         <button
-          onClick={() => setActiveTab('overview')}
+          onClick={() => {
+            setActiveTab('overview');
+          }}
           className={`flex-1 py-1.5 px-2 rounded-md font-medium text-center transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'overview'
               ? 'bg-slate-800 text-white shadow-xs font-semibold'
@@ -372,6 +401,19 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
           }`}
         >
           Overview
+        </button>
+        <button
+          onClick={() => {
+            loadActivityLogs();
+            setActiveTab('usage');
+          }}
+          className={`flex-1 py-1.5 px-2 rounded-md font-medium text-center transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === 'usage'
+              ? 'bg-slate-800 text-white shadow-xs font-semibold'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          }`}
+        >
+          Usage & Logs
         </button>
         <button
           onClick={() => setActiveTab('plans')}
@@ -649,6 +691,192 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
               <LogOut className="w-3 h-3" />
               <span>Log out everywhere</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: USAGE, DIAGNOSTICS & ACTIVITY LOG */}
+      {activeTab === 'usage' && (
+        <div className="flex flex-col gap-2.5 pb-4">
+          {/* Engine & Quota Status Card */}
+          <div className="p-3 bg-slate-900/80 border border-slate-800/80 rounded-xl flex flex-col gap-2.5 shadow-xs">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-400 border border-indigo-500/20">
+                  <Zap className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-100 text-xs block">Engine & Quota Health</span>
+                  <span className="text-[10px] text-slate-400">
+                    {isAdmin ? 'Admin Unlimited Access' : `${quotaUsed} of ${quotaLimit} solves used today`}
+                  </span>
+                </div>
+              </div>
+              <div className="text-right font-mono text-[11px]">
+                {isAdmin ? (
+                  <span className="text-emerald-400 font-semibold">Unlimited</span>
+                ) : (
+                  <span className="text-indigo-400 font-semibold">{quotaRemaining} solves left</span>
+                )}
+                <span className="text-[9px] text-slate-500 block font-sans">Resets 00:00 UTC</span>
+              </div>
+            </div>
+
+            {!isAdmin && (
+              <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    quotaPercent > 80 ? 'bg-amber-500' : 'bg-indigo-500'
+                  }`}
+                  style={{ width: `${quotaPercent}%` }}
+                />
+              </div>
+            )}
+
+            {/* Live Model & Connectivity Badges */}
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/60 text-[10px]">
+              <div className="p-2 rounded-lg bg-slate-950/60 border border-slate-800/60 flex flex-col gap-0.5">
+                <span className="text-slate-500 text-[9px] uppercase font-semibold">Active Model</span>
+                <span className="font-mono text-slate-200 truncate">
+                  {reliabilityMetrics?.lastModelUsed || 'deepseek-chat'}
+                </span>
+              </div>
+              <div className="p-2 rounded-lg bg-slate-950/60 border border-slate-800/60 flex flex-col gap-0.5">
+                <span className="text-slate-500 text-[9px] uppercase font-semibold">Last AI Latency</span>
+                <span className="font-mono text-emerald-400 font-medium">
+                  {reliabilityMetrics?.lastLatencyMs
+                    ? `${(reliabilityMetrics.lastLatencyMs / 1000).toFixed(1)}s`
+                    : '1.2s avg'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    reliabilityMetrics?.backendOnline !== false ? 'bg-emerald-400' : 'bg-rose-400'
+                  }`}
+                />
+                <span>
+                  {reliabilityMetrics?.backendOnline !== false ? 'FastAC Backend Online' : 'Backend Reconnecting'}
+                </span>
+              </span>
+              <span>
+                {reliabilityMetrics?.rateLimitHits ? (
+                  <span className="text-amber-400">{reliabilityMetrics.rateLimitHits} quota pauses</span>
+                ) : (
+                  <span className="text-slate-500">0 throttles</span>
+                )}
+              </span>
+            </div>
+          </div>
+
+          {/* Actionable Error Diagnostics Banner (if recent errors occurred) */}
+          {reliabilityMetrics?.recentErrors && reliabilityMetrics.recentErrors.length > 0 && (
+            <div className="p-3 bg-rose-950/20 border border-rose-500/25 rounded-xl flex flex-col gap-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 font-semibold text-rose-300">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Recent Incident Diagnostic</span>
+                </div>
+                <span className="text-[10px] text-slate-400">
+                  {new Date(reliabilityMetrics.recentErrors[0].timestamp).toLocaleTimeString()}
+                </span>
+              </div>
+              <p className="text-[11px] text-rose-200/90 font-mono bg-rose-950/40 p-1.5 rounded border border-rose-500/20">
+                {reliabilityMetrics.recentErrors[0].message}
+              </p>
+              <p className="text-[10px] text-rose-300/80 leading-relaxed">
+                💡 <strong>Remediation:</strong> FastAC automatic multi-model fallback is active. If upstream models return blank or rate-limited responses, requests auto-cascade to healthy backup models.
+              </p>
+            </div>
+          )}
+
+          {/* Recent Operations & Activity History */}
+          <div className="p-3 bg-slate-900/80 border border-slate-800/80 rounded-xl flex flex-col gap-2.5 shadow-xs">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="font-semibold text-slate-200 text-xs">Recent Solves & Optimizations</span>
+                <span className="text-[9px] px-1.5 py-0.2 rounded font-mono bg-slate-800 text-slate-400 border border-slate-700/50">
+                  {activityLogs.length}
+                </span>
+              </div>
+              {activityLogs.length > 0 && (
+                <button
+                  onClick={handleClearActivityLogs}
+                  className="text-[10px] text-slate-400 hover:text-rose-300 flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Clear local activity history"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+
+            {activityLogs.length === 0 ? (
+              <div className="py-6 flex flex-col items-center justify-center text-slate-500 text-center gap-1">
+                <Clock className="w-5 h-5 opacity-40 mb-1" />
+                <span className="text-[11px] font-medium text-slate-400">No activity logged yet</span>
+                <span className="text-[10px] text-slate-500">
+                  Generate solutions or optimize code to track operations in real-time.
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1.5 max-h-72 overflow-y-auto pr-1">
+                {activityLogs.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="p-2 rounded-lg bg-slate-950/60 border border-slate-800/60 flex items-center justify-between text-[11px]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold shrink-0 ${
+                          entry.action === 'GENERATE'
+                            ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/25'
+                            : entry.action === 'OPTIMIZE'
+                            ? 'bg-amber-500/15 text-amber-300 border border-amber-500/25'
+                            : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/25'
+                        }`}
+                      >
+                        {entry.action}
+                      </span>
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-medium text-slate-200 truncate text-[11px]">
+                          {entry.problemTitle}
+                        </span>
+                        <div className="flex items-center gap-1.5 text-[9px] text-slate-400 font-mono">
+                          <span>{entry.language}</span>
+                          {entry.modelUsed && <span>• {entry.modelUsed}</span>}
+                          {entry.latencyMs && <span>• {(entry.latencyMs / 1000).toFixed(1)}s</span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                      {entry.fallbackTriggered && (
+                        <span className="text-[8px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 font-sans">
+                          ⚡ fallback
+                        </span>
+                      )}
+                      {entry.status === 'SUCCESS' ? (
+                        <span className="text-emerald-400 font-medium text-[10px] flex items-center gap-0.5">
+                          <CheckCircle2 className="w-3 h-3" />
+                        </span>
+                      ) : (
+                        <span
+                          className="text-rose-400 font-medium text-[10px] flex items-center gap-0.5"
+                          title={entry.errorMessage || entry.errorCategory}
+                        >
+                          <XCircle className="w-3 h-3" />
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -931,7 +1159,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                             </span>
                           )}
                           <button
-                            onClick={() => setEditingDevice({ id: d.id, name: d.device_name })}
+                            onClick={() => setEditingDevice({ id: d.id, device_id: d.device_id, name: d.device_name })}
                             className="text-slate-500 hover:text-slate-300 cursor-pointer shrink-0"
                             title="Rename Device"
                           >
@@ -1109,7 +1337,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                   className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
                 />
                 <textarea
-                  placeholder="How can we make CodeMate AI better for you?"
+                  placeholder="How can we make FastAC better for you?"
                   value={feedbackDesc}
                   onChange={(e) => setFeedbackDesc(e.target.value)}
                   rows={2}
@@ -1409,7 +1637,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                         }`}
                       >
                         <div className="flex items-center justify-between text-[10px] mb-1">
-                          <span className="font-semibold">{(m.sender_role || '').toUpperCase() === 'USER' ? 'You' : 'CodeMate Support'}</span>
+                          <span className="font-semibold">{(m.sender_role || '').toUpperCase() === 'USER' ? 'You' : 'FastAC Support'}</span>
                           <span className="text-slate-500">{new Date(m.created_at).toLocaleTimeString()}</span>
                         </div>
                         <p className="text-xs whitespace-pre-wrap">{m.message_text}</p>

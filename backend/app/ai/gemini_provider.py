@@ -1,18 +1,17 @@
 """
-CodeMate AI — Google Gemini AI Provider Implementation
+FastAC — Google Gemini AI Provider Implementation
 Integrates with Google Gemini models via Google GenAI SDK (google-genai) and fallback REST API.
 Reference: https://ai.google.dev/gemini-api/docs/get-started
 """
 
 from typing import Any, Dict, Optional, Set, Type, TypeVar
 import asyncio
-import random
 import re
 import time
 import httpx
 from pydantic import BaseModel
 from app.ai.provider import AIProvider
-from app.ai.parsers.response_parser import parse_structured_response, ResponseParsingError
+from app.ai.parsers.response_parser import parse_structured_response
 from app.core.config import settings
 from app.core.logging import logger
 
@@ -43,8 +42,8 @@ class GeminiProvider(AIProvider):
         base_url: Optional[str] = None,
     ):
         raw_key = api_key.strip() if (api_key and isinstance(api_key, str)) else None
-        self._api_key = raw_key or settings.GEMINI_API_KEY or settings.AI_API_KEY
-        self._model_name = model_name or settings.GEMINI_MODEL or settings.AI_MODEL or "gemini-3.8-flash"
+        self._api_key = raw_key or settings.GEMINI_API_KEY
+        self._model_name = model_name or settings.GEMINI_MODEL or "gemini-3.8-flash"
         self._fallback_models = [
             "gemini-3.8-flash",
             "gemini-3.5-flash-lite",
@@ -52,7 +51,6 @@ class GeminiProvider(AIProvider):
         ]
         self._base_url = (
             base_url
-            or settings.AI_BASE_URL
             or "https://generativelanguage.googleapis.com/v1beta"
         )
         self._genai_client = None
@@ -129,27 +127,65 @@ class GeminiProvider(AIProvider):
                 "Gemini API key is missing. Please enter your API key in Settings."
             )
         target = model_name or (self._get_candidate_models()[0] if self._get_candidate_models() else self._model_name)
-        return f"{self._base_url}/models/{target}:generateContent?key={self._api_key}"
+        return f"{self._base_url}/models/{target}:generateContent"
+
+    def _get_rest_headers(self) -> Dict[str, str]:
+        return {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self._api_key or "",
+        }
+
+    def _build_thinking_config(self, candidate_model: str):
+        thinking_cls = getattr(types, "ThinkingConfig", None) if HAS_GENAI_SDK else None
+        if not thinking_cls:
+            return None
+        if "flash" in candidate_model.lower():
+            return thinking_cls(thinking_budget=0)
+        return None
+
+    def _capture_sdk_usage(self, response: Any) -> None:
+        usage_meta = getattr(response, "usage_metadata", None)
+        if usage_meta is not None:
+            self._record_usage(
+                getattr(usage_meta, "prompt_token_count", None),
+                getattr(usage_meta, "candidates_token_count", None),
+                getattr(usage_meta, "total_token_count", None),
+            )
+
+    def _capture_rest_usage(self, data: Dict[str, Any]) -> None:
+        usage_meta = data.get("usageMetadata") or {}
+        if usage_meta:
+            self._record_usage(
+                usage_meta.get("promptTokenCount"),
+                usage_meta.get("candidatesTokenCount"),
+                usage_meta.get("totalTokenCount"),
+            )
 
     async def generate_text(
         self,
         prompt: str,
         system_prompt: Optional[str] = None,
     ) -> str:
+        self.last_usage = None
         if self._genai_client:
             for candidate in self._get_candidate_models():
                 try:
-                    config = types.GenerateContentConfig(
-                        system_instruction=system_prompt,
-                        temperature=settings.AI_TEMPERATURE,
-                        max_output_tokens=settings.AI_MAX_OUTPUT_TOKENS,
-                    )
+                    config_kwargs: Dict[str, Any] = {
+                        "system_instruction": system_prompt,
+                        "temperature": settings.AI_TEMPERATURE,
+                        "max_output_tokens": settings.AI_MAX_OUTPUT_TOKENS,
+                    }
+                    thinking_cfg = self._build_thinking_config(candidate)
+                    if thinking_cfg is not None:
+                        config_kwargs["thinking_config"] = thinking_cfg
+                    config = types.GenerateContentConfig(**config_kwargs)
                     response = await self._genai_client.aio.models.generate_content(
                         model=candidate,
                         contents=prompt,
                         config=config,
                     )
                     if response.text:
+                        self._capture_sdk_usage(response)
                         self._record_model_success(candidate)
                         return response.text
                 except Exception as e:
@@ -175,7 +211,7 @@ class GeminiProvider(AIProvider):
 
         async with httpx.AsyncClient(timeout=settings.AI_TIMEOUT_SECONDS) as client:
             try:
-                response = await client.post(endpoint, json=payload)
+                response = await client.post(endpoint, json=payload, headers=self._get_rest_headers())
             except httpx.TimeoutException as exc:
                 logger.error(f"Gemini API request timed out after {settings.AI_TIMEOUT_SECONDS}s: {exc}")
                 raise TimeoutError(f"Gemini API request timed out after {settings.AI_TIMEOUT_SECONDS} seconds.") from exc
@@ -196,6 +232,7 @@ class GeminiProvider(AIProvider):
             candidates = data.get("candidates", [])
             if not candidates:
                 raise ValueError("No generation candidates returned from Gemini.")
+            self._capture_rest_usage(data)
             text = candidates[0]["content"]["parts"][0]["text"]
             return text
         except (KeyError, IndexError, TypeError) as exc:
@@ -208,16 +245,21 @@ class GeminiProvider(AIProvider):
         response_schema: Type[T],
         system_prompt: Optional[str] = None,
     ) -> T:
+        self.last_usage = None
         if self._genai_client:
             for candidate in self._get_candidate_models():
                 try:
-                    config = types.GenerateContentConfig(
-                        system_instruction=system_prompt,
-                        response_mime_type="application/json",
-                        response_schema=response_schema,
-                        temperature=settings.AI_TEMPERATURE,
-                        max_output_tokens=settings.AI_MAX_OUTPUT_TOKENS,
-                    )
+                    config_kwargs: Dict[str, Any] = {
+                        "system_instruction": system_prompt,
+                        "response_mime_type": "application/json",
+                        "response_schema": response_schema,
+                        "temperature": settings.AI_TEMPERATURE,
+                        "max_output_tokens": settings.AI_MAX_OUTPUT_TOKENS,
+                    }
+                    thinking_cfg = self._build_thinking_config(candidate)
+                    if thinking_cfg is not None:
+                        config_kwargs["thinking_config"] = thinking_cfg
+                    config = types.GenerateContentConfig(**config_kwargs)
                     response = await self._genai_client.aio.models.generate_content(
                         model=candidate,
                         contents=prompt,
@@ -228,6 +270,7 @@ class GeminiProvider(AIProvider):
                         cand_finish = getattr(response.candidates[0], "finish_reason", None)
                         finish = getattr(cand_finish, "name", str(cand_finish)) if cand_finish else None
                     if response.text:
+                        self._capture_sdk_usage(response)
                         parsed = parse_structured_response(response.text, response_schema, finish_reason=finish)
                         self._record_model_success(candidate)
                         return parsed
@@ -253,6 +296,7 @@ class GeminiProvider(AIProvider):
                                 config=config_retry,
                             )
                             if response.text:
+                                self._capture_sdk_usage(response)
                                 parsed = parse_structured_response(response.text, response_schema)
                                 self._record_model_success(candidate)
                                 return parsed
@@ -290,7 +334,7 @@ class GeminiProvider(AIProvider):
 
         async with httpx.AsyncClient(timeout=15.0) as client:
             try:
-                response = await client.post(endpoint, json=payload)
+                response = await client.post(endpoint, json=payload, headers=self._get_rest_headers())
             except httpx.TimeoutException as exc:
                 raise TimeoutError(f"Gemini API request timed out after {settings.AI_TIMEOUT_SECONDS}s.") from exc
             except httpx.RequestError as exc:
@@ -304,6 +348,7 @@ class GeminiProvider(AIProvider):
 
         data = response.json()
         try:
+            self._capture_rest_usage(data)
             raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError(f"Failed to extract JSON from Gemini candidate response: {exc}") from exc

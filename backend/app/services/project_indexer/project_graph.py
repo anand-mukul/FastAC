@@ -1,10 +1,10 @@
 """
-CodeMate AI — Phase 7 Project Dependency Graph & Change-Impact Engine
+FastAC — Phase 7 Project Dependency Graph & Change-Impact Engine
 Constructs directed dependency graphs with confirmed/inferred confidence ratings
 and performs impact analysis across classes, methods, endpoints, and tests.
 """
 
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Set
 from collections import defaultdict
 
 

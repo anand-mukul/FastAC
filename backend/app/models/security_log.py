@@ -1,5 +1,5 @@
 """
-CodeMate AI — Security Audit Log Model (Layer 3 Suspicious Activity Monitoring)
+FastAC — Security Audit Log Model (Layer 3 Suspicious Activity Monitoring)
 Tracks security-relevant events, token reuse attempts, and account warnings without invasive fingerprinting.
 """
 

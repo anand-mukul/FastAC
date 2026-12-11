@@ -1,5 +1,5 @@
 """
-CodeMate AI — Application Security & Prompt Injection Mitigation
+FastAC — Application Security & Prompt Injection Mitigation
 Enforces payload limits, rate limiting, and prompt injection neutralization.
 """
 
@@ -141,7 +141,8 @@ def sanitize_untrusted_text(text: str, max_chars: int = 15000) -> str:
 
 def check_rate_limit(client_id: str) -> None:
     """
-    Basic token-bucket / sliding minute rate limiter for FastAPI endpoints with memory leak mitigation.
+    Synchronous rate limiter checking local fallback (or TCP Redis when available).
+    Prefer check_rate_limit_async inside async routes for full Upstash REST support.
     """
     now = time.time()
 
@@ -165,6 +166,39 @@ def check_rate_limit(client_id: str) -> None:
         )
 
     _rate_limit_records[client_id] = (count + 1, last_reset)
+
+
+async def check_rate_limit_async(client_id: str) -> None:
+    """
+    Distributed per-minute rate limiter backed by Upstash/TCP Redis across workers,
+    falling back seamlessly to in-process buckets when Redis is unconfigured.
+    """
+    from app.services.upstash_service import UpstashRedisService
+
+    if UpstashRedisService._is_redis_configured():
+        bucket = int(time.time() // 60)
+        count = await UpstashRedisService.incr_with_ttl(f"fa:rl:{client_id}:{bucket}", ttl_seconds=65)
+        if count is not None:
+            if count > settings.RATE_LIMIT_PER_MINUTE:
+                logger.warning("Distributed rate limit exceeded for client %s (%d/min)", client_id, count)
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Rate limit exceeded. Please wait a minute before making more requests.",
+                )
+            return
+
+    check_rate_limit(client_id)
+
+
+async def reset_rate_limit_async(client_id: str) -> None:
+    """Clears in-memory and distributed Redis rate-limit counters for a client ID (used in tests)."""
+    from app.services.upstash_service import UpstashRedisService
+
+    _rate_limit_records.pop(client_id, None)
+    if UpstashRedisService._is_redis_configured():
+        bucket = int(time.time() // 60)
+        await UpstashRedisService.delete_key(f"fa:rl:{client_id}:{bucket}")
+        await UpstashRedisService.delete_key(f"fa:rl:{client_id}:{bucket - 1}")
 
 
 async def verify_request_size(request: Request) -> None:

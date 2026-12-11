@@ -1,5 +1,5 @@
 /**
- * CodeMate AI — Privacy-Conscious Product Analytics Service (analytics-service.ts)
+ * FastAC — Privacy-Conscious Product Analytics Service (analytics-service.ts)
  * 
  * Ingests allowlisted telemetry in batched dispatches.
  * STRICT PRIVACY GUARENTEES:
@@ -23,13 +23,14 @@ export interface ClientAnalyticsEvent {
   session_id?: string;
 }
 
-const ANALYTICS_OPT_OUT_KEY = 'codemate_analytics_opt_out';
+const ANALYTICS_OPT_OUT_KEY = 'fastac_analytics_opt_out';
 
 export class AnalyticsService {
   private static eventQueue: ClientAnalyticsEvent[] = [];
   private static flushIntervalMs = 15000; // 15 seconds
   private static isOptedOut: boolean = false;
   private static isInitialized: boolean = false;
+  private static flushInterval: ReturnType<typeof setInterval> | null = null;
 
   public static async init(): Promise<void> {
     if (this.isInitialized) return;
@@ -44,7 +45,7 @@ export class AnalyticsService {
     }
 
     // Start flush timer
-    setInterval(() => {
+    this.flushInterval = setInterval(() => {
       this.flushQueue();
     }, this.flushIntervalMs);
   }
@@ -56,6 +57,10 @@ export class AnalyticsService {
   public static async setOptOut(optOut: boolean): Promise<void> {
     this.isOptedOut = optOut;
     this.eventQueue = [];
+    if (optOut && this.flushInterval) {
+      clearInterval(this.flushInterval);
+      this.flushInterval = null;
+    }
 
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       await chrome.storage.local.set({ [ANALYTICS_OPT_OUT_KEY]: optOut });

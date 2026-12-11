@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Zap, Copy, Check, ArrowRight, RefreshCw, AlertTriangle, FileCode, Square } from 'lucide-react';
+import { Zap, Copy, Check, ArrowRight, RefreshCw, AlertTriangle, FileCode, Square, Sparkles } from 'lucide-react';
 import { ClipboardManager } from '../clipboard/clipboard-manager';
 import { OptimizationResponseDTO } from '../types/ai';
 
@@ -109,17 +109,65 @@ export const AIOptimizeSolution: React.FC<AIOptimizeSolutionProps> = ({
         )}
       </div>
 
-      {/* Error Banner */}
+      {/* Error Banner with Actionable Diagnostics & 1-Click Fallback Retry */}
       {error && (
-        <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 flex items-start gap-2 text-[11px]">
-          <AlertTriangle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
-          <span>{error}</span>
+        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-300 flex flex-col gap-2 text-[11px]">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+            <span className="font-medium text-rose-200">{error}</span>
+          </div>
+          {error.toLowerCase().includes('empty response') && (
+            <p className="text-[10px] text-rose-300/80 pl-6 leading-relaxed">
+              💡 Upstream model returned blank output. FastAC multi-hop fallback engine is active and ready.
+            </p>
+          )}
+          {error.toLowerCase().includes('quota') && (
+            <p className="text-[10px] text-rose-300/80 pl-6 leading-relaxed">
+              💡 Daily quota limit reached. Upgrade your pass or supply a personal API key (BYOK) in Settings.
+            </p>
+          )}
+          {error.toLowerCase().includes('timed out') && (
+            <p className="text-[10px] text-rose-300/80 pl-6 leading-relaxed">
+              💡 Upstream provider latency exceeded timeout limits. Model may be congested.
+            </p>
+          )}
+          <div className="flex items-center justify-between pt-1.5 border-t border-rose-500/20 pl-6">
+            <span className="text-[10px] text-rose-300/70">Cascade engine ready</span>
+            <button
+              onClick={onOptimize}
+              className="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 text-[10px] font-semibold border border-rose-500/40 transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Retry with Fallback</span>
+            </button>
+          </div>
         </div>
       )}
 
       {/* Optimization Result Display */}
       {optimizationResult && !isLoading && (
         <div className="flex flex-col gap-3 pt-2 border-t border-slate-800">
+          {/* Execution Metadata Pill */}
+          <div className="flex items-center justify-between px-2 py-1 rounded bg-slate-950/40 border border-slate-800/60 text-[10px] text-slate-400">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3 h-3 text-indigo-400" />
+              <span>
+                Engine: <strong className="text-slate-200">{(optimizationResult as any)._meta?.model || (optimizationResult as any)._meta?.provider || 'AI'}</strong>
+              </span>
+            </span>
+            <div className="flex items-center gap-2">
+              {(optimizationResult as any)._meta?.fallbackUsed && (
+                <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 font-medium">
+                  ⚡ Auto-healed via fallback
+                </span>
+              )}
+              {(optimizationResult as any)._meta?.latencyMs && (
+                <span className="font-mono text-slate-400">
+                  {((optimizationResult as any)._meta.latencyMs / 1000).toFixed(1)}s
+                </span>
+              )}
+            </div>
+          </div>
           {/* Complexity Delta Bar */}
           <div className="flex flex-wrap items-center justify-between p-2.5 rounded-lg bg-slate-950/60 border border-slate-800 text-[11px]">
             <div className="flex items-center gap-1.5 font-mono">

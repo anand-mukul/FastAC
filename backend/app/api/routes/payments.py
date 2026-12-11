@@ -1,9 +1,12 @@
 """
-CodeMate AI — Razorpay Payment Endpoints
+FastAC — Razorpay Payment Endpoints
 Handles order creation, signature verification, webhook intake, and payment audit history.
 """
 
+import html
+import json
 import uuid
+from urllib.parse import urlencode
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -95,21 +98,17 @@ async def serve_razorpay_checkout(
     plan_id: str = Query(..., description="Target Subscription Plan ID"),
     order_id: Optional[str] = Query(None, description="Razorpay Order ID"),
     coupon_code: Optional[str] = Query(None, description="Promotional Coupon Code"),
-    token: Optional[str] = Query(None, description="User JWT Access Token"),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Serves the MV3-compliant browser checkout page or redirects to the Next.js frontend checkout page.
+    Redirects to the Next.js portal checkout or serves an XSS-safe Razorpay page without reflecting JWTs.
     """
     if not order_id and settings.ENVIRONMENT == "production":
-        params = [f"plan_id={plan_id}"]
+        query_params = {"plan_id": plan_id}
         if coupon_code:
-            params.append(f"coupon={coupon_code}")
-        if token:
-            params.append(f"token={token}")
-        query_str = "&".join(params)
+            query_params["coupon"] = coupon_code
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/pricing?{query_str}",
+            url=f"{settings.FRONTEND_URL}/pricing?{urlencode(query_params)}",
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
         )
 
@@ -120,8 +119,14 @@ async def serve_razorpay_checkout(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found")
 
     order_id = order_id or f"order_{uuid.uuid4().hex[:14]}"
-    key_id = settings.RAZORPAY_KEY_ID or "rzp_test_codemate_sandbox"
-    is_sandbox = settings.ENVIRONMENT != "production" and (not settings.RAZORPAY_KEY_ID or settings.RAZORPAY_KEY_ID.startswith("rzp_test_codemate_sandbox"))
+    key_id = settings.RAZORPAY_KEY_ID or "rzp_test_fastac_sandbox"
+    is_sandbox = settings.ENVIRONMENT == "test" or (
+        settings.ENVIRONMENT != "production"
+        and (
+            not settings.RAZORPAY_KEY_ID
+            or settings.RAZORPAY_KEY_ID.startswith("rzp_test_fastac_sandbox")
+        )
+    )
 
     anchor_price = 99 if plan.id == "PLAN_CORE_PASS" else 199 if plan.id == "PLAN_AUTOPILOT_PASS" else plan.price // 100
     final_price_paise = plan.price
@@ -131,27 +136,53 @@ async def serve_razorpay_checkout(
             promo_model = await PromoService.get_promo_model(db, coupon_code)
             val = PromoService.validate_code(coupon_code, plan.price, promo_model=promo_model, target_plan_id=plan.id)
             final_price_paise = val["final_price"]
-            coupon_msg = f'<div class="text-[11px] font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-500/30 px-2 py-1 rounded">Promo {val["code"]} applied: {val["discount_percent"]}% OFF</div>'
+            safe_code = html.escape(str(val["code"]))
+            safe_pct = html.escape(str(val["discount_percent"]))
+            coupon_msg = f'<div class="text-[11px] font-bold text-emerald-400 bg-emerald-950/40 border border-emerald-500/30 px-2 py-1 rounded">Promo {safe_code} applied: {safe_pct}% OFF</div>'
         except Exception:
             pass
 
-    price_display = f"₹{final_price_paise / 100:.0f}"
-    anchor_display = f"₹{anchor_price}"
+    price_display = html.escape(f"₹{final_price_paise / 100:.0f}")
+    anchor_display = html.escape(f"₹{anchor_price}")
+    safe_plan_name = html.escape(plan.name)
+    safe_plan_desc = html.escape(plan.description)
+    safe_usage_limit = html.escape(str(plan.ai_usage_limit))
+    safe_device_limit = html.escape(str(plan.device_limit))
+    safe_session_limit = html.escape(str(plan.concurrent_session_limit))
+    safe_pass_subtitle = html.escape(
+        "7-Day Pass • 3 Registered Devices" if plan.id == "PLAN_AUTOPILOT_PASS" else "1-Day Pass • 1 Registered Device"
+    )
 
-    html = f"""<!DOCTYPE html>
+    checkout_cfg = {
+        "orderId": order_id,
+        "planId": plan.id,
+        "keyId": key_id,
+        "amount": final_price_paise,
+        "planName": plan.name,
+        "isSandbox": is_sandbox,
+        "pricingUrl": f"{settings.FRONTEND_URL}/pricing?{urlencode({'plan_id': plan.id})}",
+    }
+    safe_cfg_json = json.dumps(checkout_cfg).replace("</", "<\\/")
+
+    sandbox_html = ""
+    if is_sandbox and settings.ENVIRONMENT == "test":
+        sandbox_html = """
+      <div class="pt-2 border-t border-slate-800/60 flex flex-col gap-1.5">
+        <span class="text-[10px] text-slate-500 text-center uppercase tracking-wider">Test Sandbox Mode</span>
+        <button id="sandboxPayBtn" class="w-full py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 rounded-xl font-semibold text-xs transition-colors cursor-pointer">
+          Simulate Successful Test Payment
+        </button>
+      </div>
+        """
+
+    html_doc = f"""<!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CodeMate AI — Secure Checkout ({plan.name})</title>
+  <title>FastAC — Secure Checkout ({safe_plan_name})</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-  <style>
-    @keyframes pulseGlow {{
-      0%, 100% {{ box-shadow: 0 0 25px rgba(99, 102, 241, 0.25); }}
-      50% {{ box-shadow: 0 0 45px rgba(99, 102, 241, 0.45); }}
-    }}
-  </style>
 </head>
 <body class="min-h-screen bg-[#070b14] text-slate-100 font-sans flex items-center justify-center p-4">
   <div class="w-full max-w-md bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-2xl backdrop-blur-xl flex flex-col gap-5">
@@ -160,7 +191,7 @@ async def serve_razorpay_checkout(
         ⚡
       </div>
       <div>
-        <h1 class="text-base font-bold text-white">CodeMate AI Subscription</h1>
+        <h1 class="text-base font-bold text-white">FastAC Subscription</h1>
         <p class="text-xs text-slate-400">Secure Razorpay Payment Gateway</p>
       </div>
     </div>
@@ -168,8 +199,8 @@ async def serve_razorpay_checkout(
     <div class="p-4 bg-slate-950/70 border border-slate-800 rounded-xl flex flex-col gap-2">
       <div class="flex items-center justify-between">
         <div>
-          <span class="font-semibold text-slate-200 text-sm block">{plan.name}</span>
-          <span class="text-[10px] text-slate-400 font-bold">1 Day Pass • 1 Registered Device</span>
+          <span class="font-semibold text-slate-200 text-sm block">{safe_plan_name}</span>
+          <span class="text-[10px] text-slate-400 font-bold">{safe_pass_subtitle}</span>
         </div>
         <div class="text-right">
           <span class="text-xs text-slate-500 line-through mr-1.5">{anchor_display}</span>
@@ -177,35 +208,27 @@ async def serve_razorpay_checkout(
         </div>
       </div>
       {coupon_msg}
-      <p class="text-xs text-slate-400">{plan.description}</p>
+      <p class="text-xs text-slate-400">{safe_plan_desc}</p>
       <div class="pt-2 border-t border-slate-800/80 grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
-        <span>⚡ {plan.ai_usage_limit} AI Requests / day</span>
-        <span>📱 {plan.device_limit} Device Sync</span>
-        <span>🔒 {plan.concurrent_session_limit} Concurrent Session</span>
+        <span>⚡ {safe_usage_limit} AI Requests / day</span>
+        <span>📱 {safe_device_limit} Device Sync</span>
+        <span>🔒 {safe_session_limit} Concurrent Session</span>
         <span>✨ All AI Capabilities</span>
       </div>
     </div>
 
     <div id="checkoutStatus" class="flex flex-col gap-3">
-      <button id="payBtn" onclick="launchRazorpay()" class="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-sm shadow-lg shadow-indigo-600/30 transition-all cursor-pointer flex items-center justify-center gap-2">
+      <button id="payBtn" class="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-sm shadow-lg shadow-indigo-600/30 transition-all cursor-pointer flex items-center justify-center gap-2">
         <span>Pay {price_display} with Razorpay</span>
       </button>
-
-      {f'''
-      <div class="pt-2 border-t border-slate-800/60 flex flex-col gap-1.5">
-        <span class="text-[10px] text-slate-500 text-center uppercase tracking-wider">Sandbox Test Mode Active</span>
-        <button onclick="simulateSandboxSuccess()" class="w-full py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 rounded-xl font-semibold text-xs transition-colors cursor-pointer">
-          Simulate Successful Sandbox Payment
-        </button>
-      </div>
-      ''' if is_sandbox else ''}
+      {sandbox_html}
     </div>
 
     <div id="successCard" class="hidden p-5 bg-emerald-950/30 border border-emerald-500/50 rounded-xl text-center flex flex-col items-center gap-2.5">
       <div class="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-2xl font-bold">✓</div>
       <h2 class="text-base font-bold text-emerald-300">Subscription Activated!</h2>
-      <p class="text-xs text-slate-300">Your account has been upgraded to <strong>{plan.name}</strong>. You can now close this tab and continue using CodeMate AI in your Chrome extension.</p>
-      <button onclick="window.close()" class="mt-2 px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg font-semibold transition-colors">
+      <p class="text-xs text-slate-300">Your account has been upgraded to <strong>{safe_plan_name}</strong>. You can now close this tab and continue using FastAC.</p>
+      <button id="closeTabBtn" class="mt-2 px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg font-semibold transition-colors">
         Close Tab
       </button>
     </div>
@@ -217,12 +240,9 @@ async def serve_razorpay_checkout(
     </p>
   </div>
 
+  <script type="application/json" id="fastac-checkout-cfg">{safe_cfg_json}</script>
   <script>
-    const orderId = "{order_id}";
-    const planId = "{plan_id}";
-    const keyId = "{key_id}";
-    const amount = {plan.price};
-    const userToken = "{token or ''}";
+    const cfg = JSON.parse(document.getElementById('fastac-checkout-cfg').textContent);
 
     function showSuccess() {{
       document.getElementById('checkoutStatus').classList.add('hidden');
@@ -238,17 +258,18 @@ async def serve_razorpay_checkout(
 
     async function verifySignature(paymentId, signature) {{
       try {{
+        const token = localStorage.getItem('fastac_web_token') || '';
         const headers = {{ 'Content-Type': 'application/json' }};
-        if (userToken) headers['Authorization'] = 'Bearer ' + userToken;
+        if (token) headers['Authorization'] = 'Bearer ' + token;
 
         const res = await fetch('/api/payments/verify', {{
           method: 'POST',
           headers,
           body: JSON.stringify({{
-            razorpay_order_id: orderId,
+            razorpay_order_id: cfg.orderId,
             razorpay_payment_id: paymentId,
             razorpay_signature: signature,
-            plan_id: planId
+            plan_id: cfg.planId
           }})
         }});
 
@@ -256,7 +277,7 @@ async def serve_razorpay_checkout(
         if (res.ok) {{
           showSuccess();
         }} else {{
-          showError(data.detail || 'Payment verification failed.');
+          showError(data.detail || 'Payment verification failed. Please complete checkout in the portal.');
         }}
       }} catch (err) {{
         showError('Network error connecting to verification server: ' + err.message);
@@ -270,12 +291,12 @@ async def serve_razorpay_checkout(
       }}
 
       const options = {{
-        key: keyId,
-        amount: amount,
+        key: cfg.keyId,
+        amount: cfg.amount,
         currency: "INR",
-        name: "CodeMate AI",
-        description: "{plan.name} Subscription",
-        order_id: orderId,
+        name: "FastAC",
+        description: cfg.planName + " Subscription",
+        order_id: cfg.orderId,
         theme: {{ color: "#4f46e5" }},
         handler: function (response) {{
           verifySignature(response.razorpay_payment_id, response.razorpay_signature);
@@ -289,11 +310,13 @@ async def serve_razorpay_checkout(
       rzp.open();
     }}
 
-    function simulateSandboxSuccess() {{
+    document.getElementById('payBtn')?.addEventListener('click', launchRazorpay);
+    document.getElementById('closeTabBtn')?.addEventListener('click', () => window.close());
+    document.getElementById('sandboxPayBtn')?.addEventListener('click', () => {{
       const fakePayId = "pay_sandbox_" + Math.random().toString(36).substring(2, 9);
       verifySignature(fakePayId, "sandbox_test_signature_valid");
-    }}
+    }});
   </script>
 </body>
 </html>"""
-    return HTMLResponse(content=html)
+    return HTMLResponse(content=html_doc)

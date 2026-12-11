@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Analytics Schemas & Ingestion Contracts
+FastAC — Phase 8 Analytics Schemas & Ingestion Contracts
 Defines strictly validated, allowlisted telemetry event contracts.
 """
 
@@ -33,18 +33,4 @@ class AnalyticsBatchRequest(BaseModel):
 
 class AnalyticsPreferenceDTO(BaseModel):
     opt_out: bool = Field(..., description="True if user has opted out of optional product analytics")
-
-
-class AnalyticsOverviewResponse(BaseModel):
-    total_users: int
-    active_users_daily: int
-    active_users_weekly: int
-    active_users_monthly: int
-    free_users: int
-    pro_users: int
-    premium_users: int
-    total_ai_requests: int
-    overall_success_rate: float
-    total_tokens_consumed: int
-    estimated_cost_usd: float
 

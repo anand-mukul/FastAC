@@ -1,5 +1,5 @@
 """
-CodeMate AI — Subscription Service (Layer 4 Server-Side Verification)
+FastAC — Subscription Service (Layer 4 Server-Side Verification)
 Handles plan lookups, active subscription lifecycle, plan switches, and subscription expiration.
 """
 
@@ -13,8 +13,8 @@ from fastapi import HTTPException, status
 from app.db.base import utc_now, ensure_utc
 from app.models.user import User
 from app.models.subscription import Plan, Subscription, UsageRecord
-from app.models.enums import BillingInterval, SubscriptionStatus, PlanTier, UserRole
-from app.schemas.payment import PlanResponse, SubscriptionResponse
+from app.models.enums import SubscriptionStatus, PlanTier, UserRole
+from app.schemas.payment import SubscriptionResponse
 
 
 class SubscriptionService:

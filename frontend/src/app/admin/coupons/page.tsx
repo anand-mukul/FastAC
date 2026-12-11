@@ -7,8 +7,6 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  ToggleLeft,
-  ToggleRight,
   CheckCircle2,
   XCircle,
 } from "lucide-react";
@@ -33,11 +31,11 @@ export default function AdminCouponsPage() {
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
 
-  // Create Modal
   const [openCreate, setOpenCreate] = React.useState(false);
   const [code, setCode] = React.useState("");
+  const [description, setDescription] = React.useState("");
   const [discountPercent, setDiscountPercent] = React.useState(20);
-  const [maxUses, setMaxUses] = React.useState(100);
+  const [maxRedemptions, setMaxRedemptions] = React.useState(100);
   const [creating, setCreating] = React.useState(false);
 
   const fetchCoupons = React.useCallback(async () => {
@@ -54,7 +52,7 @@ export default function AdminCouponsPage() {
   }, []);
 
   React.useEffect(() => {
-    fetchCoupons();
+    void Promise.resolve().then(() => fetchCoupons());
   }, [fetchCoupons]);
 
   const handleToggle = async (couponId: string) => {
@@ -78,16 +76,18 @@ export default function AdminCouponsPage() {
 
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!code.trim()) return;
+    if (!code.trim() || !description.trim()) return;
     try {
       setCreating(true);
       await adminApi.createCoupon({
         code: code.trim().toUpperCase(),
+        description: description.trim(),
         discount_percent: Number(discountPercent),
-        max_uses: Number(maxUses),
+        max_redemptions: Number(maxRedemptions),
       });
       setOpenCreate(false);
       setCode("");
+      setDescription("");
       await fetchCoupons();
     } catch (err) {
       console.error("Failed to create coupon:", err);
@@ -122,15 +122,17 @@ export default function AdminCouponsPage() {
       ),
     },
     {
-      accessorKey: "current_uses",
+      accessorKey: "times_redeemed",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Redemptions" />,
       cell: ({ row }) => {
         const c = row.original;
-        const pct = Math.round((c.current_uses / (c.max_uses || 1)) * 100);
+        const used = c.times_redeemed ?? c.current_uses ?? 0;
+        const cap = c.max_redemptions ?? c.max_uses ?? 1;
+        const pct = Math.round((used / (cap || 1)) * 100);
         return (
           <div className="flex items-center gap-2 font-mono text-xs">
-            <span className="text-foreground font-semibold">{c.current_uses}</span>
-            <span className="text-muted-foreground">/ {c.max_uses}</span>
+            <span className="text-foreground font-semibold">{used}</span>
+            <span className="text-muted-foreground">/ {cap}</span>
             <span className="text-[10px] text-muted-foreground">({pct}%)</span>
           </div>
         );
@@ -220,7 +222,7 @@ export default function AdminCouponsPage() {
         searchKey="code"
         searchPlaceholder="Filter coupons by code..."
         isLoading={loading}
-        exportFilename="codemate_coupons_export.csv"
+        exportFilename="fastac_coupons_export.csv"
       />
 
       {/* Create Coupon Modal */}
@@ -251,6 +253,20 @@ export default function AdminCouponsPage() {
                 />
               </div>
 
+              <div className="space-y-1.5">
+                <label className="font-medium text-foreground">
+                  Description <span className="text-rose-500">*</span>
+                </label>
+                <Input
+                  placeholder="e.g., Summer contest 20% launch discount"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  required
+                  minLength={2}
+                  className="text-xs"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="font-medium text-foreground">Discount Percentage (%)</label>
@@ -265,12 +281,12 @@ export default function AdminCouponsPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="font-medium text-foreground">Maximum Usages</label>
+                  <label className="font-medium text-foreground">Maximum Redemptions</label>
                   <Input
                     type="number"
                     min="1"
-                    value={maxUses}
-                    onChange={(e) => setMaxUses(Number(e.target.value))}
+                    value={maxRedemptions}
+                    onChange={(e) => setMaxRedemptions(Number(e.target.value))}
                     required
                     className="font-mono text-xs"
                   />
@@ -282,7 +298,7 @@ export default function AdminCouponsPage() {
               <Button type="button" variant="outline" size="sm" onClick={() => setOpenCreate(false)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={creating || !code.trim()}>
+              <Button type="submit" size="sm" disabled={creating || !code.trim() || !description.trim()}>
                 {creating ? "Creating..." : "Save Coupon"}
               </Button>
             </DialogFooter>

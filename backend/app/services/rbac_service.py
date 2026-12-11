@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 8 Role-Based Access Control (RBAC) & Administrative Governance
+FastAC — Phase 8 Role-Based Access Control (RBAC) & Administrative Governance
 Enforces server-side permission checks, least privilege, and immutable audit logging.
 """
 
@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import logger
 from app.db.base import utc_now
-from app.db.session import get_db
 from app.models.admin import AdminAuditLog
 from app.models.user import User
 from app.services.entitlement_service import get_current_user

@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 7.5 Multi-File Dependency Resolver & Typed Contract Extractor
+FastAC — Phase 7.5 Multi-File Dependency Resolver & Typed Contract Extractor
 Provides:
 1. Dependency-aware topological sort for multi-file workspace generation.
 2. Typed interface/contract extraction to replace brittle text slicing.
@@ -11,7 +11,7 @@ from typing import Dict, List, Set, Tuple
 from collections import defaultdict, deque
 import logging
 
-logger = logging.getLogger("codemate.multifile")
+logger = logging.getLogger("fastac.multifile")
 
 
 def file_order_key(name: str) -> int:

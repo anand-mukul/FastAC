@@ -1,5 +1,5 @@
 """
-CodeMate AI — Ephemeral Task Schemas
+FastAC — Ephemeral Task Schemas
 Pydantic contracts for session-isolated, multi-step multi-file AI agent execution.
 """
 

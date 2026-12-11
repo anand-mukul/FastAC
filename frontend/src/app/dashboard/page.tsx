@@ -7,14 +7,12 @@ import {
   Zap,
   CreditCard,
   Laptop,
-  CheckCircle2,
   AlertTriangle,
   ArrowRight,
   Sparkles,
   Terminal,
   Activity,
   Layers,
-  ExternalLink,
   ShieldCheck,
   RefreshCw,
   Clock,
@@ -57,7 +55,7 @@ export default function CustomerDashboardPage() {
   }, []);
 
   React.useEffect(() => {
-    loadData();
+    void Promise.resolve().then(() => loadData());
   }, [loadData]);
 
   const handleResend = async () => {
@@ -72,13 +70,13 @@ export default function CustomerDashboardPage() {
     }
   };
 
-  const isPaid = subscription && subscription.plan_id !== PLAN_FREE && subscription.status === "active";
-  const used = subscription?.daily_ai_solves_used ?? 0;
+  const isPaid = subscription && subscription.plan_id !== PLAN_FREE && subscription.status.toUpperCase() === "ACTIVE";
+  const used = subscription?.usage_today ?? subscription?.daily_ai_solves_used ?? 0;
   const limit = subscription?.ai_usage_limit ?? 5;
-  const remaining = Math.max(0, limit - used);
+  const remaining = subscription?.remaining_quota_today ?? Math.max(0, limit - used);
   const quotaPercent = Math.min(100, Math.round((used / (limit || 1)) * 100));
 
-  const activeDeviceCount = devices.filter((d) => d.device_status === "active").length;
+  const activeDeviceCount = devices.filter((d) => d.device_status.toUpperCase() === "ACTIVE").length;
 
   return (
     <div className="space-y-6">
@@ -245,18 +243,18 @@ export default function CustomerDashboardPage() {
               <Terminal className="size-4 text-primary" />
               <h3 className="text-sm font-semibold text-foreground">Chrome Extension Pairing</h3>
             </div>
-            <span className="text-xs font-mono text-muted-foreground">v1.0.0 Ready</span>
+            <span className="text-xs font-mono text-muted-foreground">Manifest V3</span>
           </div>
 
           <p className="text-xs text-muted-foreground leading-relaxed">
-            CodeMate AI operates directly inside your browser alongside LeetCode, HackerRank, Codeforces, and web IDEs. Pair your account with the extension for instant code generation, AST syntax debugging, and multi-file reasoning.
+            FastAC operates directly inside your browser on CodeChef (codechef.com). Pair your account with the extension for instant in-editor code injection, Monaco column-offset safety, and Fast I/O automation.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
             <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-1">
               <span className="font-mono text-xs font-bold text-foreground block">1. Install</span>
               <p className="text-[11px] text-muted-foreground leading-normal">
-                Load the CodeMate extension in Chrome Developer Mode or Chrome Web Store.
+                Load the FastAC extension in Chrome Developer Mode or Chrome Web Store.
               </p>
             </div>
             <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-1">

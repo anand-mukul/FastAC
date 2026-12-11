@@ -1,5 +1,5 @@
 """
-CodeMate AI — OpenRouter AI Provider Implementation
+FastAC — OpenRouter AI Provider Implementation
 Integrates with OpenRouter API for multi-model routing, open-weight models, and free-tier access.
 Reference: https://openrouter.ai/docs/quickstart
 """
@@ -28,8 +28,8 @@ class OpenRouterProvider(AIProvider):
         base_url: Optional[str] = None,
     ):
         raw_key = api_key.strip() if (api_key and isinstance(api_key, str)) else None
-        self._api_key = raw_key or settings.OPENROUTER_API_KEY or settings.AI_API_KEY
-        raw_model = model_name or settings.OPENROUTER_MODEL or "anthropic/claude-3.5-sonnet"
+        self._api_key = raw_key or settings.OPENROUTER_API_KEY
+        raw_model = model_name or settings.OPENROUTER_MODEL or "openrouter/free"
         # Remap discontinued or deprecated OpenRouter free slugs
         if "llama-3.2-3b-instruct:free" in raw_model or "llama-3.2-1b-instruct:free" in raw_model:
             raw_model = "openrouter/free"
@@ -62,7 +62,7 @@ class OpenRouterProvider(AIProvider):
         return {
             "Authorization": f"Bearer {self._api_key}",
             "HTTP-Referer": settings.FRONTEND_URL,
-            "X-Title": "CodeMate AI",
+            "X-Title": "FastAC",
             "Content-Type": "application/json",
         }
 
@@ -71,6 +71,7 @@ class OpenRouterProvider(AIProvider):
         prompt: str,
         system_prompt: Optional[str] = None,
     ) -> str:
+        self.last_usage = None
         headers = self._get_headers()
         messages = []
         if system_prompt:
@@ -111,6 +112,9 @@ class OpenRouterProvider(AIProvider):
             raise RuntimeError(f"OpenRouter API error (HTTP {response.status_code}): {err_msg}")
 
         data = response.json()
+        usage = data.get("usage") or {}
+        if usage:
+            self._record_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
         try:
             return data["choices"][0]["message"]["content"]
         except (KeyError, IndexError) as exc:
@@ -122,6 +126,7 @@ class OpenRouterProvider(AIProvider):
         response_schema: Type[T],
         system_prompt: Optional[str] = None,
     ) -> T:
+        self.last_usage = None
         headers = self._get_headers()
         field_keys = list(response_schema.model_fields.keys())
         schema_instruction = (
@@ -179,6 +184,7 @@ class OpenRouterProvider(AIProvider):
                 logger.warning(f"OpenRouter response truncated due to output token limit ({settings.AI_MAX_OUTPUT_TOKENS} tokens).")
             usage = data.get("usage", {})
             if usage:
+                self._record_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
                 logger.info(f"OpenRouter usage: prompt_tokens={usage.get('prompt_tokens')}, completion_tokens={usage.get('completion_tokens')}")
         except (KeyError, IndexError) as exc:
             raise ValueError(f"Failed to extract structured response from OpenRouter: {exc}") from exc

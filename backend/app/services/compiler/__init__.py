@@ -1,5 +1,5 @@
 """
-CodeMate AI — Compiler Services
+FastAC — Compiler Services
 """
 from app.services.compiler.compiler_runner import CompilerRunner
 

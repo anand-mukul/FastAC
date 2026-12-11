@@ -1,5 +1,5 @@
 """
-CodeMate AI — Phase 7 Project Intelligence Models
+FastAC — Phase 7 Project Intelligence Models
 Models representing imported projects, files, symbols, dependency graph edges, patches, and workflows.
 """
 
@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, List, Optional
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base, TimestampMixin, generate_uuid, utc_now
+from app.db.base import Base, TimestampMixin, generate_uuid
 from app.models.enums import ProjectIndexStatus, PatchStatus, RepairWorkflowStatus
 
 if TYPE_CHECKING:

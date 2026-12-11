@@ -1,5 +1,5 @@
 """
-CodeMate AI — Compilation & Syntax Validation Schemas
+FastAC — Compilation & Syntax Validation Schemas
 """
 
 from typing import Optional

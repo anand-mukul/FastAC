@@ -3,7 +3,6 @@
 import * as React from "react";
 import {
   User,
-  Mail,
   Shield,
   Palette,
   Check,
@@ -29,16 +28,12 @@ export default function CustomerSettingsPage() {
   const { user, refreshUser, resendVerification } = useAuth();
   const { theme, setTheme } = useTheme();
 
-  const [displayName, setDisplayName] = React.useState("");
+  const [draftDisplayName, setDraftDisplayName] = React.useState<string | null>(null);
+  const displayName = draftDisplayName ?? user?.display_name ?? "";
+  const setDisplayName = (val: string) => setDraftDisplayName(val);
   const [savingProfile, setSavingProfile] = React.useState(false);
   const [resendingEmail, setResendingEmail] = React.useState(false);
   const [copiedId, setCopiedId] = React.useState(false);
-
-  React.useEffect(() => {
-    if (user?.display_name) {
-      setDisplayName(user.display_name);
-    }
-  }, [user]);
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,7 +97,7 @@ export default function CustomerSettingsPage() {
                 <span>Developer Profile</span>
               </CardTitle>
               <CardDescription className="text-xs">
-                Your public identity across CodeMate AI and extension sessions.
+                Your public identity across FastAC and extension sessions.
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-4 space-y-4">
@@ -292,7 +287,7 @@ export default function CustomerSettingsPage() {
             </CardHeader>
             <CardContent className="pt-4 text-xs space-y-3 text-muted-foreground">
               <p className="leading-relaxed">
-                CodeMate AI enforces strict <span className="text-foreground font-medium">zero source code persistence</span>.
+                FastAC enforces strict <span className="text-foreground font-medium">zero source code persistence</span>.
               </p>
               <div className="space-y-2 text-[11px]">
                 <div className="flex items-start gap-2">

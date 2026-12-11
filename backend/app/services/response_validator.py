@@ -1,5 +1,5 @@
 """
-CodeMate AI — Static Solution & Code Response Validator
+FastAC — Static Solution & Code Response Validator
 Enforces quality, syntax completeness, and rejects unfinished code or placeholders.
 """
 
