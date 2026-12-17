@@ -74,6 +74,8 @@ class CompilerRunner:
             return await cls._run_cpp(req, start_time)
         elif lang in ("javascript", "js", "typescript", "ts"):
             return await cls._run_javascript(req, start_time)
+        elif lang in ("sql", "mysql", "postgresql", "postgres", "sqlite"):
+            return await cls._run_sql(req, start_time)
         else:
             elapsed = (time.perf_counter() - start_time) * 1000.0
             return CompilationResult(
@@ -103,7 +105,7 @@ class CompilerRunner:
             )
 
         # 2. Subprocess py_compile in clean tempdir
-        with tempfile.TemporaryDirectory(prefix="fa_py_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="fa_py_", ignore_cleanup_errors=True) as tmpdir:
             fname = req.entry_filename or "solution.py"
             fpath = os.path.join(tmpdir, fname)
             with open(fpath, "w", encoding="utf-8") as f:
@@ -164,23 +166,25 @@ class CompilerRunner:
 
     @classmethod
     async def _run_java(cls, req: CompilationRequest, start_time: float) -> CompilationResult:
-        """Validates Java via javac if available on system, else basic lexical check."""
+        """Validates Java via fast delimiter pre-check and javac if available on system."""
+        from app.services.verification_harness import VerificationHarness
+
+        delim_errors = VerificationHarness.check_balanced_delimiters(req.source_code, "java")
+        if delim_errors:
+            elapsed = (time.perf_counter() - start_time) * 1000.0
+            return CompilationResult(
+                success=False,
+                status="SYNTAX_ERROR",
+                returncode=1,
+                stderr=delim_errors[0],
+                error_type="SYNTAX_ERROR",
+                duration_ms=elapsed,
+                compiler_used="static_scanner",
+            )
+
         javac_bin = shutil.which("javac")
         if not javac_bin:
             elapsed = (time.perf_counter() - start_time) * 1000.0
-            # Static check
-            open_b = req.source_code.count("{")
-            close_b = req.source_code.count("}")
-            if open_b != close_b:
-                return CompilationResult(
-                    success=False,
-                    status="SYNTAX_ERROR",
-                    returncode=1,
-                    stderr=f"Mismatched braces in Java source: {open_b} '{{' vs {close_b} '}}'.",
-                    error_type="SYNTAX_ERROR",
-                    duration_ms=elapsed,
-                    compiler_used="static_scanner",
-                )
             return CompilationResult(
                 success=True,
                 status="TOOL_UNAVAILABLE",
@@ -189,7 +193,7 @@ class CompilerRunner:
                 compiler_used="static_scanner",
             )
 
-        with tempfile.TemporaryDirectory(prefix="fa_java_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="fa_java_", ignore_cleanup_errors=True) as tmpdir:
             # Detect class name from source code
             import re
             m = re.search(r"\bpublic\s+(?:class|interface|enum|record)\s+([A-Za-z0-9_]+)\b", req.source_code)
@@ -279,7 +283,7 @@ class CompilerRunner:
                 compiler_used="static_scanner",
             )
 
-        with tempfile.TemporaryDirectory(prefix="fa_cpp_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="fa_cpp_", ignore_cleanup_errors=True) as tmpdir:
             fname = req.entry_filename or "solution.cpp"
             fpath = os.path.join(tmpdir, fname)
             with open(fpath, "w", encoding="utf-8") as f:
@@ -352,7 +356,7 @@ class CompilerRunner:
                 compiler_used="static_scanner",
             )
 
-        with tempfile.TemporaryDirectory(prefix="fa_js_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="fa_js_", ignore_cleanup_errors=True) as tmpdir:
             fname = req.entry_filename or "solution.js"
             fpath = os.path.join(tmpdir, fname)
             with open(fpath, "w", encoding="utf-8") as f:
@@ -410,4 +414,40 @@ class CompilerRunner:
                     duration_ms=elapsed,
                     compiler_used="node",
                 )
+
+    @classmethod
+    async def _run_sql(cls, req: CompilationRequest, start_time: float) -> CompilationResult:
+        """Validates SQL syntax cleanly via sqlglot AST parsing."""
+        try:
+            import sqlglot
+            statements = sqlglot.parse(req.source_code or "")
+            elapsed = (time.perf_counter() - start_time) * 1000.0
+            if not statements or all(st is None for st in statements):
+                return CompilationResult(
+                    success=False,
+                    status="SYNTAX_ERROR",
+                    returncode=1,
+                    stderr="No valid SQL statements found.",
+                    error_type="SYNTAX_ERROR",
+                    duration_ms=elapsed,
+                    compiler_used="sqlglot",
+                )
+            return CompilationResult(
+                success=True,
+                status="COMPILED_OK",
+                returncode=0,
+                duration_ms=elapsed,
+                compiler_used="sqlglot",
+            )
+        except Exception as err:
+            elapsed = (time.perf_counter() - start_time) * 1000.0
+            return CompilationResult(
+                success=False,
+                status="SYNTAX_ERROR",
+                returncode=1,
+                stderr=str(err)[:500],
+                error_type="SYNTAX_ERROR",
+                duration_ms=elapsed,
+                compiler_used="sqlglot",
+            )
 

@@ -19,8 +19,8 @@ from app.services.entitlement_service import (
     require_verified_email,
 )
 from app.ai.provider import AIProvider
-from app.core.security import check_rate_limit_async, verify_request_size
-from app.core.logging import logger
+from app.core.security import check_rate_limit_async, resolve_rate_limit_client_id, verify_request_size
+from app.core.logging import logger, format_exception_detail
 
 router = APIRouter(prefix="/problem", tags=["Problem Explanation"])
 
@@ -47,8 +47,8 @@ async def explain_problem(
     """
     Produces a simple, student-friendly explanation of the problem with step-by-step example walkthroughs.
     """
-    client_ip = request.client.host if request.client else "unknown"
-    await check_rate_limit_async(client_ip)
+    client_ip = resolve_rate_limit_client_id(request)
+    await check_rate_limit_async(client_ip, user_id=user.id)
 
     try:
         explanation = await ProblemAnalyzerService.explain_problem(
@@ -63,6 +63,6 @@ async def explain_problem(
         response.headers["X-FastAC-Error-Category"] = cat
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Explanation error: {str(err)}",
+            detail=f"Explanation error: {format_exception_detail(err)}",
         )
 

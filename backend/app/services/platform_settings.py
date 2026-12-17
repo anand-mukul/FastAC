@@ -56,7 +56,20 @@ async def get_platform_settings(db: Optional[AsyncSession] = None) -> Dict[str, 
             except Exception:
                 pass
 
-    return dict(DEFAULT_PLATFORM_SETTINGS)
+    default_copy = dict(DEFAULT_PLATFORM_SETTINGS)
+    _settings_cache = default_copy
+    _settings_cached_at = now
+    if db is not None and UpstashRedisService._is_redis_configured():
+        await UpstashRedisService.set_json("fa:cfg:platform_settings", default_copy, ttl_seconds=60)
+    return default_copy
+
+
+async def seed_platform_settings_cache(db: AsyncSession) -> None:
+    """Warms Redis and local settings cache at startup to prevent initial request cache misses."""
+    global _settings_cache, _settings_cached_at
+    _settings_cache = None
+    _settings_cached_at = 0.0
+    await get_platform_settings(db)
 
 
 async def update_cached_platform_settings(settings_dict: Dict[str, Any]) -> None:

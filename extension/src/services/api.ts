@@ -24,7 +24,7 @@ import {
 } from '../types/ai';
 import { ReliabilityEngine, ReliabilityActionType } from './reliability-engine';
 import { AuthService } from './auth-service';
-import { StorageService } from './storage';
+import { StorageService, getDefaultApiBaseUrl } from './storage';
 
 export class FastACAPIError extends Error {
   public errorCode: string;
@@ -41,12 +41,9 @@ export class FastACAPIError extends Error {
 }
 
 export class FastACApiClient {
-  private static baseUrl: string = (
-    (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL) ||
-    'http://localhost:8000'
-  ).replace(/\/$/, '');
+  private static baseUrl: string = getDefaultApiBaseUrl();
 
-  private static defaultTimeoutMs = 30000;
+  private static defaultTimeoutMs = 65000;
 
   /**
    * Sets custom backend URL dynamically (useful for test mocks or settings)
@@ -77,57 +74,67 @@ export class FastACApiClient {
     maxRetries = 2,
     providerOverride?: string,
     action?: ReliabilityActionType,
-    context?: { problemTitle?: string; language?: string }
+    context?: { problemTitle?: string; language?: string },
+    timeoutMs?: number,
+    lightweightProbe = false
   ): Promise<T> {
     const key = `${options.method || 'GET'}:${endpoint}`;
+    const effectiveTimeoutMs = timeoutMs ?? this.defaultTimeoutMs;
 
     return ReliabilityEngine.scheduleRequest<T>(
       key,
       async (idempotencyKey, _attempt) => {
         const url = `${this.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), this.defaultTimeoutMs);
+        const timeoutId = setTimeout(() => controller.abort(), effectiveTimeoutMs);
 
         // Forward user signal cancellation if provided
         if (options.signal) {
           options.signal.addEventListener('abort', () => controller.abort(), { once: true });
         }
 
-        const token = await AuthService.getAccessToken();
-        const deviceId = await AuthService.getDeviceId();
+        const extVersion =
+          (typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : undefined) ||
+          (import.meta as any).env?.VITE_EXT_VERSION ||
+          '1.0.0';
 
         const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
           Accept: 'application/json',
-          'Idempotency-Key': idempotencyKey,
-          'X-Request-ID': `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-          'X-Device-ID': deviceId,
+          'X-Request-ID': `req_${Math.random().toString(36).substring(2, 10)}_${Date.now().toString(36)}`,
+          'X-Extension-Version': extVersion,
           ...(options.headers as Record<string, string> || {}),
         };
 
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
+        let token: string | null = null;
+        if (!lightweightProbe) {
+          token = await AuthService.getAccessToken();
+          const deviceId = await AuthService.getDeviceId();
+          headers['Content-Type'] = 'application/json';
+          headers['Idempotency-Key'] = idempotencyKey;
+          headers['X-Device-ID'] = deviceId;
 
-        const settings = await StorageService.getSettings();
-        if (settings.aiMode === 'managed') {
-          // In Managed AI mode, admin controls active provider & model.
-          // Do not send client overrides so backend uses its active AI_PROVIDER.
-        } else if (settings.aiMode === 'byok') {
-          const activeProvider = providerOverride || settings.activeProvider;
-          headers['X-FastAC-Provider'] = activeProvider;
-          if (settings.selectedModel) {
-            headers['X-FastAC-Model'] = settings.selectedModel;
+          if (token) {
+            headers['Authorization'] = `Bearer ${token}`;
           }
-          if (settings.byokVault[activeProvider.toLowerCase()]) {
-            headers['X-FastAC-API-Key'] = settings.byokVault[activeProvider.toLowerCase()];
-          }
-        } else {
-          // Free mode
-          const activeProvider = providerOverride || settings.activeProvider || 'openrouter';
-          headers['X-FastAC-Provider'] = activeProvider;
-          if (settings.selectedModel) {
-            headers['X-FastAC-Model'] = settings.selectedModel;
+
+          const settings = await StorageService.getSettings();
+          if (settings.aiMode === 'managed') {
+            // In Managed AI mode, admin controls active provider & model.
+          } else if (settings.aiMode === 'byok') {
+            const activeProvider = providerOverride || settings.activeProvider;
+            headers['X-FastAC-Provider'] = activeProvider;
+            if (settings.selectedModel) {
+              headers['X-FastAC-Model'] = settings.selectedModel;
+            }
+            if (settings.byokVault[activeProvider.toLowerCase()]) {
+              headers['X-FastAC-API-Key'] = settings.byokVault[activeProvider.toLowerCase()];
+            }
+          } else {
+            const activeProvider = providerOverride || settings.activeProvider || 'openrouter';
+            headers['X-FastAC-Provider'] = activeProvider;
+            if (settings.selectedModel) {
+              headers['X-FastAC-Model'] = settings.selectedModel;
+            }
           }
         }
 
@@ -321,27 +328,27 @@ export class FastACApiClient {
         action,
         maxRetries,
         signal: options.signal || undefined,
-        isInteractive: options.method === 'POST',
+        isInteractive: !lightweightProbe && options.method === 'POST',
       }
     );
   }
 
   /**
-   * GET /api/health
+   * GET /api/health — lightweight probe skipping vault/settings overhead (8s timeout for Windows localhost IPv6 fallback)
    */
   public static async getBackendHealth(): Promise<HealthResponseDTO> {
-    return this.request<HealthResponseDTO>('/api/health', { method: 'GET' }, 1);
+    return this.request<HealthResponseDTO>('/api/health', { method: 'GET' }, 0, undefined, undefined, undefined, 8000, true);
   }
 
   /**
-   * GET /api/ai/status
+   * GET /api/ai/status — quick provider status probe (8s timeout)
    */
   public static async getAIStatus(providerOverride?: string, modelOverride?: string): Promise<AIStatusResponseDTO> {
     const params = new URLSearchParams();
     if (providerOverride) params.set('provider', providerOverride);
     if (modelOverride) params.set('model', modelOverride);
     const query = params.toString() ? `?${params.toString()}` : '';
-    return this.request<AIStatusResponseDTO>(`/api/ai/status${query}`, { method: 'GET' }, 1, providerOverride);
+    return this.request<AIStatusResponseDTO>(`/api/ai/status${query}`, { method: 'GET' }, 0, providerOverride, undefined, undefined, 8000);
   }
 
   /**

@@ -11,17 +11,43 @@ export class PageObserver {
 
   constructor(callback: PageChangeCallback) {
     this.callback = callback;
-    this.lastIdePresent = !!document.querySelector('#submit-ide-v2');
+    this.lastIdePresent = this.detectEditorMounted();
+  }
+
+  private detectEditorMounted(): boolean {
+    return !!(
+      document.querySelector('#submit-ide-v2') ||
+      document.querySelector('.monaco-workbench') ||
+      document.querySelector('.ace_editor')
+    );
   }
 
   public start(): void {
     if (this.observer) return;
 
-    // Listen to History API navigation (pushState / popstate)
     window.addEventListener('popstate', this.handleNavigation);
+    window.addEventListener('hashchange', this.handleNavigation);
 
-    this.observer = new MutationObserver(() => {
-      this.throttleCheck();
+    this.observer = new MutationObserver((mutations) => {
+      // Ignore high-frequency typing/cursor/UI mutations inside code editors or FastAC overlays
+      const hasRelevantMutation = mutations.some((m) => {
+        const target = m.target as HTMLElement | null;
+        if (!target || typeof target.closest !== 'function') return true;
+        if (
+          target.closest('.ace_content') ||
+          target.closest('.monaco-editor .view-lines') ||
+          target.closest('.CodeMirror-code') ||
+          target.closest('#fastac-floating-launcher') ||
+          target.closest('#fa-designer-toast')
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      if (hasRelevantMutation) {
+        this.throttleCheck();
+      }
     });
 
     this.observer.observe(document.body, {
@@ -29,10 +55,10 @@ export class PageObserver {
       subtree: true,
     });
 
-    // Fallback interval to guarantee detection across all SPA router frameworks
+    // Low-overhead fallback interval for SPA pushState routes without popstate
     this.intervalId = window.setInterval(() => {
       this.checkChanges();
-    }, 800);
+    }, 2000);
   }
 
   private handleNavigation = (): void => {
@@ -48,18 +74,16 @@ export class PageObserver {
     this.throttleTimer = window.setTimeout(() => {
       this.throttleTimer = null;
       this.checkChanges();
-    }, 250);
+    }, 450);
   }
 
   private checkChanges(): void {
-    // 1. Check URL change (SPA navigation uses pushState without popstate)
     if (window.location.href !== this.lastUrl) {
       this.lastUrl = window.location.href;
       this.callback('NAVIGATION');
       return;
     }
 
-    // 2. Check problem title changes in DOM
     const titleEl = document.querySelector('h1, h2, ._title_bh3c4_14, [class*="problem-title"]');
     const currentTitle = titleEl?.textContent?.trim() || '';
     if (currentTitle && this.lastTitle && currentTitle !== this.lastTitle) {
@@ -71,8 +95,7 @@ export class PageObserver {
       this.lastTitle = currentTitle;
     }
 
-    // 3. Check IDE container presence
-    const currentIdePresent = !!document.querySelector('#submit-ide-v2');
+    const currentIdePresent = this.detectEditorMounted();
     if (currentIdePresent !== this.lastIdePresent) {
       this.lastIdePresent = currentIdePresent;
       this.callback(currentIdePresent ? 'EDITOR_MOUNT' : 'TAB_CHANGE');
@@ -89,6 +112,7 @@ export class PageObserver {
       this.intervalId = null;
     }
     window.removeEventListener('popstate', this.handleNavigation);
+    window.removeEventListener('hashchange', this.handleNavigation);
     if (this.throttleTimer !== null) {
       clearTimeout(this.throttleTimer);
       this.throttleTimer = null;

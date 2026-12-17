@@ -134,10 +134,11 @@ export function PricingTable({
         order.key_id.startsWith("rzp_test_your_") ||
         order.key_id.startsWith("rzp_test_fastac_sandbox") ||
         order.key_id.includes("placeholder");
+      const isSandboxAllowed = isPlaceholderKey && process.env.NODE_ENV !== "production";
 
       const scriptReady = await loadRazorpayScript();
 
-      if (isPlaceholderKey || !scriptReady || !(window as any).Razorpay) {
+      if (isSandboxAllowed) {
         setSandboxOrder({
           orderId: order.order_id,
           planId,
@@ -146,6 +147,13 @@ export function PricingTable({
           currency: order.currency,
           keyId: order.key_id,
         });
+        return;
+      }
+
+      if (!scriptReady || !(window as any).Razorpay) {
+        toast.error(
+          "Razorpay checkout script could not load. Please disable adblockers for checkout.razorpay.com and retry."
+        );
         return;
       }
 
@@ -196,8 +204,13 @@ export function PricingTable({
         const rzp = new (window as any).Razorpay(options);
         rzp.on("payment.failed", function (resp: any) {
           toast.error(
-            resp?.error?.description || "Payment failed. Launching Sandbox..."
+            resp?.error?.description || "Payment was declined or failed. Please try another method."
           );
+        });
+        rzp.open();
+      } catch (openErr) {
+        console.warn("Razorpay open failed:", openErr);
+        if (isSandboxAllowed) {
           setSandboxOrder({
             orderId: order.order_id,
             planId,
@@ -206,18 +219,9 @@ export function PricingTable({
             currency: order.currency,
             keyId: order.key_id,
           });
-        });
-        rzp.open();
-      } catch (openErr) {
-        console.warn("Razorpay open failed, falling back to sandbox:", openErr);
-        setSandboxOrder({
-          orderId: order.order_id,
-          planId,
-          planName,
-          amount: order.amount,
-          currency: order.currency,
-          keyId: order.key_id,
-        });
+        } else {
+          toast.error("Unable to open Razorpay checkout modal. Please retry.");
+        }
       }
     } catch (err) {
       toast.error(parseErrorMessage(err, "Failed to initiate pass checkout."));
@@ -376,7 +380,7 @@ export function PricingTable({
                 </li>
                 <li className="flex items-center gap-2.5 text-muted-foreground">
                   <span className="w-4 h-4 shrink-0 text-center font-mono leading-none">—</span>
-                  <span>Standard queue during contest peaks</span>
+                  <span>Optimizer &amp; Error Debugger locked</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-muted-foreground">
                   <span className="w-4 h-4 shrink-0 text-center font-mono leading-none">—</span>
@@ -472,7 +476,7 @@ export function PricingTable({
                 </li>
                 <li className="flex items-center gap-2.5 text-foreground">
                   <Check className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <span>Priority queue over free tier</span>
+                  <span>Code Optimizer &amp; Error Debugger</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-muted-foreground">
                   <span className="w-4 h-4 shrink-0 text-center font-mono leading-none">—</span>
@@ -576,7 +580,7 @@ export function PricingTable({
                 </li>
                 <li className="flex items-center gap-2.5 text-zinc-200">
                   <Check className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <span>VIP dedicated priority execution</span>
+                  <span>Full 1-Click Autonomous Solve &amp; Test Loop</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-zinc-200">
                   <Check className="w-4 h-4 text-emerald-500 shrink-0" />
@@ -685,10 +689,16 @@ export function PricingTable({
                   <TableCell className="p-3.5 text-emerald-500 font-medium">✓ OpenAI, Claude, Gemini, DeepSeek, OpenRouter</TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell className="p-3.5 text-muted-foreground">Queue Processing Priority</TableCell>
-                  <TableCell className="p-3.5 text-muted-foreground">Standard</TableCell>
-                  <TableCell className="p-3.5 text-primary font-medium">Priority Queue</TableCell>
-                  <TableCell className="p-3.5 text-purple-400 font-bold">VIP Dedicated Processing</TableCell>
+                  <TableCell className="p-3.5 text-muted-foreground">Code Optimizer &amp; Error Fix</TableCell>
+                  <TableCell className="p-3.5 text-muted-foreground font-mono">—</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ Included</TableCell>
+                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ Included</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="p-3.5 text-muted-foreground">Autonomous Practice Loop</TableCell>
+                  <TableCell className="p-3.5 text-muted-foreground">Manual Copy</TableCell>
+                  <TableCell className="p-3.5 text-primary font-medium">In-Panel 1-Click Replace</TableCell>
+                  <TableCell className="p-3.5 text-purple-400 font-bold">✓ Full Floating AutoPilot</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">Auto-Renewal / Auto-Debit</TableCell>

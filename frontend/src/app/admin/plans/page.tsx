@@ -1,16 +1,33 @@
 "use client";
 
 import * as React from "react";
-import { Check, RefreshCw } from "lucide-react";
+import { Check, Pencil, RefreshCw } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { PLAN_CORE_PASS, PlanItem, subscriptionApi } from "@/lib/api";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { PLAN_CORE_PASS, PlanItem, parseErrorMessage, subscriptionApi } from "@/lib/api";
+import { toast } from "sonner";
 
 export default function AdminPlansPage() {
   const [plans, setPlans] = React.useState<PlanItem[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [editingPlan, setEditingPlan] = React.useState<PlanItem | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [formPriceInr, setFormPriceInr] = React.useState("0");
+  const [formQuota, setFormQuota] = React.useState("5");
+  const [formDevices, setFormDevices] = React.useState("1");
+  const [formSessions, setFormSessions] = React.useState("1");
+  const [formEntitlements, setFormEntitlements] = React.useState("");
 
   const loadPlans = React.useCallback(async () => {
     try {
@@ -28,6 +45,40 @@ export default function AdminPlansPage() {
   React.useEffect(() => {
     void Promise.resolve().then(() => loadPlans());
   }, [loadPlans]);
+
+  const openEditor = (plan: PlanItem) => {
+    setEditingPlan(plan);
+    setFormPriceInr(String(Math.round(plan.price / 100)));
+    setFormQuota(String(plan.ai_usage_limit));
+    setFormDevices(String(plan.device_limit));
+    setFormSessions(String(plan.concurrent_session_limit));
+    setFormEntitlements((plan.feature_entitlements || []).join(", "));
+  };
+
+  const handleSavePlan = async () => {
+    if (!editingPlan) return;
+    setSaving(true);
+    try {
+      const ents = formEntitlements
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updated = await subscriptionApi.updatePlan(editingPlan.id, {
+        price: Math.max(0, Math.round(Number(formPriceInr) * 100)),
+        ai_usage_limit: Math.max(1, Number(formQuota) || editingPlan.ai_usage_limit),
+        device_limit: Math.max(1, Number(formDevices) || editingPlan.device_limit),
+        concurrent_session_limit: Math.max(1, Number(formSessions) || editingPlan.concurrent_session_limit),
+        feature_entitlements: ents,
+      });
+      setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      toast.success(`Updated ${updated.name} configuration.`);
+      setEditingPlan(null);
+    } catch (err) {
+      toast.error(parseErrorMessage(err, "Failed to update plan."));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -122,16 +173,65 @@ export default function AdminPlansPage() {
                 </div>
 
                 <div className="mt-6 pt-4 border-t border-border flex items-center justify-between text-xs text-muted-foreground font-mono">
-                  <span>Status</span>
                   <span className="font-semibold text-foreground">
                     {plan.active ? "Active • Razorpay" : "Inactive"}
                   </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openEditor(plan)}
+                    className="h-7 gap-1.5 text-xs"
+                  >
+                    <Pencil className="size-3" />
+                    <span>Edit</span>
+                  </Button>
                 </div>
               </div>
             );
           })}
         </div>
       )}
+
+      <Dialog open={!!editingPlan} onOpenChange={(open) => !open && setEditingPlan(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit {editingPlan?.name}</DialogTitle>
+            <DialogDescription>
+              Changes take effect immediately across API quotas and Razorpay checkout.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 py-2 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-muted-foreground block mb-1">Price (INR)</label>
+                <Input type="number" min={0} value={formPriceInr} onChange={(e) => setFormPriceInr(e.target.value)} />
+              </div>
+              <div>
+                <label className="text-muted-foreground block mb-1">Daily Quota</label>
+                <Input type="number" min={1} value={formQuota} onChange={(e) => setFormQuota(e.target.value)} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-muted-foreground block mb-1">Device Limit</label>
+                <Input type="number" min={1} value={formDevices} onChange={(e) => setFormDevices(e.target.value)} />
+              </div>
+              <div>
+                <label className="text-muted-foreground block mb-1">Concurrent Sessions</label>
+                <Input type="number" min={1} value={formSessions} onChange={(e) => setFormSessions(e.target.value)} />
+              </div>
+            </div>
+            <div>
+              <label className="text-muted-foreground block mb-1">Entitlements (comma-separated)</label>
+              <Input value={formEntitlements} onChange={(e) => setFormEntitlements(e.target.value)} className="font-mono text-[11px]" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingPlan(null)} disabled={saving}>Cancel</Button>
+            <Button onClick={handleSavePlan} disabled={saving}>{saving ? "Saving..." : "Save Changes"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

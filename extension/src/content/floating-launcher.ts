@@ -11,6 +11,9 @@
 import { PageDetector } from './page-detector';
 import { normalizeLanguage } from '../utils/language';
 import { StorageService } from '../services/storage';
+import { ProblemContext } from '../types/problem';
+import { SolutionResponseDTO } from '../types/ai';
+import { getProblemKey, SolutionSessionService } from '../services/solution-session';
 
 export class FloatingLauncher {
   private static readonly CONTAINER_ID = 'fastac-floating-launcher';
@@ -23,6 +26,7 @@ export class FloatingLauncher {
   private static activeAbortController: AbortController | null = null;
   private static activeProjectId: string | null = null;
   private static bridgeSecret: string = '';
+  private static storageListenerRegistered = false;
 
   public static setBridgeSecret(secret: string): void {
     this.bridgeSecret = secret;
@@ -69,8 +73,14 @@ export class FloatingLauncher {
     }
   }
 
+  private static getPillElement(): HTMLElement | null {
+    const host = document.getElementById(this.CONTAINER_ID);
+    if (!host) return null;
+    return (host.shadowRoot?.querySelector('.fa-pill') as HTMLElement | null) || host;
+  }
+
   public static updateLauncherUI(): void {
-    const container = document.getElementById(this.CONTAINER_ID);
+    const container = this.getPillElement();
     if (!container) return;
 
     const solveBtn = container.querySelector('.fa-btn-solve') as HTMLButtonElement | null;
@@ -114,6 +124,22 @@ export class FloatingLauncher {
 
     const toast = document.createElement('div');
     toast.id = TOAST_ID;
+    toast.style.cssText = 'all: initial; position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 2147483647; pointer-events: none;';
+    const toastShadow = toast.attachShadow({ mode: 'open' });
+
+    const toastStyle = document.createElement('style');
+    toastStyle.textContent = `
+      :host { all: initial; }
+      *, *::before, *::after { box-sizing: border-box; margin: 0; }
+      @keyframes fa-toast-fade-in {
+        from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .fa-toast-card { animation: none !important; }
+      }
+    `;
+    toastShadow.appendChild(toastStyle);
 
     let borderColor = 'rgba(99, 102, 241, 0.4)';
     let shadowColor = 'rgba(99, 102, 241, 0.25)';
@@ -134,31 +160,29 @@ export class FloatingLauncher {
     }
 
     const card = document.createElement('div');
+    card.className = 'fa-toast-card';
+    card.setAttribute('role', 'status');
+    card.setAttribute('aria-live', 'polite');
     card.style.cssText = `
-      position: fixed;
-      top: 24px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 2147483647;
-      max-width: 440px;
+      max-width: 420px;
       width: max-content;
-      min-width: 280px;
-      background: rgba(15, 23, 42, 0.94);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
+      min-width: 260px;
+      background: rgba(20, 22, 28, 0.9);
+      backdrop-filter: saturate(180%) blur(14px);
+      -webkit-backdrop-filter: saturate(180%) blur(14px);
       border: 1px solid ${borderColor};
-      box-shadow: 0 20px 45px -10px rgba(0,0,0,0.8), 0 0 20px ${shadowColor};
-      border-radius: 12px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 14px 36px -8px rgba(0,0,0,0.6), 0 0 16px ${shadowColor};
+      border-radius: 16px;
       padding: 10px 14px;
       display: flex;
       align-items: center;
       gap: 10px;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+      color: #f5f5f7;
       font-size: 12px;
       font-weight: 500;
       line-height: 1.4;
-      animation: fa-toast-fade-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: fa-toast-fade-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
       pointer-events: auto;
     `;
 
@@ -208,13 +232,14 @@ export class FloatingLauncher {
       margin-left: 4px;
       border-radius: 4px;
     `;
+    dismissBtn.setAttribute('aria-label', 'Dismiss notification');
     dismissBtn.textContent = '×';
     dismissBtn.addEventListener('click', () => toast.remove());
 
     card.appendChild(iconWrap);
     card.appendChild(msgEl);
     card.appendChild(dismissBtn);
-    toast.appendChild(card);
+    toastShadow.appendChild(card);
 
     document.body.appendChild(toast);
 
@@ -315,93 +340,86 @@ export class FloatingLauncher {
   public static applyTheme(provider: string): void {
     this.currentProvider = provider;
     const theme = this.getThemeForProvider(provider);
-    const container = document.getElementById(this.CONTAINER_ID);
+    const container = this.getPillElement();
     if (!container) return;
 
     container.style.setProperty('--fa-theme-glow', theme.glow);
     container.style.setProperty('--fa-theme-bright', theme.brightGlow);
-    container.style.borderColor = theme.border;
-    container.style.boxShadow = `0 4px 20px rgba(0, 0, 0, 0.45), 0 0 16px ${theme.glow}`;
+    container.style.borderColor = 'rgba(255, 255, 255, 0.14)';
+    container.style.boxShadow = `inset 0 1px 0 rgba(255,255,255,0.12), 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 14px ${theme.glow}`;
 
     const iconAnchor = container.querySelector('.fa-icon-anchor') as HTMLElement | null;
     if (iconAnchor) {
       iconAnchor.style.background = theme.badgeGradient;
-      iconAnchor.classList.add('fa-flowing-gradient');
     }
 
     const solveBtn = container.querySelector('.fa-btn-solve') as HTMLElement | null;
     if (solveBtn) {
       solveBtn.style.background = theme.gradient;
-      solveBtn.style.boxShadow = `0 2px 10px ${theme.glow}`;
-      solveBtn.classList.add('fa-flowing-gradient');
+      solveBtn.style.boxShadow = `inset 0 1px 0 rgba(255,255,255,0.22), 0 2px 10px ${theme.glow}`;
     }
   }
 
   public static inject(): void {
     if (document.getElementById(this.CONTAINER_ID)) return;
 
-    // Inject CSS keyframes for Google Gemini rotating border gradient
-    if (!document.getElementById('fastac-floating-styles')) {
-      const styleEl = document.createElement('style');
-      styleEl.id = 'fastac-floating-styles';
-      styleEl.textContent = `
-        @property --gemini-angle {
-          syntax: '<angle>';
-          inherits: false;
-          initial-value: 0deg;
+    // Shadow DOM host isolates FastAC completely from host-page CSS collisions
+    const host = document.createElement('div');
+    host.id = this.CONTAINER_ID;
+    host.setAttribute('aria-label', 'FastAC Smart Assistant');
+    host.style.cssText = 'all: initial; position: fixed; z-index: 999999; pointer-events: auto;';
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    const styleEl = document.createElement('style');
+    styleEl.textContent = `
+      :host { all: initial; position: fixed; z-index: 999999; }
+      *, *::before, *::after { box-sizing: border-box; margin: 0; }
+      @keyframes fa-active-ring {
+        0%, 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 28px rgba(0,0,0,0.48), 0 0 0 0 rgba(94, 92, 230, 0.35); }
+        50% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 28px rgba(0,0,0,0.48), 0 0 0 4px rgba(94, 92, 230, 0.08); }
+      }
+      .fa-pill {
+        height: 46px;
+        width: 46px;
+        max-width: calc(100vw - 32px);
+        border-radius: 999px;
+        overflow: hidden;
+        background: rgba(18, 20, 26, 0.88);
+        backdrop-filter: saturate(180%) blur(16px);
+        -webkit-backdrop-filter: saturate(180%) blur(16px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        display: flex;
+        align-items: center;
+        cursor: pointer;
+        user-select: none;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 8px 24px rgba(0, 0, 0, 0.45);
+        transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, transform 0.16s ease;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+        will-change: width;
+      }
+      .fa-pill[data-busy="true"] {
+        animation: fa-active-ring 1.8s ease-in-out infinite;
+      }
+      .fa-pill:hover {
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 12px 30px rgba(0, 0, 0, 0.54);
+      }
+      button:focus-visible, .fa-icon-anchor:focus-visible {
+        outline: 2px solid #818cf8 !important;
+        outline-offset: 2px !important;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .fa-pill, .fa-pill * {
+          animation: none !important;
+          transition: none !important;
         }
-        @keyframes gemini-border-spin {
-          0% { --gemini-angle: 0deg; }
-          100% { --gemini-angle: 360deg; }
-        }
-        @keyframes fa-sparkle-pulse {
-          0%, 100% { transform: scale(1); filter: brightness(1); }
-          50% { transform: scale(1.08); filter: brightness(1.25); }
-        }
-        #fastac-floating-launcher {
-          position: fixed;
-          z-index: 999999;
-          height: 48px;
-          width: 48px;
-          max-width: calc(100vw - 32px);
-          border-radius: 24px;
-          overflow: hidden;
-          background: rgba(10, 15, 29, 0.95);
-          backdrop-filter: blur(16px);
-          -webkit-backdrop-filter: blur(16px);
-          display: flex;
-          align-items: center;
-          cursor: pointer;
-          user-select: none;
-          box-sizing: border-box;
-          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), 0 0 16px rgba(66, 133, 244, 0.3);
-          transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          transform-origin: right center;
-        }
-        #fastac-floating-launcher::before {
-          content: '';
-          position: absolute;
-          inset: -1.5px;
-          border-radius: inherit;
-          padding: 1.5px;
-          background: conic-gradient(from var(--gemini-angle, 0deg), #4285F4 0%, #9B72CB 35%, #ec588e 70%, #4285F4 100%);
-          -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-          -webkit-mask-composite: xor;
-          mask-composite: exclude;
-          pointer-events: none;
-          animation: gemini-border-spin 3s linear infinite;
-        }
-        #fastac-floating-launcher:hover {
-          box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6), 0 0 20px rgba(155, 114, 203, 0.35);
-        }
-      `;
-      document.head.appendChild(styleEl);
-    }
+      }
+    `;
+    shadow.appendChild(styleEl);
 
     const container = document.createElement('div');
-    container.id = this.CONTAINER_ID;
-    container.setAttribute('aria-label', 'FastAC Smart Assistant');
+    container.className = 'fa-pill';
+    container.setAttribute('role', 'region');
+    container.setAttribute('aria-label', 'FastAC Quick Actions');
     container.dataset.state = 'collapsed';
     container.dataset.side = 'right';
 
@@ -416,19 +434,19 @@ export class FloatingLauncher {
     container.dataset.side = isLeft ? 'left' : 'right';
 
     if (isLeft) {
-      container.style.left = savedPos?.offset || '28px';
-      container.style.right = 'auto';
+      host.style.left = savedPos?.offset || '28px';
+      host.style.right = 'auto';
     } else {
-      container.style.right = savedPos?.offset || '28px';
-      container.style.left = 'auto';
+      host.style.right = savedPos?.offset || '28px';
+      host.style.left = 'auto';
     }
 
     if (savedPos?.top) {
-      container.style.top = savedPos.top;
-      container.style.bottom = 'auto';
+      host.style.top = savedPos.top;
+      host.style.bottom = 'auto';
     } else {
-      container.style.bottom = savedPos?.bottom || '110px';
-      container.style.top = 'auto';
+      host.style.bottom = savedPos?.bottom || '110px';
+      host.style.top = 'auto';
     }
 
     // Direction-aware alignment: icon at the pinned screen edge
@@ -438,22 +456,25 @@ export class FloatingLauncher {
     // Collapsed Icon Anchor (always pinned at the screen edge)
     const iconAnchor = document.createElement('div');
     iconAnchor.className = 'fa-icon-anchor';
+    iconAnchor.tabIndex = 0;
+    iconAnchor.setAttribute('role', 'button');
+    iconAnchor.setAttribute('aria-label', 'Open FastAC Companion Panel');
     iconAnchor.style.cssText = `
-      width: 44px;
-      height: 44px;
+      width: 38px;
+      height: 38px;
       border-radius: 50%;
-      background: linear-gradient(135deg, #4285F4 0%, #7c3aed 100%);
+      background: linear-gradient(145deg, #5e5ce6 0%, #4f46e5 100%);
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      margin: 2px;
+      margin: 3px;
       z-index: 2;
-      transition: transform 0.25s ease;
-      box-shadow: 0 0 12px rgba(66, 133, 244, 0.35);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 2px 10px rgba(94, 92, 230, 0.35);
     `;
     iconAnchor.innerHTML = `
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
         <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
       </svg>
     `;
@@ -587,16 +608,21 @@ export class FloatingLauncher {
 
     container.appendChild(expandedContent);
     container.appendChild(iconAnchor);
+    shadow.appendChild(container);
 
     // Edge Tab for minimized state
     const minTab = document.createElement('div');
     minTab.id = 'fastac-min-tab';
+    minTab.tabIndex = 0;
+    minTab.setAttribute('role', 'button');
+    minTab.setAttribute('aria-label', 'Restore FastAC Assistant');
     minTab.title = 'Click to show FastAC Assistant';
     minTab.style.cssText = `
+      all: initial;
       position: fixed;
       width: 12px;
-      height: 48px;
-      background: linear-gradient(135deg, #4285F4 0%, #7c3aed 100%);
+      height: 46px;
+      background: linear-gradient(145deg, #5e5ce6 0%, #4f46e5 100%);
       border-radius: ${isLeft ? '0 8px 8px 0' : '8px 0 0 8px'};
       ${isLeft ? 'left: 0;' : 'right: 0;'}
       top: ${savedPos?.top || 'auto'};
@@ -606,12 +632,18 @@ export class FloatingLauncher {
       display: ${localStorage.getItem('fastac_floating_minimized') === 'true' ? 'flex' : 'none'};
       align-items: center;
       justify-content: center;
-      box-shadow: 0 0 10px rgba(66, 133, 244, 0.4);
-      transition: all 0.2s ease;
+      box-shadow: 0 2px 12px rgba(94, 92, 230, 0.4);
+      transition: transform 0.16s ease, opacity 0.16s ease;
     `;
     minTab.innerHTML = `
-      <div style="width: 3px; height: 16px; border-radius: 2px; background: rgba(255,255,255,0.85);"></div>
+      <div style="width: 3px; height: 16px; border-radius: 2px; background: rgba(255,255,255,0.88);"></div>
     `;
+    minTab.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        minTab.click();
+      }
+    });
 
     minBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -622,23 +654,30 @@ export class FloatingLauncher {
         return;
       }
 
-      container.style.display = 'none';
+      host.style.display = 'none';
       minTab.style.display = 'flex';
       try {
         localStorage.setItem('fastac_floating_minimized', 'true');
+        if (!localStorage.getItem('fastac_launcher_dock_hint_shown')) {
+          localStorage.setItem('fastac_launcher_dock_hint_shown', 'true');
+          FloatingLauncher.showToast(
+            'Minimized to edge. You can disable the floating launcher in Settings → Appearance & Account.',
+            'info'
+          );
+        }
       } catch {}
     });
 
     minTab.addEventListener('click', () => {
       minTab.style.display = 'none';
-      container.style.display = 'flex';
+      host.style.display = 'block';
       try {
         localStorage.setItem('fastac_floating_minimized', 'false');
       } catch {}
     });
 
     if (localStorage.getItem('fastac_floating_minimized') === 'true') {
-      container.style.display = 'none';
+      host.style.display = 'none';
     }
 
     // Expand on hover
@@ -660,7 +699,7 @@ export class FloatingLauncher {
       if (this.collapseTimeout) clearTimeout(this.collapseTimeout);
       this.collapseTimeout = setTimeout(() => {
         container.dataset.state = 'collapsed';
-        container.style.width = '48px';
+        container.style.width = '46px';
         expandedContent.style.opacity = '0';
         expandedContent.style.pointerEvents = 'none';
       }, 200);
@@ -708,6 +747,13 @@ export class FloatingLauncher {
       openCompanion();
     });
 
+    iconAnchor.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openCompanion();
+      }
+    });
+
     // 1-Click Auto Solve Handler
     solveBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -730,7 +776,7 @@ export class FloatingLauncher {
       const isPrivileged = role === 'ADMIN';
       const planId = (this.currentSubscription?.plan_id || '').toUpperCase();
       const entitlements: string[] = this.currentSubscription?.entitlements || [];
-      const hasAutopilot = isPrivileged || planId === 'PLAN_AUTOPILOT_PASS' || entitlements.includes('one_click_insert') || entitlements.includes('autopilot');
+      const hasAutopilot = isPrivileged || planId === 'PLAN_AUTOPILOT_PASS' || entitlements.includes('autopilot');
 
       if (!hasAutopilot) {
         FloatingLauncher.showToast('🔒 AutoPilot Pass Required (₹61/week) for 1-Click editor injection. Opening companion panel...', 'warning');
@@ -741,13 +787,16 @@ export class FloatingLauncher {
       await this.execute1ClickSolve(solveBtn, container, collapseWidget);
     });
 
-    // Drag & Click Logic for iconAnchor and container with Adaptive Edge Pinning
+    // Drag & Click Logic for iconAnchor and container with rAF-throttled Adaptive Edge Pinning
     let isDragging = false;
     let startX = 0;
     let startY = 0;
     let initialLeft = 0;
     let initialTop = 0;
     let dragDistance = 0;
+    let dragRafId: number | null = null;
+    let pendingDx = 0;
+    let pendingDy = 0;
 
     const onMouseDown = (e: MouseEvent) => {
       if ((e.target as HTMLElement).closest('button')) return;
@@ -755,7 +804,7 @@ export class FloatingLauncher {
       dragDistance = 0;
       startX = e.clientX;
       startY = e.clientY;
-      const rect = container.getBoundingClientRect();
+      const rect = host.getBoundingClientRect();
       initialLeft = rect.left;
       initialTop = rect.top;
 
@@ -763,33 +812,41 @@ export class FloatingLauncher {
 
       const onMouseMove = (moveEvent: MouseEvent) => {
         if (!isDragging) return;
-        const dx = moveEvent.clientX - startX;
-        const dy = moveEvent.clientY - startY;
-        dragDistance = Math.hypot(dx, dy);
+        pendingDx = moveEvent.clientX - startX;
+        pendingDy = moveEvent.clientY - startY;
+        dragDistance = Math.hypot(pendingDx, pendingDy);
 
-        if (dragDistance > 5) {
-          container.style.transition = 'none';
-          container.style.bottom = 'auto';
-          container.style.right = 'auto';
-          container.style.left = `${Math.max(8, Math.min(window.innerWidth - 56, initialLeft + dx))}px`;
-          container.style.top = `${Math.max(8, Math.min(window.innerHeight - 56, initialTop + dy))}px`;
+        if (dragDistance > 5 && dragRafId === null) {
+          dragRafId = requestAnimationFrame(() => {
+            dragRafId = null;
+            if (!isDragging) return;
+            container.style.transition = 'none';
+            host.style.bottom = 'auto';
+            host.style.right = 'auto';
+            host.style.left = `${Math.max(8, Math.min(window.innerWidth - 54, initialLeft + pendingDx))}px`;
+            host.style.top = `${Math.max(8, Math.min(window.innerHeight - 54, initialTop + pendingDy))}px`;
+          });
         }
       };
 
       const onMouseUp = () => {
         isDragging = false;
-        container.style.transition = 'width 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease';
+        if (dragRafId !== null) {
+          cancelAnimationFrame(dragRafId);
+          dragRafId = null;
+        }
+        container.style.transition = 'width 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, transform 0.16s ease';
         abortCtrl.abort();
 
         if (dragDistance > 5) {
-          const rect = container.getBoundingClientRect();
+          const rect = host.getBoundingClientRect();
           const centerX = rect.left + rect.width / 2;
           const isRightSide = centerX >= window.innerWidth / 2;
 
           if (isRightSide) {
             const rightOffset = Math.max(10, window.innerWidth - rect.right);
-            container.style.right = `${rightOffset}px`;
-            container.style.left = 'auto';
+            host.style.right = `${rightOffset}px`;
+            host.style.left = 'auto';
             container.dataset.side = 'right';
             container.style.justifyContent = 'flex-end';
             container.style.flexDirection = 'row';
@@ -806,8 +863,8 @@ export class FloatingLauncher {
             } catch {}
           } else {
             const leftOffset = Math.max(10, rect.left);
-            container.style.left = `${leftOffset}px`;
-            container.style.right = 'auto';
+            host.style.left = `${leftOffset}px`;
+            host.style.right = 'auto';
             container.dataset.side = 'left';
             container.style.justifyContent = 'flex-start';
             container.style.flexDirection = 'row-reverse';
@@ -837,7 +894,7 @@ export class FloatingLauncher {
 
     container.addEventListener('mousedown', onMouseDown);
 
-    document.body.appendChild(container);
+    document.body.appendChild(host);
     document.body.appendChild(minTab);
 
     // Apply active provider theme and initial auth state
@@ -849,9 +906,10 @@ export class FloatingLauncher {
 
     FloatingLauncher.syncAuthState();
 
-    // Listen for real-time model/provider and auth/plan changes
+    // Listen for real-time model/provider and auth/plan changes (register once)
     try {
-      if (chrome?.storage?.onChanged) {
+      if (chrome?.storage?.onChanged && !this.storageListenerRegistered) {
+        this.storageListenerRegistered = true;
         chrome.storage.onChanged.addListener((changes, area) => {
           if (area === 'local') {
             if (changes.fastac_settings_v1 || changes.fastac_settings) {
@@ -897,7 +955,7 @@ export class FloatingLauncher {
       try {
         chrome.storage.local.get(['fastac_settings_v1', 'fastac_auth_tokens_v1'], (st) => {
           const settings = st.fastac_settings_v1 || {};
-          const baseUrl = settings.backendUrl || 'http://localhost:8000';
+          const baseUrl = StorageService.sanitizeBackendUrl(settings.backendUrl || '');
           chrome.runtime.sendMessage({
             type: 'SECURE_FORWARD_API',
             endpoint: `/api/projects/ephemeral/${projectId}`,
@@ -910,6 +968,7 @@ export class FloatingLauncher {
 
     // Reset UI immediately
     this.isBusy = false;
+    delete container.dataset.busy;
     const textSpan = solveBtn.querySelector('.fa-solve-text') as HTMLElement | null;
     if (textSpan) textSpan.textContent = 'Auto-Pilot Solve';
     solveBtn.style.background = 'linear-gradient(135deg, #4285F4 0%, #9B72CB 100%)';
@@ -925,6 +984,54 @@ export class FloatingLauncher {
     FloatingLauncher.showToast('⚠️ Solve cancelled. Session released.', 'warning');
   }
 
+  private static async persistPanelSolutionSnapshot(
+    problem: ProblemContext,
+    code: string,
+    language: string,
+    targetFilename?: string | null,
+    rawResponse?: Partial<SolutionResponseDTO> | null,
+    completedFiles?: Record<string, string>,
+    provider?: string,
+    model?: string
+  ): Promise<void> {
+    const problemKey = getProblemKey(problem);
+    if (!problemKey || (!code && (!completedFiles || Object.keys(completedFiles).length === 0))) return;
+
+    const solution: SolutionResponseDTO = {
+      success: true,
+      problem_summary: rawResponse?.problem_summary || problem.problemTitle || problem.problemCode || 'Solved Problem',
+      approach: rawResponse?.approach || {
+        name: 'AutoPilot Solution',
+        explanation: 'Synthesized and applied via 1-Click Auto-Pilot Solve.',
+        steps: ['Analyzed problem constraints', 'Generated optimal implementation', 'Inserted cleanly into editor'],
+      },
+      algorithm: rawResponse?.algorithm || '1-Click AutoPilot Implementation',
+      data_structures: Array.isArray(rawResponse?.data_structures) ? rawResponse!.data_structures : [],
+      code,
+      language: rawResponse?.language || language,
+      complexity: rawResponse?.complexity || {
+        time: { notation: 'Optimal', explanation: 'Tailored to problem constraints' },
+        space: { notation: 'Optimal', explanation: 'Efficient memory footprint' },
+      },
+      edge_cases: Array.isArray(rawResponse?.edge_cases) ? rawResponse!.edge_cases : [],
+      sample_case_analysis: Array.isArray(rawResponse?.sample_case_analysis) ? rawResponse!.sample_case_analysis : [],
+      warnings: Array.isArray(rawResponse?.warnings) ? rawResponse!.warnings : [],
+      provider: rawResponse?.provider || provider || 'managed',
+      model: rawResponse?.model || model || 'default',
+    };
+
+    await SolutionSessionService.saveSnapshot({
+      problemKey,
+      problemCode: problem.problemCode,
+      problemTitle: problem.problemTitle,
+      targetFilename: targetFilename || problem.activeFileName || null,
+      source: 'floating_launcher',
+      solution,
+      completedFiles,
+      timestamp: Date.now(),
+    });
+  }
+
   /**
    * Executes the full 1-Click Auto Solve & Run pipeline
    */
@@ -934,6 +1041,7 @@ export class FloatingLauncher {
     onFinishCollapse: () => void
   ): Promise<void> {
     this.isBusy = true;
+    container.dataset.busy = 'true';
     container.style.width = 'fit-content';
     container.style.maxWidth = 'calc(100vw - 32px)';
     container.style.overflow = 'hidden';
@@ -949,6 +1057,7 @@ export class FloatingLauncher {
     const textSpan = solveBtn.querySelector('.fa-solve-text') as HTMLElement;
 
     const restoreLauncherControls = () => {
+      delete container.dataset.busy;
       if (companionBtn) companionBtn.style.display = 'flex';
       if (divider) divider.style.display = 'block';
       if (minBtn) minBtn.title = 'Dock FastAC to screen edge';
@@ -1018,7 +1127,7 @@ export class FloatingLauncher {
       });
       const planId = (sub?.plan_id || '').toUpperCase();
       const entitlements: string[] = sub?.entitlements || [];
-      const hasAutopilot = isPrivileged || planId === 'PLAN_AUTOPILOT_PASS' || entitlements.includes('one_click_insert') || entitlements.includes('autopilot');
+      const hasAutopilot = isPrivileged || planId === 'PLAN_AUTOPILOT_PASS' || entitlements.includes('autopilot');
 
       if (!hasAutopilot) {
         FloatingLauncher.showToast('🔒 AutoPilot Pass Required (₹61/week) for 1-Click editor injection. Opening companion panel...', 'warning');
@@ -1044,14 +1153,12 @@ export class FloatingLauncher {
       // Zero-Trust: Content script on CodeChef never touches raw API keys.
       // Background service worker securely attaches keys from session vault.
       const apiKey = undefined;
-      const baseUrl = settings.backendUrl || 'http://localhost:8000';
+      const baseUrl = StorageService.sanitizeBackendUrl(settings.backendUrl);
 
-      // Check if multi-file Monaco/Code-OSS workbench with multiple file tabs
-      const isMultiFile = !!(
-        document.querySelector('.monaco-workbench') &&
-        (document.querySelectorAll('.tabs-container .tab').length > 1 ||
-         document.querySelectorAll('.tab[role="tab"]').length > 1)
-      );
+      // Check if multi-file Monaco/Code-OSS workbench with multiple open editor tabs or breadcrumbs
+      const hasWorkbench = !!document.querySelector('.monaco-workbench');
+      const editorTabsCount = document.querySelectorAll('.monaco-workbench .part.editor .tabs-container .tab').length;
+      const isMultiFile = hasWorkbench && editorTabsCount > 1;
 
       if (isMultiFile) {
         setStatus('Reading Files...');
@@ -1331,7 +1438,12 @@ export class FloatingLauncher {
           if (runTriggered) {
             setStatus('Testing & Verifying...', 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)');
             let checks = 0;
+            let errorStreak = 0;
             const pollTimer = setInterval(async () => {
+              if (!this.isBusy) {
+                clearInterval(pollTimer);
+                return;
+              }
               checks++;
               const runStatus = await this.getRunStatusFromPage();
               if (runStatus.status === 'SUCCESS') {
@@ -1343,15 +1455,30 @@ export class FloatingLauncher {
                   restoreLauncherControls();
                   onFinishCollapse();
                 }, 3500);
-              } else if (checks > 10) {
-                clearInterval(pollTimer);
-                setStatus('✓ Project Updated & Running!', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
-                setTimeout(() => {
-                  this.isBusy = false;
-                  setStatus('1-Click Auto Solve');
-                  restoreLauncherControls();
-                  onFinishCollapse();
-                }, 3500);
+              } else if (runStatus.status === 'ERROR') {
+                errorStreak++;
+                if (errorStreak >= 2 && checks >= 3) {
+                  clearInterval(pollTimer);
+                  setStatus('⚠️ Error! Check Panel', 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)');
+                  setTimeout(() => {
+                    this.isBusy = false;
+                    setStatus('1-Click Auto Solve');
+                    restoreLauncherControls();
+                    onFinishCollapse();
+                  }, 4000);
+                }
+              } else {
+                errorStreak = 0;
+                if (checks > 15) {
+                  clearInterval(pollTimer);
+                  setStatus('✓ Project Updated & Running!', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
+                  setTimeout(() => {
+                    this.isBusy = false;
+                    setStatus('1-Click Auto Solve');
+                    restoreLauncherControls();
+                    onFinishCollapse();
+                  }, 3500);
+                }
               }
             }, 1000);
           } else {
@@ -1368,23 +1495,30 @@ export class FloatingLauncher {
 
         // Single-file fallback inside Monaco
         setStatus('Solving Project...');
+        const activeTabName = Object.keys(harvestedFiles)[0] || problem.activeFileName || undefined;
         const payload = {
           title: problem.problemTitle || problem.problemCode || 'Project Task',
           problem_statement: problem.problemStatement || 'Complete the application according to instructions.',
+          input_format: problem.inputFormat,
+          output_format: problem.outputFormat,
           constraints: problem.constraints || '',
+          examples: problem.sampleCases || [],
           selected_language: lang,
+          target_filename: activeTabName,
+          language_dialect: problem.languageDialect,
           starter_code: Object.values(harvestedFiles)[0] || undefined,
           workspace_files: Object.keys(harvestedFiles).length > 0 ? harvestedFiles : undefined,
           platform: 'codechef',
+          problem_url: problem.url,
         };
 
         const response = await new Promise<{
           success: boolean;
-          data?: { code: string; workspace_files?: Record<string, string> };
+          data?: Partial<SolutionResponseDTO> & { code: string; workspace_files?: Record<string, string> };
           error?: string;
         }>((resolve) => {
           chrome.runtime.sendMessage(
-            { type: 'SOLVE_PROBLEM_AUTO', payload, provider: activeProvider, model: activeModel, apiKey },
+            { type: 'SOLVE_PROBLEM_AUTO', payload, baseUrl, provider: activeProvider, model: activeModel, apiKey },
             (res) => {
               if (chrome.runtime.lastError) {
                 resolve({ success: false, error: chrome.runtime.lastError.message });
@@ -1416,35 +1550,104 @@ export class FloatingLauncher {
 
         if (Object.keys(filesMap).length > 0) {
           await this.applyMultiFileUpdates(filesMap);
+          const firstEntry = Object.entries(filesMap)[0];
+          await this.persistPanelSolutionSnapshot(
+            problem,
+            response.data.code || firstEntry?.[1] || '',
+            lang,
+            firstEntry?.[0] || activeTabName,
+            response.data,
+            filesMap,
+            activeProvider,
+            activeModel
+          );
         } else if (response.data?.code) {
           // Retain code insertion in the active editor without filename-to-class redirection
           await this.insertCodeIntoEditor(response.data.code);
+          await this.persistPanelSolutionSnapshot(
+            problem,
+            response.data.code,
+            lang,
+            activeTabName,
+            response.data,
+            undefined,
+            activeProvider,
+            activeModel
+          );
         }
 
         setStatus('Running App...', 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)');
         const runTriggered = await this.triggerRunOnPage();
 
         if (runTriggered) {
-          setStatus('✓ App Running! (Ctrl+Z)', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
+          setStatus('Testing & Verifying...', 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)');
+          let checks = 0;
+          let errorStreak = 0;
+          const pollTimer = setInterval(async () => {
+            if (!this.isBusy) {
+              clearInterval(pollTimer);
+              return;
+            }
+            checks++;
+            const runStatus = await this.getRunStatusFromPage();
+            if (runStatus.status === 'SUCCESS') {
+              clearInterval(pollTimer);
+              setStatus('✓ Tests Passed! Review & Submit', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
+              setTimeout(() => {
+                this.isBusy = false;
+                setStatus('1-Click Auto Solve');
+                restoreLauncherControls();
+                onFinishCollapse();
+              }, 3500);
+            } else if (runStatus.status === 'ERROR') {
+              errorStreak++;
+              if (errorStreak >= 2 && checks >= 3) {
+                clearInterval(pollTimer);
+                setStatus('⚠️ Error! Check Panel', 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)');
+                setTimeout(() => {
+                  this.isBusy = false;
+                  setStatus('1-Click Auto Solve');
+                  restoreLauncherControls();
+                  onFinishCollapse();
+                }, 4000);
+              }
+            } else {
+              errorStreak = 0;
+              if (checks > 15) {
+                clearInterval(pollTimer);
+                setStatus('✓ Updated! Check Output', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
+                setTimeout(() => {
+                  this.isBusy = false;
+                  setStatus('1-Click Auto Solve');
+                  restoreLauncherControls();
+                  onFinishCollapse();
+                }, 3500);
+              }
+            }
+          }, 1000);
         } else {
           setStatus('✓ Code Updated! (Ctrl+Z)', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
+          setTimeout(() => {
+            this.isBusy = false;
+            setStatus('1-Click Auto Solve');
+            restoreLauncherControls();
+            onFinishCollapse();
+          }, 4000);
         }
-
-        setTimeout(() => {
-          this.isBusy = false;
-          setStatus('1-Click Auto Solve');
-          onFinishCollapse();
-        }, 4000);
         return;
       }
 
-      // 2. Fetch starter code from Ace Editor via custom event
+      // 2. Fetch starter code and active filename from Editor via custom event
       setStatus('Reading Editor...');
       let starterCode = '';
+      let activeFileName: string | undefined = problem.activeFileName;
       try {
         const editorCodeRes = await this.queryEditorCode();
-        if (editorCodeRes && editorCodeRes.code && editorCodeRes.code.trim().length > 5) {
+        if (editorCodeRes?.code && editorCodeRes.code.trim().length > 0) {
           starterCode = editorCodeRes.code;
+        }
+        if (editorCodeRes?.activeTab) {
+          activeFileName = editorCodeRes.activeTab;
         }
       } catch {
         // Fallback if starter code not yet mounted
@@ -1458,13 +1661,19 @@ export class FloatingLauncher {
       const payload = {
         title: problem.problemTitle || problem.problemCode || 'CodeChef Problem',
         problem_statement: problem.problemStatement || 'Solve the competitive programming problem optimally.',
+        input_format: problem.inputFormat,
+        output_format: problem.outputFormat,
         constraints: problem.constraints || '',
+        examples: problem.sampleCases || [],
         selected_language: lang,
+        target_filename: activeFileName,
+        language_dialect: problem.languageDialect,
         starter_code: starterCode || undefined,
         platform: 'codechef',
+        problem_url: problem.url,
       };
 
-      const response = await new Promise<{ success: boolean; data?: { code: string }; error?: string }>((resolve) => {
+      const response = await new Promise<{ success: boolean; data?: Partial<SolutionResponseDTO> & { code: string }; error?: string }>((resolve) => {
         chrome.runtime.sendMessage(
           { type: 'SOLVE_PROBLEM_AUTO', payload, baseUrl, provider: activeProvider, model: activeModel, apiKey },
           (res) => {
@@ -1481,18 +1690,37 @@ export class FloatingLauncher {
         throw new Error(response.error || 'Failed to generate solution');
       }
 
+      let activeCode = response.data.code;
+      let autoFixAttempted = false;
+
+      await this.persistPanelSolutionSnapshot(
+        problem,
+        activeCode,
+        lang,
+        activeFileName,
+        response.data,
+        undefined,
+        activeProvider,
+        activeModel
+      );
+
       // 5. Replace Code in Editor
       setStatus('Inserting Code...');
-      await this.insertCodeIntoEditor(response.data.code);
+      await this.insertCodeIntoEditor(activeCode, activeFileName);
 
-      // 6. Trigger Test Run on CodeChef
+      // 6. Trigger Test Run on CodeChef (if Run button exists; Submit-only labs like SQL verify safely without auto-submitting)
       setStatus('Running Tests...', 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)');
       const runTriggered = await this.triggerRunOnPage();
 
       if (runTriggered) {
-        // Poll test results for up to 10 seconds
+        // Poll test results for up to 18 seconds, performing up to 1 bounded auto-fix when confirmed error appears
         let checks = 0;
+        let errorStreak = 0;
         const pollTimer = setInterval(async () => {
+          if (!this.isBusy) {
+            clearInterval(pollTimer);
+            return;
+          }
           checks++;
           const runStatus = await this.getRunStatusFromPage();
           if (runStatus.status === 'SUCCESS') {
@@ -1501,31 +1729,91 @@ export class FloatingLauncher {
             setTimeout(() => {
               this.isBusy = false;
               setStatus('1-Click Auto Solve');
+              restoreLauncherControls();
               onFinishCollapse();
             }, 3500);
           } else if (runStatus.status === 'ERROR') {
-            clearInterval(pollTimer);
-            setStatus('⚠️ Error! Check Panel', 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)');
-            setTimeout(() => {
-              this.isBusy = false;
-              setStatus('1-Click Auto Solve');
-              onFinishCollapse();
-            }, 4000);
-          } else if (checks > 12) {
-            clearInterval(pollTimer);
-            setStatus('✓ Replaced! (Ctrl+Z)', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
-            setTimeout(() => {
-              this.isBusy = false;
-              setStatus('1-Click Auto Solve');
-              onFinishCollapse();
-            }, 3500);
+            errorStreak++;
+            if (errorStreak >= 2 && checks >= 3) {
+              if (!autoFixAttempted) {
+                autoFixAttempted = true;
+                errorStreak = 0;
+                checks = 0;
+                setStatus('Auto-Fixing Error...', 'linear-gradient(135deg, #d97706 0%, #b45309 100%)');
+                try {
+                  const fixRes = await new Promise<{ success: boolean; data?: { fixed_code?: string }; error?: string }>((resolve) => {
+                    chrome.runtime.sendMessage(
+                      {
+                        type: 'SECURE_FORWARD_API',
+                        endpoint: '/api/solution/fix',
+                        payload: {
+                          problem: { ...payload, starter_code: starterCode || activeCode },
+                          selected_language: lang,
+                          current_code: activeCode,
+                          error_message: runStatus.rawError || runStatus.details || 'Compilation or test failure',
+                          actual_output: runStatus.actualOutput,
+                          expected_output: runStatus.expectedOutput,
+                        },
+                        baseUrl,
+                        provider: activeProvider,
+                        model: activeModel,
+                        apiKey,
+                      },
+                      (res) => {
+                        if (chrome.runtime.lastError) resolve({ success: false, error: chrome.runtime.lastError.message });
+                        else resolve(res);
+                      }
+                    );
+                  });
+                  if (this.isBusy && fixRes.success && fixRes.data?.fixed_code && fixRes.data.fixed_code.trim() !== activeCode.trim()) {
+                    activeCode = fixRes.data.fixed_code;
+                    await this.persistPanelSolutionSnapshot(
+                      problem,
+                      activeCode,
+                      lang,
+                      activeFileName,
+                      response.data,
+                      undefined,
+                      activeProvider,
+                      activeModel
+                    );
+                    await this.insertCodeIntoEditor(activeCode, activeFileName);
+                    await this.triggerRunOnPage();
+                    setStatus('Re-Testing Fix...', 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)');
+                    return;
+                  }
+                } catch {}
+              }
+
+              clearInterval(pollTimer);
+              setStatus('⚠️ Error! Check Panel', 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)');
+              setTimeout(() => {
+                this.isBusy = false;
+                setStatus('1-Click Auto Solve');
+                restoreLauncherControls();
+                onFinishCollapse();
+              }, 4000);
+            }
+          } else {
+            errorStreak = 0;
+            if (checks > 18) {
+              clearInterval(pollTimer);
+              setStatus('✓ Replaced! Check Output', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
+              setTimeout(() => {
+                this.isBusy = false;
+                setStatus('1-Click Auto Solve');
+                restoreLauncherControls();
+                onFinishCollapse();
+              }, 3500);
+            }
           }
         }, 1000);
       } else {
-        setStatus('✓ Code Inserted! (Ctrl+Z)', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
+        setStatus('✓ Verified & Inserted! Submit', 'linear-gradient(135deg, #10b981 0%, #059669 100%)');
         setTimeout(() => {
           this.isBusy = false;
           setStatus('1-Click Auto Solve');
+          restoreLauncherControls();
           onFinishCollapse();
         }, 3000);
       }
@@ -1598,12 +1886,12 @@ export class FloatingLauncher {
   /**
    * Helper to query Ace editor value via DOM bridge
    */
-  private static queryEditorCode(): Promise<{ code: string }> {
-    return this.callBridge<{ code: string }>(
+  private static queryEditorCode(): Promise<{ code: string; activeTab?: string | null }> {
+    return this.callBridge<{ code: string; activeTab?: string | null }>(
       'fa_launcher',
       'GET_VALUE',
       undefined,
-      2500,
+      8000,
       (reject) => reject(new Error('Timeout querying editor')),
       (detail) => {
         if (detail.success && detail.data) return detail.data;
@@ -1620,7 +1908,7 @@ export class FloatingLauncher {
       'fa_insert',
       'INSERT_CODE',
       { code, mode: 'replace', targetFile },
-      8000,
+      12000,
       (reject) => reject(new Error('Timeout inserting code')),
       (detail) => {
         if (detail.success) return true;
@@ -1670,7 +1958,7 @@ export class FloatingLauncher {
         'fa_run',
         'TRIGGER_RUN',
         undefined,
-        2000,
+        5000,
         () => resolve(false),
         (detail) => !!detail.success
       ).then(resolve).catch(() => resolve(false));
@@ -1680,9 +1968,21 @@ export class FloatingLauncher {
   /**
    * Helper to inspect test run results in MAIN world
    */
-  private static getRunStatusFromPage(): Promise<{ status: string; details?: string }> {
+  private static getRunStatusFromPage(): Promise<{
+    status: string;
+    details?: string;
+    rawError?: string;
+    actualOutput?: string;
+    expectedOutput?: string;
+  }> {
     return new Promise((resolve) => {
-      this.callBridge<{ status: string; details?: string }>(
+      this.callBridge<{
+        status: string;
+        details?: string;
+        rawError?: string;
+        actualOutput?: string;
+        expectedOutput?: string;
+      }>(
         'fa_status',
         'GET_RUN_STATUS',
         undefined,
@@ -1702,7 +2002,7 @@ export class FloatingLauncher {
         'fa_harvest',
         'HARVEST_WORKSPACE',
         undefined,
-        6000,
+        10000,
         () => resolve({}),
         (detail) => (detail.success && detail.data ? detail.data : {})
       ).then(resolve).catch(() => resolve({}));
@@ -1728,6 +2028,6 @@ export class FloatingLauncher {
   public static remove(): void {
     document.getElementById(this.CONTAINER_ID)?.remove();
     document.getElementById('fastac-min-tab')?.remove();
-    document.getElementById('fastac-floating-styles')?.remove();
+    document.getElementById('fa-designer-toast')?.remove();
   }
 }

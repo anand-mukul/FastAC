@@ -2,16 +2,33 @@
  * FastAC — Hardened Service Worker (background/service-worker.ts)
  * 
  * Secure message broker handling Chromium side panel triggers, zero-trust BYOK
- * key injection, and origin-validated API forwarding with strict 30-second timeouts.
+ * key injection, single-flight token rotation with CryptoVault encryption,
+ * and origin-validated API forwarding with 65-second timeouts.
  */
 
 import { StorageService } from '../services/storage';
+import { CryptoVault, EncryptedPayload } from '../services/crypto-vault';
 
 const activeRequests = new Map<string, AbortController>();
+const ENCRYPTED_AUTH_KEY = 'fastac_encrypted_auth_v1';
+const SESSION_REFRESH_KEY = 'fastac_session_refresh_v1';
+const DEVICE_ID_KEY = 'fastac_device_id_v1';
+
+let activeSwRefreshPromise: Promise<{ access_token: string; refresh_token: string; user?: any } | null> | null = null;
+
+function getExtensionVersion(): string {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.runtime?.getManifest) {
+      return chrome.runtime.getManifest().version || '1.0.0';
+    }
+  } catch {}
+  return (import.meta as any).env?.VITE_EXT_VERSION || '1.0.0';
+}
 
 // Dynamically resolve trusted API origins from environment variables (.env)
 function getTrustedApiOrigins(): Set<string> {
   const origins = new Set<string>();
+  const isProdBuild = Boolean((import.meta as any).env?.PROD);
 
   const configuredApiUrl = (import.meta as any).env?.VITE_API_BASE_URL;
   if (configuredApiUrl) {
@@ -27,8 +44,12 @@ function getTrustedApiOrigins(): Set<string> {
     } catch {}
   });
 
-  // Default fallback if no env provided
-  if (origins.size === 0) {
+  if (isProdBuild) {
+    origins.add('https://api.fastac.dev');
+    origins.add('https://api.fastac.in');
+    origins.add('https://fastac.dev');
+    origins.add('https://fastac.in');
+  } else if (origins.size === 0) {
     origins.add('http://localhost:8000');
     origins.add('http://127.0.0.1:8000');
     origins.add('https://api.fastac.dev');
@@ -46,22 +67,177 @@ function isOriginAllowed(urlStr: string): boolean {
   try {
     const parsed = new URL(urlStr);
     const origin = parsed.origin;
+    const isProdBuild = Boolean((import.meta as any).env?.PROD);
 
     if (TRUSTED_API_ORIGINS.has(origin)) {
       return true;
     }
 
-    const isLocalConfigured = Array.from(TRUSTED_API_ORIGINS).some(
-      (o) => o.includes('localhost') || o.includes('127.0.0.1')
-    );
-    if (isLocalConfigured && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
-      return true;
+    if (!isProdBuild) {
+      const isLocalConfigured = Array.from(TRUSTED_API_ORIGINS).some(
+        (o) => o.includes('localhost') || o.includes('127.0.0.1')
+      );
+      if (isLocalConfigured && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+        return true;
+      }
     }
 
     return false;
   } catch {
     return false;
   }
+}
+
+async function getOrCreateSwDeviceId(): Promise<string> {
+  const st = await chrome.storage.local.get([DEVICE_ID_KEY]);
+  if (st[DEVICE_ID_KEY]) return st[DEVICE_ID_KEY];
+  const newId =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `inst_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  await chrome.storage.local.set({ [DEVICE_ID_KEY]: newId });
+  return newId;
+}
+
+async function persistRefreshTokenSecurely(refreshToken: string): Promise<void> {
+  if (!refreshToken) return;
+  if (chrome.storage?.session) {
+    await chrome.storage.session.set({ [SESSION_REFRESH_KEY]: refreshToken }).catch(() => {});
+  }
+  try {
+    const encrypted = await CryptoVault.encrypt(refreshToken);
+    await chrome.storage.local.set({ [ENCRYPTED_AUTH_KEY]: encrypted });
+  } catch (err) {
+    console.warn('[FastAC Security] Failed encrypting refresh token in SW:', err);
+  }
+}
+
+async function loadRefreshTokenSecurely(): Promise<string | null> {
+  if (chrome.storage?.session) {
+    try {
+      const sess = await chrome.storage.session.get([SESSION_REFRESH_KEY]);
+      if (sess[SESSION_REFRESH_KEY]) return sess[SESSION_REFRESH_KEY];
+    } catch {}
+  }
+
+  const localRes = await chrome.storage.local.get([
+    ENCRYPTED_AUTH_KEY,
+    'fastac_auth_tokens_v1',
+    'fastac_auth_tokens',
+  ]);
+  const enc = localRes[ENCRYPTED_AUTH_KEY] as EncryptedPayload | undefined;
+  if (enc?.ciphertext) {
+    try {
+      const plain = await CryptoVault.decrypt(enc);
+      if (plain) {
+        if (chrome.storage?.session) {
+          await chrome.storage.session.set({ [SESSION_REFRESH_KEY]: plain }).catch(() => {});
+        }
+        return plain;
+      }
+    } catch (err) {
+      console.warn('[FastAC Security] Failed decrypting refresh token:', err);
+    }
+  }
+
+  // Seamless one-time migration from legacy plaintext storage
+  const legacyTok = localRes.fastac_auth_tokens_v1?.refresh_token || localRes.fastac_auth_tokens?.refresh_token;
+  if (legacyTok) {
+    await persistRefreshTokenSecurely(legacyTok);
+    if (localRes.fastac_auth_tokens_v1?.access_token) {
+      await chrome.storage.local.set({
+        fastac_auth_tokens_v1: {
+          access_token: localRes.fastac_auth_tokens_v1.access_token,
+          saved_at: localRes.fastac_auth_tokens_v1.saved_at || Date.now(),
+        },
+      });
+    }
+    return legacyTok;
+  }
+  return null;
+}
+
+async function clearStoredAuthState(): Promise<void> {
+  if (chrome.storage?.session) {
+    await chrome.storage.session.remove([SESSION_REFRESH_KEY]).catch(() => {});
+  }
+  await chrome.storage.local.remove([
+    ENCRYPTED_AUTH_KEY,
+    'fastac_auth_tokens_v1',
+    'fastac_auth_tokens',
+    'fastac_user_v1',
+    'fastac_subscription_v1',
+    'fastac_multifile_session_v1',
+  ]);
+}
+
+async function refreshAuthTokensSingleFlight(baseUrl: string): Promise<{
+  access_token: string;
+  refresh_token: string;
+  user?: any;
+} | null> {
+  if (!isOriginAllowed(baseUrl)) return null;
+  if (activeSwRefreshPromise) {
+    return activeSwRefreshPromise;
+  }
+
+  activeSwRefreshPromise = (async () => {
+    try {
+      const refreshToken = await loadRefreshTokenSecurely();
+      if (!refreshToken) return null;
+
+      const deviceId = await getOrCreateSwDeviceId();
+      const refreshUrl = `${baseUrl.replace(/\/$/, '')}/api/auth/refresh`;
+      const refreshRes = await fetch(refreshUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Device-ID': deviceId,
+          'X-Extension-Version': getExtensionVersion(),
+        },
+        body: JSON.stringify({
+          refresh_token: refreshToken,
+          device_id: deviceId,
+        }),
+      });
+
+      if (!refreshRes.ok) {
+        if (refreshRes.status === 401 || refreshRes.status === 403) {
+          await clearStoredAuthState();
+        }
+        return null;
+      }
+
+      const newTokens = await refreshRes.json();
+      if (!newTokens?.access_token) return null;
+
+      const nextRefresh = newTokens.refresh_token || refreshToken;
+      await persistRefreshTokenSecurely(nextRefresh);
+      const storageUpdate: Record<string, any> = {
+        fastac_auth_tokens_v1: {
+          access_token: newTokens.access_token,
+          saved_at: Date.now(),
+        },
+      };
+      if (newTokens.user) {
+        storageUpdate.fastac_user_v1 = newTokens.user;
+      }
+      await chrome.storage.local.set(storageUpdate);
+      return {
+        access_token: newTokens.access_token,
+        refresh_token: nextRefresh,
+        user: newTokens.user,
+      };
+    } catch (err) {
+      console.warn('[FastAC ServiceWorker] Error during token refresh:', err);
+      return null;
+    } finally {
+      activeSwRefreshPromise = null;
+    }
+  })();
+
+  return activeSwRefreshPromise;
 }
 
 chrome.runtime.onInstalled.addListener((details) => {
@@ -97,6 +273,47 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
+  // Handle: Secure token storage / refresh / logout synchronization
+  if (message.type === 'STORE_AUTH_TOKENS') {
+    (async () => {
+      const t = message.tokens || {};
+      if (!t.access_token) {
+        sendResponse({ success: false, error: 'Missing access token' });
+        return;
+      }
+      if (t.refresh_token) {
+        await persistRefreshTokenSecurely(t.refresh_token);
+      }
+      const updates: Record<string, any> = {
+        fastac_auth_tokens_v1: {
+          access_token: t.access_token,
+          saved_at: Date.now(),
+        },
+      };
+      if (t.user) updates.fastac_user_v1 = t.user;
+      await chrome.storage.local.set(updates);
+      sendResponse({ success: true });
+    })().catch((e) => sendResponse({ success: false, error: e?.message || 'Storage error' }));
+    return true;
+  }
+
+  if (message.type === 'CLEAR_AUTH_TOKENS') {
+    clearStoredAuthState()
+      .then(() => sendResponse({ success: true }))
+      .catch((e) => sendResponse({ success: false, error: e?.message || 'Clear error' }));
+    return true;
+  }
+
+  if (message.type === 'REFRESH_AUTH_TOKENS') {
+    const fallbackApi = (import.meta as any).env?.PROD ? 'https://api.fastac.dev' : 'http://localhost:8000';
+    const defaultApiUrl = (import.meta as any).env?.VITE_API_BASE_URL || fallbackApi;
+    const rawBaseUrl = message.baseUrl || defaultApiUrl;
+    refreshAuthTokensSingleFlight(rawBaseUrl)
+      .then((res) => sendResponse({ success: !!res, data: res }))
+      .catch((e) => sendResponse({ success: false, error: e?.message || 'Refresh failed' }));
+    return true;
+  }
+
   // Handle: Abort active API requests for caller tab
   if (message.type === 'ABORT_ACTIVE_REQUEST') {
     const tabPrefix = `${sender.tab?.id ?? 'panel'}:`;
@@ -125,9 +342,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
   }
 
-  // Handle: Secure API Forwarding with strict 30-second timeout
+  // Handle: Secure API Forwarding with strict 65-second timeout
   if (message.type === 'SOLVE_PROBLEM_AUTO' || message.type === 'SECURE_FORWARD_API') {
-    const defaultApiUrl = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000';
+    const fallbackApi = (import.meta as any).env?.PROD ? 'https://api.fastac.dev' : 'http://localhost:8000';
+    const defaultApiUrl = (import.meta as any).env?.VITE_API_BASE_URL || fallbackApi;
     const rawBaseUrl = message.baseUrl || defaultApiUrl;
     if (!isOriginAllowed(rawBaseUrl)) {
       console.error('[FastAC Security] Blocked API forwarding to unapproved origin:', rawBaseUrl);
@@ -141,17 +359,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const endpoint = message.endpoint || '/api/solution/generate';
     const targetUrl = `${rawBaseUrl.replace(/\/$/, '')}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
-    // Damage containment: Hard ceiling strictly at 30,000 ms before Chrome worker idle tear-down
+    // Aligned with backend AI_CASCADE_TOTAL_TIMEOUT_SECONDS (60s + pre-return repair headroom)
     const controller = new AbortController();
     const requestKey = `${sender.tab?.id ?? 'panel'}:${endpoint}:${Date.now()}`;
     activeRequests.set(requestKey, controller);
-    const timeoutTimer = setTimeout(() => controller.abort(), 30000);
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'X-FastAC-Client': 'Chrome-MV3-SW',
-    };
+    const timeoutTimer = setTimeout(() => controller.abort(), 65000);
 
     const method = (message.method || 'POST').toUpperCase();
 
@@ -161,24 +373,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       endpoint.startsWith('/api/auth/google') ||
       endpoint.startsWith('/api/plans') ||
       endpoint.startsWith('/api/subscription/plans') ||
+      endpoint.startsWith('/api/extension/config') ||
       endpoint.startsWith('/api/health') ||
       endpoint.startsWith('/api/ready');
 
-    // Retrieve auth tokens and session BYOK keys concurrently
-    chrome.storage.local.get(['fastac_auth_tokens_v1', 'fastac_auth_tokens'], async (store) => {
+    (async () => {
+      const deviceId = await getOrCreateSwDeviceId();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-FastAC-Client': 'Chrome-MV3-SW',
+        'X-Extension-Version': getExtensionVersion(),
+        'X-Device-ID': deviceId,
+      };
+
+      const store = await chrome.storage.local.get(['fastac_auth_tokens_v1', 'fastac_auth_tokens']);
       let tokens = store.fastac_auth_tokens_v1 || store.fastac_auth_tokens;
 
-      // Enforce Managed / BYOK / Free mode header discipline
+      // Enforce Managed / BYOK / Free mode header discipline with activeProvider/selectedModel fallbacks
       try {
         const settings = await StorageService.getSettings();
         if (settings.aiMode !== 'managed') {
-          if (message.provider) headers['X-FastAC-Provider'] = message.provider;
-          if (message.model) headers['X-FastAC-Model'] = message.model;
+          const effProvider = message.provider || settings.activeProvider;
+          const effModel = message.model || settings.selectedModel;
+          if (effProvider) headers['X-FastAC-Provider'] = effProvider;
+          if (effModel) headers['X-FastAC-Model'] = effModel;
           if (settings.aiMode === 'byok') {
             if (message.apiKey) {
               headers['X-FastAC-API-Key'] = message.apiKey;
-            } else if (message.provider) {
-              const key = settings.byokVault?.[message.provider.toLowerCase()];
+            } else if (effProvider) {
+              const key = settings.byokVault?.[effProvider.toLowerCase()];
               if (key) {
                 headers['X-FastAC-API-Key'] = key;
               }
@@ -198,6 +422,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           error: 'Authentication required. Please sign in to FastAC.',
           status: 401,
         });
+        activeRequests.delete(requestKey);
         return;
       }
 
@@ -213,50 +438,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           signal: controller.signal,
         });
 
-        // 401 Catch & Token Refresh Interceptor
-        if (res.status === 401 && tokens && tokens.refresh_token) {
+        // 401 Catch & Single-Flight Token Refresh Interceptor (including device_id binding)
+        if (res.status === 401) {
           console.info('[FastAC ServiceWorker] Access token expired (401). Refreshing token...');
-          try {
-            const refreshUrl = `${rawBaseUrl.replace(/\/$/, '')}/api/auth/refresh`;
-            const refreshRes = await fetch(refreshUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-              body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+          const refreshed = await refreshAuthTokensSingleFlight(rawBaseUrl);
+          if (refreshed?.access_token) {
+            headers['Authorization'] = `Bearer ${refreshed.access_token}`;
+            res = await fetch(targetUrl, {
+              method,
+              headers,
+              body: method === 'GET' || method === 'HEAD' ? undefined : JSON.stringify(message.payload || {}),
+              signal: controller.signal,
             });
-
-            if (refreshRes.ok) {
-              const newTokens = await refreshRes.json();
-              if (newTokens && newTokens.access_token) {
-                tokens = {
-                  ...tokens,
-                  access_token: newTokens.access_token,
-                  refresh_token: newTokens.refresh_token || tokens.refresh_token,
-                };
-                chrome.storage.local.set({
-                  fastac_auth_tokens_v1: tokens,
-                });
-                headers['Authorization'] = `Bearer ${tokens.access_token}`;
-
-                // Transparently re-issue the original request with fresh token
-                res = await fetch(targetUrl, {
-                  method,
-                  headers,
-                  body: method === 'GET' || method === 'HEAD' ? undefined : JSON.stringify(message.payload || {}),
-                  signal: controller.signal,
-                });
-              }
-            } else {
-              console.warn('[FastAC ServiceWorker] Token refresh failed with status:', refreshRes.status);
-            }
-          } catch (refreshErr) {
-            console.warn('[FastAC ServiceWorker] Error during token refresh:', refreshErr);
           }
         }
 
         clearTimeout(timeoutTimer);
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.detail || `HTTP ${res.status}: ${res.statusText}`);
+          const detail =
+            typeof errData.detail === 'string'
+              ? errData.detail
+              : errData.detail?.detail || errData.detail?.message || `HTTP ${res.status}: ${res.statusText}`;
+          throw new Error(detail);
         }
         const data = await res.json();
         sendResponse({ success: true, data });
@@ -264,13 +468,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         clearTimeout(timeoutTimer);
         const errMsg =
           err.name === 'AbortError'
-            ? 'FastAC analysis timed out after 30 seconds. Please try again.'
+            ? 'FastAC analysis timed out after 65 seconds. Please try again.'
             : err.message || 'Network communication error';
         sendResponse({ success: false, error: errMsg });
       } finally {
         activeRequests.delete(requestKey);
       }
-    });
+    })();
 
     return true; // Keep message channel open for async response
   }

@@ -6,17 +6,21 @@ Guarantees strict 15-minute TTL auto-expiration and immediate explicit eviction.
 """
 
 import json
+import secrets
 import time
 import asyncio
+import weakref
 from typing import Any, Dict, Optional, List
 import httpx
 
 from app.core.config import settings
 from app.core.logging import get_logger, format_exception_detail
+from app.core.metrics import metrics
 
 logger = get_logger("fastac.redis")
 
 _in_memory_task_store: Dict[str, Dict[str, Any]] = {}
+_in_memory_locks: Dict[str, float] = {}
 _store_lock = asyncio.Lock()
 
 
@@ -26,6 +30,7 @@ class UpstashRedisService:
     """
 
     _http_client: Optional[httpx.AsyncClient] = None
+    _async_redis_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Any]" = weakref.WeakKeyDictionary()
 
     @classmethod
     def _get_http_client(cls) -> httpx.AsyncClient:
@@ -45,6 +50,98 @@ class UpstashRedisService:
         )
 
     @classmethod
+    def _has_tcp_url(cls) -> bool:
+        return bool(getattr(settings, "redis_url_normalized", None) or getattr(settings, "REDIS_URL", None))
+
+    @classmethod
+    def _should_prefer_tcp(cls) -> bool:
+        prio = (getattr(settings, "REDIS_TRANSPORT_PRIORITY", "auto") or "auto").lower().strip()
+        if not cls._has_tcp_url():
+            return False
+        if prio == "tcp":
+            return True
+        if prio == "rest":
+            return False
+        return (settings.ENVIRONMENT or "").lower().strip() == "production" or not cls._has_upstash_credentials()
+
+    @classmethod
+    def _transport_order(cls) -> List[str]:
+        has_rest = cls._has_upstash_credentials()
+        has_tcp = cls._has_tcp_url() or cls._is_redis_client_monkeypatched()
+        if cls._should_prefer_tcp():
+            order = []
+            if has_tcp:
+                order.append("tcp")
+            if has_rest:
+                order.append("rest")
+            return order
+        order = []
+        if has_rest:
+            order.append("rest")
+        if has_tcp:
+            order.append("tcp")
+        return order
+
+    @classmethod
+    def _is_redis_client_monkeypatched(cls) -> bool:
+        return cls.get_redis_client.__func__ is not _DEFAULT_GET_REDIS_FUNC  # type: ignore[name-defined]
+
+    @classmethod
+    def get_async_redis_client(cls) -> Optional[Any]:
+        """Returns a native loop-bound redis.asyncio client without thread-pool wrapping."""
+        if cls._is_redis_client_monkeypatched():
+            return None
+        redis_url = getattr(settings, "redis_url_normalized", None) or settings.REDIS_URL
+        if not redis_url:
+            return None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        client = cls._async_redis_clients.get(loop)
+        if client is None:
+            try:
+                from redis import asyncio as aioredis
+                client = aioredis.from_url(
+                    redis_url,
+                    decode_responses=True,
+                    max_connections=32,
+                    socket_timeout=2.0,
+                    socket_connect_timeout=2.0,
+                    health_check_interval=30,
+                )
+                cls._async_redis_clients[loop] = client
+                logger.info("Initialized async Redis connection pool (protocol=redis_asyncio, ssl=%s)", redis_url.startswith("rediss://"))
+            except Exception as exc:
+                logger.warning("Could not initialize async Redis pool: %s", format_exception_detail(exc))
+                return None
+        return client
+
+    @classmethod
+    async def close(cls) -> None:
+        """Cleanly closes cached async Redis pools, sync Redis pool, and REST HTTP client on shutdown."""
+        if cls._http_client is not None and not cls._http_client.is_closed:
+            try:
+                await cls._http_client.aclose()
+            except Exception:
+                pass
+            cls._http_client = None
+
+        for aclient in list(cls._async_redis_clients.values()):
+            try:
+                await aclient.aclose()
+            except Exception:
+                pass
+        cls._async_redis_clients.clear()
+
+        if cls._redis_client is not None:
+            try:
+                cls._redis_client.close()
+            except Exception:
+                pass
+            cls._redis_client = None
+
+    @classmethod
     def _get_rest_headers(cls) -> Dict[str, str]:
         return {
             "Authorization": f"Bearer {settings.UPSTASH_REDIS_REST_TOKEN}",
@@ -56,155 +153,497 @@ class UpstashRedisService:
         return cls._has_upstash_credentials() or bool(getattr(settings, "REDIS_URL", None))
 
     @classmethod
-    async def set_json(cls, key: str, value: Any, ttl_seconds: int) -> bool:
-        """Stores a JSON-serializable payload in Redis (REST or TCP) with TTL."""
-        payload = json.dumps(value)
-        wrote = False
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                client = cls._get_http_client()
-                resp = await client.post(
-                    f"{base_url}/set/{key}",
-                    content=payload,
-                    params={"ex": ttl_seconds},
-                    headers=cls._get_rest_headers(),
-                )
-                if resp.status_code == 200:
-                    wrote = True
-            except Exception as e:
-                logger.debug("Upstash REST set_json failed (%s): %s", key, format_exception_detail(e))
+    async def _rest_pipeline(cls, commands: List[List[str]]) -> Optional[List[Dict[str, Any]]]:
+        """Executes an atomic Upstash REST pipeline batch."""
+        if not cls._has_upstash_credentials():
+            return None
+        base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+        client = cls._get_http_client()
+        resp = await client.post(
+            f"{base_url}/pipeline",
+            json=commands,
+            headers=cls._get_rest_headers(),
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, list):
+                return data
+        return None
 
-        rclient = cls.get_redis_client()
-        if rclient:
-            try:
-                rclient.setex(key, ttl_seconds, payload)
-                wrote = True
-            except Exception as e:
-                logger.debug("Redis TCP set_json failed (%s): %s", key, format_exception_detail(e))
-        return wrote
+    @classmethod
+    async def set_json(cls, key: str, value: Any, ttl_seconds: int) -> bool:
+        """Stores a JSON-serializable payload in Redis using configured transport order."""
+        payload = json.dumps(value)
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                    client = cls._get_http_client()
+                    resp = await client.post(
+                        f"{base_url}/set/{key}",
+                        content=payload,
+                        params={"ex": ttl_seconds},
+                        headers=cls._get_rest_headers(),
+                    )
+                    if resp.status_code == 200:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                        return True
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST set_json failed (%s): %s", key, format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        await aclient.setex(key, ttl_seconds, payload)
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        return True
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis set_json failed (%s): %s", key, format_exception_detail(e))
+                else:
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            await asyncio.to_thread(rclient.setex, key, ttl_seconds, payload)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            return True
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP set_json failed (%s): %s", key, format_exception_detail(e))
+        return False
 
     @classmethod
     async def get_json(cls, key: str) -> Optional[Any]:
-        """Fetches a JSON payload from Redis (REST or TCP)."""
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                client = cls._get_http_client()
-                resp = await client.get(
-                    f"{base_url}/get/{key}",
-                    headers=cls._get_rest_headers(),
-                )
-                if resp.status_code == 200:
-                    result = resp.json().get("result")
-                    if result is not None:
-                        return json.loads(result) if isinstance(result, str) else result
-            except Exception as e:
-                logger.debug("Upstash REST get_json failed (%s): %s", key, format_exception_detail(e))
-
-        rclient = cls.get_redis_client()
-        if rclient:
-            try:
-                raw = rclient.get(key)
-                if raw is not None:
-                    return json.loads(raw) if isinstance(raw, str) else raw
-            except Exception as e:
-                logger.debug("Redis TCP get_json failed (%s): %s", key, format_exception_detail(e))
+        """Fetches a JSON payload from Redis without falling through on an authoritative miss."""
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                    client = cls._get_http_client()
+                    resp = await client.get(
+                        f"{base_url}/get/{key}",
+                        headers=cls._get_rest_headers(),
+                    )
+                    if resp.status_code == 200:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                        result = resp.json().get("result")
+                        if result is not None:
+                            return json.loads(result) if isinstance(result, str) else result
+                        return None
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST get_json failed (%s): %s", key, format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        raw = await aclient.get(key)
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        if raw is not None:
+                            return json.loads(raw) if isinstance(raw, str) else raw
+                        return None
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis get_json failed (%s): %s", key, format_exception_detail(e))
+                else:
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            raw = await asyncio.to_thread(rclient.get, key)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            if raw is not None:
+                                return json.loads(raw) if isinstance(raw, str) else raw
+                            return None
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP get_json failed (%s): %s", key, format_exception_detail(e))
         return None
+
+    @classmethod
+    async def mget_json(cls, keys: List[str]) -> Dict[str, Any]:
+        """Fetches multiple JSON keys in a single Redis round-trip."""
+        if not keys:
+            return {}
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    results = await cls._rest_pipeline([["GET", k] for k in keys])
+                    if results is not None and len(results) == len(keys):
+                        metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                        out: Dict[str, Any] = {}
+                        for k, item in zip(keys, results):
+                            val = item.get("result") if isinstance(item, dict) else None
+                            if val is not None:
+                                try:
+                                    out[k] = json.loads(val) if isinstance(val, str) else val
+                                except Exception:
+                                    out[k] = val
+                            else:
+                                out[k] = None
+                        return out
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST mget_json failed: %s", format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        raw_vals = await aclient.mget(keys)
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        out = {}
+                        for k, raw in zip(keys, raw_vals):
+                            if raw is not None:
+                                try:
+                                    out[k] = json.loads(raw) if isinstance(raw, str) else raw
+                                except Exception:
+                                    out[k] = raw
+                            else:
+                                out[k] = None
+                        return out
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis mget_json failed: %s", format_exception_detail(e))
+                else:
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            raw_vals = await asyncio.to_thread(rclient.mget, keys)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            out = {}
+                            for k, raw in zip(keys, raw_vals):
+                                if raw is not None:
+                                    try:
+                                        out[k] = json.loads(raw) if isinstance(raw, str) else raw
+                                    except Exception:
+                                        out[k] = raw
+                                else:
+                                    out[k] = None
+                            return out
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP mget_json failed: %s", format_exception_detail(e))
+        return {k: None for k in keys}
 
     @classmethod
     async def getdel_json(cls, key: str) -> Optional[Any]:
         """Atomically retrieves and deletes a JSON payload from Redis."""
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                client = cls._get_http_client()
-                resp = await client.post(
-                    f"{base_url}/getdel/{key}",
-                    headers=cls._get_rest_headers(),
-                )
-                if resp.status_code == 200:
-                    result = resp.json().get("result")
-                    if result is not None:
-                        return json.loads(result) if isinstance(result, str) else result
-                    return None
-            except Exception as e:
-                logger.debug("Upstash REST getdel_json failed (%s): %s", key, format_exception_detail(e))
-
-        rclient = cls.get_redis_client()
-        if rclient:
-            try:
-                if hasattr(rclient, "getdel"):
-                    raw = rclient.getdel(key)
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                    client = cls._get_http_client()
+                    resp = await client.post(
+                        f"{base_url}/getdel/{key}",
+                        headers=cls._get_rest_headers(),
+                    )
+                    if resp.status_code == 200:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                        result = resp.json().get("result")
+                        if result is not None:
+                            return json.loads(result) if isinstance(result, str) else result
+                        return None
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST getdel_json failed (%s): %s", key, format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        raw = await aclient.getdel(key)
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        if raw is not None:
+                            return json.loads(raw) if isinstance(raw, str) else raw
+                        return None
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis getdel_json failed (%s): %s", key, format_exception_detail(e))
                 else:
-                    pipe = rclient.pipeline()
-                    pipe.get(key)
-                    pipe.delete(key)
-                    raw = pipe.execute()[0]
-                if raw is not None:
-                    return json.loads(raw) if isinstance(raw, str) else raw
-            except Exception as e:
-                logger.debug("Redis TCP getdel_json failed (%s): %s", key, format_exception_detail(e))
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            def _tcp_getdel():
+                                if hasattr(rclient, "getdel"):
+                                    return rclient.getdel(key)
+                                pipe = rclient.pipeline()
+                                pipe.get(key)
+                                pipe.delete(key)
+                                return pipe.execute()[0]
+
+                            raw = await asyncio.to_thread(_tcp_getdel)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            if raw is not None:
+                                return json.loads(raw) if isinstance(raw, str) else raw
+                            return None
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP getdel_json failed (%s): %s", key, format_exception_detail(e))
         return None
 
     @classmethod
     async def delete_key(cls, key: str) -> bool:
-        """Deletes a single key from Redis (REST or TCP)."""
-        deleted = False
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                client = cls._get_http_client()
-                resp = await client.post(
-                    f"{base_url}/del/{key}",
-                    headers=cls._get_rest_headers(),
-                )
-                if resp.status_code == 200:
-                    deleted = True
-            except Exception as e:
-                logger.debug("Upstash REST delete_key failed (%s): %s", key, format_exception_detail(e))
-
-        rclient = cls.get_redis_client()
-        if rclient:
-            try:
-                rclient.delete(key)
-                deleted = True
-            except Exception as e:
-                logger.debug("Redis TCP delete_key failed (%s): %s", key, format_exception_detail(e))
-        return deleted
+        """Deletes a single key from Redis."""
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
+                    client = cls._get_http_client()
+                    resp = await client.post(
+                        f"{base_url}/del/{key}",
+                        headers=cls._get_rest_headers(),
+                    )
+                    if resp.status_code == 200:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                        return True
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST delete_key failed (%s): %s", key, format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        await aclient.delete(key)
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        return True
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis delete_key failed (%s): %s", key, format_exception_detail(e))
+                else:
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            await asyncio.to_thread(rclient.delete, key)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            return True
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP delete_key failed (%s): %s", key, format_exception_detail(e))
+        return False
 
     @classmethod
     async def incr_with_ttl(cls, key: str, ttl_seconds: int) -> Optional[int]:
-        """Atomically increments a counter key in Redis, setting expiry on creation."""
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                client = cls._get_http_client()
-                resp = await client.post(
-                    f"{base_url}/incr/{key}",
-                    headers=cls._get_rest_headers(),
-                )
-                if resp.status_code == 200:
-                    count = int(resp.json().get("result", 1))
-                    if count == 1:
-                        await client.post(
-                            f"{base_url}/expire/{key}/{ttl_seconds}",
-                            headers=cls._get_rest_headers(),
-                        )
-                    return count
-            except Exception as e:
-                logger.debug("Upstash REST incr_with_ttl failed (%s): %s", key, format_exception_detail(e))
+        """Atomically increments a counter key in Redis and ensures TTL via pipeline."""
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    results = await cls._rest_pipeline([
+                        ["INCR", key],
+                        ["EXPIRE", key, str(ttl_seconds), "NX"],
+                    ])
+                    if results and isinstance(results[0], dict) and "result" in results[0]:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                        return int(results[0]["result"])
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST incr_with_ttl failed (%s): %s", key, format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        async with aclient.pipeline(transaction=False) as pipe:
+                            pipe.incr(key)
+                            pipe.expire(key, ttl_seconds, nx=True)
+                            res = await pipe.execute()
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        return int(res[0])
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis incr_with_ttl failed (%s): %s", key, format_exception_detail(e))
+                else:
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            def _tcp_incr():
+                                pipe = rclient.pipeline()
+                                pipe.incr(key)
+                                pipe.expire(key, ttl_seconds, nx=True)
+                                res = pipe.execute()
+                                return int(res[0])
 
-        rclient = cls.get_redis_client()
-        if rclient:
-            try:
-                count = int(rclient.incr(key))
-                if count == 1:
-                    rclient.expire(key, ttl_seconds)
-                return count
-            except Exception as e:
-                logger.debug("Redis TCP incr_with_ttl failed (%s): %s", key, format_exception_detail(e))
+                            val = await asyncio.to_thread(_tcp_incr)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            return val
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP incr_with_ttl failed (%s): %s", key, format_exception_detail(e))
         return None
+
+    @classmethod
+    async def sliding_window_incr(cls, key: str, window_seconds: int) -> Optional[int]:
+        """
+        Atomically records an event timestamp in a Redis sorted-set sliding window
+        and returns the count of events in the trailing `window_seconds`.
+        """
+        win = max(1, int(window_seconds))
+        now_ms = int(time.time() * 1000)
+        cutoff_ms = now_ms - (win * 1000)
+        member = f"{now_ms}:{secrets.token_hex(4)}"
+        ttl = max(5, win + 5)
+
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    results = await cls._rest_pipeline([
+                        ["ZREMRANGEBYSCORE", key, "-inf", str(cutoff_ms)],
+                        ["ZADD", key, str(now_ms), member],
+                        ["ZCARD", key],
+                        ["EXPIRE", key, str(ttl)],
+                    ])
+                    if (
+                        results
+                        and len(results) >= 3
+                        and all(isinstance(r, dict) and "error" not in r for r in results[:3])
+                        and "result" in results[2]
+                    ):
+                        metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                        return int(results[2]["result"])
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST sliding_window_incr failed (%s): %s", key, format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        async with aclient.pipeline(transaction=True) as pipe:
+                            pipe.zremrangebyscore(key, "-inf", cutoff_ms)
+                            pipe.zadd(key, {member: now_ms})
+                            pipe.zcard(key)
+                            pipe.expire(key, ttl)
+                            res = await pipe.execute()
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        return int(res[2])
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis sliding_window_incr failed (%s): %s", key, format_exception_detail(e))
+                else:
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            def _tcp_sw():
+                                pipe = rclient.pipeline()
+                                pipe.zremrangebyscore(key, "-inf", cutoff_ms)
+                                pipe.zadd(key, {member: now_ms})
+                                pipe.zcard(key)
+                                pipe.expire(key, ttl)
+                                res = pipe.execute()
+                                return int(res[2])
+
+                            val = await asyncio.to_thread(_tcp_sw)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            return val
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP sliding_window_incr failed (%s): %s", key, format_exception_detail(e))
+        return None
+
+    @classmethod
+    async def try_acquire_lock(cls, key: str, owner_id: str, ttl_seconds: int) -> bool:
+        """
+        Acquires an atomic distributed lock (Redis SET NX EX) across workers/instances.
+        Falls back to a process-local lock store when Redis is not configured.
+        """
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    results = await cls._rest_pipeline([
+                        ["SET", key, owner_id, "NX", "EX", str(ttl_seconds)],
+                    ])
+                    if results and isinstance(results[0], dict):
+                        metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                        return results[0].get("result") == "OK"
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST try_acquire_lock failed (%s): %s", key, format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        acquired = await aclient.set(key, owner_id, nx=True, ex=ttl_seconds)
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        return bool(acquired)
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis try_acquire_lock failed (%s): %s", key, format_exception_detail(e))
+                else:
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            acquired = await asyncio.to_thread(rclient.set, key, owner_id, nx=True, ex=ttl_seconds)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            return bool(acquired)
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP try_acquire_lock failed (%s): %s", key, format_exception_detail(e))
+
+        now = time.time()
+        metrics.inc_counter("fastac_redis_ops_total", transport="memory", status="ok")
+        async with _store_lock:
+            exp = _in_memory_locks.get(key, 0.0)
+            if exp > now:
+                return False
+            _in_memory_locks[key] = now + ttl_seconds
+            return True
+
+    @classmethod
+    async def scan_keys(cls, pattern: str, count: int = 100, max_keys: int = 1000) -> List[str]:
+        """Non-blocking cursor-based SCAN across Redis keys matching pattern."""
+        found: List[str] = []
+        for transport in cls._transport_order():
+            if transport == "rest":
+                try:
+                    cursor = "0"
+                    while True:
+                        results = await cls._rest_pipeline([
+                            ["SCAN", cursor, "MATCH", pattern, "COUNT", str(count)],
+                        ])
+                        if not results or not isinstance(results[0], dict):
+                            break
+                        res_val = results[0].get("result")
+                        if not isinstance(res_val, list) or len(res_val) < 2:
+                            break
+                        cursor = str(res_val[0])
+                        batch = res_val[1] or []
+                        found.extend(batch)
+                        if cursor == "0" or len(found) >= max_keys:
+                            break
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
+                    return found[:max_keys]
+                except Exception as e:
+                    metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
+                    logger.debug("Upstash REST scan_keys failed (%s): %s", pattern, format_exception_detail(e))
+            else:
+                aclient = cls.get_async_redis_client()
+                if aclient is not None:
+                    try:
+                        items: List[str] = []
+                        async for k in aclient.scan_iter(match=pattern, count=count):
+                            items.append(k)
+                            if len(items) >= max_keys:
+                                break
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                        return items
+                    except Exception as e:
+                        metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                        logger.debug("Async Redis scan_keys failed (%s): %s", pattern, format_exception_detail(e))
+                else:
+                    rclient = cls.get_redis_client()
+                    if rclient:
+                        try:
+                            def _tcp_scan():
+                                items: List[str] = []
+                                for k in rclient.scan_iter(match=pattern, count=count):
+                                    items.append(k)
+                                    if len(items) >= max_keys:
+                                        break
+                                return items
+
+                            res = await asyncio.to_thread(_tcp_scan)
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
+                            return res
+                        except Exception as e:
+                            metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
+                            logger.debug("Redis TCP scan_keys failed (%s): %s", pattern, format_exception_detail(e))
+        return found
 
     @classmethod
     async def init_task_context(
@@ -253,24 +692,25 @@ class UpstashRedisService:
 
         if cls._has_upstash_credentials():
             try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                client = cls._get_http_client()
-                await client.post(
-                    f"{base_url}/sadd/{user_tasks_key}/{task_id}",
-                    headers=cls._get_rest_headers(),
-                )
-                await client.post(
-                    f"{base_url}/expire/{user_tasks_key}/{ttl_seconds}",
-                    headers=cls._get_rest_headers(),
-                )
+                results = await cls._rest_pipeline([
+                    ["SADD", user_tasks_key, task_id],
+                    ["EXPIRE", user_tasks_key, str(ttl_seconds)],
+                ])
+                if results is not None:
+                    return initial_state
             except Exception as e:
                 logger.debug("Background Upstash Redis user task index skipped: %s", format_exception_detail(e))
 
         rclient = cls.get_redis_client()
         if rclient:
             try:
-                rclient.sadd(user_tasks_key, task_id)
-                rclient.expire(user_tasks_key, ttl_seconds)
+                def _tcp_index():
+                    pipe = rclient.pipeline()
+                    pipe.sadd(user_tasks_key, task_id)
+                    pipe.expire(user_tasks_key, ttl_seconds)
+                    pipe.execute()
+
+                await asyncio.to_thread(_tcp_index)
             except Exception as e:
                 logger.debug("Redis TCP user task index skipped: %s", format_exception_detail(e))
 
@@ -386,34 +826,23 @@ class UpstashRedisService:
             _in_memory_task_store.clear()
             logger.info("Cleared all local ephemeral task stores")
 
-        if cls._has_upstash_credentials():
-            try:
-                base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
-                client = cls._get_http_client()
-                # Scan and delete task keys
-                scan_res = await client.get(
-                    f"{base_url}/keys/fa:task:*",
-                    headers=cls._get_rest_headers(),
-                )
-                if scan_res.status_code == 200:
-                    keys = scan_res.json().get("result", [])
-                    if keys:
-                        for k in keys:
-                            await client.post(f"{base_url}/del/{k}", headers=cls._get_rest_headers())
-                        logger.info("Flushed %d task context keys from Upstash Redis", len(keys))
-            except Exception as e:
-                logger.warning("Error flushing Upstash Redis task keys: %s", format_exception_detail(e))
+        keys = await cls.scan_keys("fa:task:*", count=100)
+        if keys:
+            if cls._has_upstash_credentials():
+                try:
+                    await cls._rest_pipeline([["DEL", *keys]])
+                    logger.info("Flushed %d task context keys from Upstash Redis", len(keys))
+                    return True
+                except Exception as e:
+                    logger.warning("Error flushing Upstash Redis task keys: %s", format_exception_detail(e))
 
-        # Also flush Redis client if configured
-        client = cls.get_redis_client()
-        if client:
-            try:
-                keys = client.keys("fa:task:*")
-                if keys:
-                    client.delete(*keys)
+            client = cls.get_redis_client()
+            if client:
+                try:
+                    await asyncio.to_thread(client.delete, *keys)
                     logger.info("Flushed %d task context keys from Redis client", len(keys))
-            except Exception as e:
-                logger.debug("Redis client flush task keys error: %s", format_exception_detail(e))
+                except Exception as e:
+                    logger.debug("Redis client flush task keys error: %s", format_exception_detail(e))
 
         return True
 
@@ -429,11 +858,11 @@ class UpstashRedisService:
                     _in_memory_task_store.pop(tid, None)
                     task_ids_to_purge.append(tid)
 
+        user_tasks_key = f"fa:user:{user_id}:tasks"
         if cls._has_upstash_credentials():
             try:
                 base_url = settings.UPSTASH_REDIS_REST_URL.rstrip("/")
                 client = cls._get_http_client()
-                user_tasks_key = f"fa:user:{user_id}:tasks"
                 res = await client.get(
                     f"{base_url}/smembers/{user_tasks_key}",
                     headers=cls._get_rest_headers(),
@@ -443,21 +872,24 @@ class UpstashRedisService:
                     for tid in redis_tids:
                         if tid not in task_ids_to_purge:
                             task_ids_to_purge.append(tid)
-                for tid in task_ids_to_purge:
-                    await client.post(f"{base_url}/del/fa:task:{tid}:state", headers=cls._get_rest_headers())
-                await client.post(f"{base_url}/del/{user_tasks_key}", headers=cls._get_rest_headers())
+                del_keys = [f"fa:task:{tid}:state" for tid in task_ids_to_purge] + [user_tasks_key]
+                if del_keys:
+                    await cls._rest_pipeline([["DEL", *del_keys]])
+                return True
             except Exception as e:
                 logger.warning("Error flushing user task keys from Upstash Redis: %s", format_exception_detail(e))
 
         rclient = cls.get_redis_client()
         if rclient:
             try:
-                user_tasks_key = f"fa:user:{user_id}:tasks"
-                redis_tids = list(rclient.smembers(user_tasks_key) or [])
-                keys = [f"fa:task:{tid}:state" for tid in set(task_ids_to_purge + redis_tids)]
-                keys.append(user_tasks_key)
-                if keys:
-                    rclient.delete(*keys)
+                def _tcp_flush_user():
+                    redis_tids = list(rclient.smembers(user_tasks_key) or [])
+                    keys = [f"fa:task:{tid}:state" for tid in set(task_ids_to_purge + redis_tids)]
+                    keys.append(user_tasks_key)
+                    if keys:
+                        rclient.delete(*keys)
+
+                await asyncio.to_thread(_tcp_flush_user)
             except Exception as e:
                 logger.debug("Redis client flush user task keys error: %s", format_exception_detail(e))
 
@@ -578,4 +1010,7 @@ class UpstashRedisService:
             "provider": "upstash",
             "error": "Failed to connect to Upstash Redis endpoint",
         }
+
+
+_DEFAULT_GET_REDIS_FUNC = UpstashRedisService.get_redis_client.__func__
 

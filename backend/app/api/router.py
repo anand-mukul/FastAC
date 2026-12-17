@@ -24,12 +24,14 @@ from app.api.routes import (
     support,
     feature_flags,
     tasks,
+    extension_config,
 )
 
 api_router = APIRouter(prefix="/api")
 
 # System & status endpoints
 api_router.include_router(health.router)
+api_router.include_router(extension_config.router)
 
 # Phase 6: Authentication, Devices & Sessions
 api_router.include_router(auth.router)

@@ -116,46 +116,99 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       }
     } catch {}
 
-    // Deep inspect Monaco instances attached to DOM nodes (both string properties and Symbol properties)
+    // Deep bounded BFS inspection of editor/workbench DOM nodes (own properties, Symbols, React fiber/props)
     try {
       const editorNodes = Array.from(
         document.querySelectorAll(
-          '.monaco-editor, .monaco-workbench, .overflow-guard, .monaco-scrollable-element'
+          '.monaco-editor, .editor-instance, .monaco-workbench, .overflow-guard, .monaco-scrollable-element, .view-lines'
         )
       );
+      const rootWrapper = document.querySelector('#codechef-code-editor');
+      if (rootWrapper) editorNodes.push(rootWrapper);
+
+      const visited = new WeakSet<object>();
+      const queue: Array<{ obj: any; depth: number }> = [];
+      let inspected = 0;
+      const MAX_INSPECTED = 160;
+      const MAX_DEPTH = 3;
+
+      const wrapEditor = (ed: any) => ({
+        editor: {
+          getEditors: () => [ed],
+          getModels: () => {
+            const m = ed.getModel();
+            return m ? [m] : [];
+          },
+        },
+      });
+
+      const enqueue = (candidate: any, depth: number) => {
+        if (!candidate || typeof candidate !== 'object' || depth > MAX_DEPTH) return;
+        if (candidate instanceof Node || candidate === window || candidate === document) return;
+        if (visited.has(candidate)) return;
+        visited.add(candidate);
+        queue.push({ obj: candidate, depth });
+      };
+
       for (const node of editorNodes) {
-        const stringProps = Object.getOwnPropertyNames(node);
-        for (const prop of stringProps) {
+        const propKeys: (string | symbol)[] = [
+          ...Object.getOwnPropertyNames(node),
+          ...Object.getOwnPropertySymbols(node),
+        ];
+        for (const key of propKeys) {
+          if (typeof key === 'string' && /^(?:className|style|dataset|children|ownerDocument|parentNode|parentElement|nextSibling|previousSibling|firstChild|lastChild|__reactContainer)/.test(key)) {
+            continue;
+          }
           try {
-            const obj = (node as any)[prop];
-            if (obj && typeof obj.getModel === 'function') {
-              return {
-                editor: {
-                  getEditors: () => [obj],
-                  getModels: () => {
-                    const m = obj.getModel();
-                    return m ? [m] : [];
-                  },
-                },
-              };
+            const val = (node as any)[key];
+            if (!val || typeof val !== 'object') continue;
+            if (typeof val.getModel === 'function' && (typeof val.executeEdits === 'function' || typeof val.getValue === 'function')) {
+              return wrapEditor(val);
             }
+            if (typeof val.editor?.getModels === 'function') {
+              return val;
+            }
+            enqueue(val, 1);
           } catch {}
         }
+      }
 
-        const symProps = Object.getOwnPropertySymbols(node);
-        for (const sym of symProps) {
+      while (queue.length > 0 && inspected < MAX_INSPECTED) {
+        const { obj, depth } = queue.shift()!;
+        inspected++;
+        if (typeof obj.getModel === 'function' && (typeof obj.executeEdits === 'function' || typeof obj.getValue === 'function')) {
+          return wrapEditor(obj);
+        }
+        if (typeof obj.editor?.getModels === 'function') {
+          return obj;
+        }
+        if (depth >= MAX_DEPTH) continue;
+
+        const interestingKeys = [
+          'editor',
+          '_editor',
+          '_codeEditor',
+          'codeEditor',
+          'control',
+          'activeTextEditorControl',
+          'editorService',
+          'memoizedProps',
+          'memoizedState',
+          'stateNode',
+          'current',
+          'value',
+          'return',
+          'child',
+          'sibling',
+        ];
+        for (const k of interestingKeys) {
           try {
-            const obj = (node as any)[sym];
-            if (obj && typeof obj.getModel === 'function') {
-              return {
-                editor: {
-                  getEditors: () => [obj],
-                  getModels: () => {
-                    const m = obj.getModel();
-                    return m ? [m] : [];
-                  },
-                },
-              };
+            const next = obj[k];
+            if (next && typeof next === 'object') {
+              if (typeof next.getModel === 'function' && (typeof next.executeEdits === 'function' || typeof next.getValue === 'function')) {
+                return wrapEditor(next);
+              }
+              enqueue(next, depth + 1);
             }
           } catch {}
         }
@@ -306,35 +359,254 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       } catch {}
     }
 
-    // 4. Fourth Priority (Fallback DOM Extraction): View lines with strict vertical sort and non-breaking space replacement
-    const viewLines = document.querySelector('.monaco-editor .view-lines');
-    if (viewLines) {
-      const lineElements = Array.from(viewLines.querySelectorAll('.view-line')) as HTMLElement[];
-      if (lineElements.length > 0) {
-        // Sort strictly by vertical CSS top coordinate to prevent out-of-order DOM rendering
-        const sortedLines = [...lineElements].sort((a, b) => {
-          const topA = parseFloat(a.style.top || '0') || 0;
-          const topB = parseFloat(b.style.top || '0') || 0;
-          return topA - topB;
-        });
-
-        const textFromLines = sortedLines
-          .map((el) => el.innerText.replace(/\u00a0/g, ' '))
-          .join('\n');
-
-        if (textFromLines.trim().length > 0) {
-          return textFromLines;
-        }
-      }
+    // 4. Fourth Priority (Fallback DOM Extraction): View lines strictly excluding Sticky Scroll headers
+    const textFromLines = this.readVisibleViewLines();
+    if (textFromLines.trim().length > 0) {
+      return textFromLines;
     }
 
-    // 6. Sixth Priority: Check active textarea.inputarea value
+    // 5. Fifth Priority: Check active textarea.inputarea value
     const textarea = this.getActiveTextarea();
     if (textarea && textarea.value && textarea.value.trim().length > 0) {
       return textarea.value;
     }
 
     return '';
+  }
+
+  /**
+   * Collects currently rendered .view-line elements strictly excluding Monaco Sticky Scroll (.sticky-widget).
+   */
+  private readVisibleViewLinesMap(): Map<number, string> {
+    const lineMap = new Map<number, string>();
+    const editorRoot = document.querySelector('.monaco-editor');
+    if (!editorRoot) return lineMap;
+
+    let lineElements = Array.from(
+      editorRoot.querySelectorAll('.monaco-scrollable-element > .lines-content > .view-lines > .view-line')
+    ) as HTMLElement[];
+    if (lineElements.length === 0) {
+      lineElements = (Array.from(editorRoot.querySelectorAll('.view-lines .view-line')) as HTMLElement[]).filter(
+        (el) => !el.closest('.sticky-widget')
+      );
+    }
+
+    for (const el of lineElements) {
+      const top = Math.round(parseFloat(el.style.top || '0') || 0);
+      const raw = (el.innerText || el.textContent || '').replace(/\u00a0/g, ' ').replace(/\r?\n$/, '');
+      if (!lineMap.has(top)) {
+        lineMap.set(top, raw);
+      }
+    }
+
+    return lineMap;
+  }
+
+  private readVisibleViewLines(): string {
+    const lineMap = this.readVisibleViewLinesMap();
+    if (lineMap.size === 0) return '';
+    return Array.from(lineMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, txt]) => txt)
+      .join('\n');
+  }
+
+  private ensureMonacoFocus(textarea: HTMLTextAreaElement): void {
+    textarea.focus({ preventScroll: true });
+    const editorEl = textarea.closest('.monaco-editor') as HTMLElement | null;
+    if (!document.hasFocus() || (editorEl && !editorEl.classList.contains('focused'))) {
+      try {
+        const viewLines = editorEl?.querySelector('.view-lines') as HTMLElement | null;
+        if (viewLines) {
+          const rect = viewLines.getBoundingClientRect();
+          const cx = rect.left + Math.min(20, Math.max(2, rect.width / 4));
+          const cy = rect.top + Math.min(20, Math.max(2, rect.height / 4));
+          const mouseOpts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0, buttons: 1 };
+          viewLines.dispatchEvent(new MouseEvent('mousedown', mouseOpts));
+          viewLines.dispatchEvent(new MouseEvent('mouseup', { ...mouseOpts, buttons: 0 }));
+        }
+        textarea.focus({ preventScroll: true });
+        textarea.dispatchEvent(new FocusEvent('focus', { bubbles: false, view: window }));
+        textarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true, view: window }));
+        editorEl?.dispatchEvent(new FocusEvent('focus', { bubbles: false, view: window }));
+        editorEl?.dispatchEvent(new FocusEvent('focusin', { bubbles: true, view: window }));
+      } catch {}
+    }
+  }
+
+  private isMonacoSelectionActive(textarea?: HTMLTextAreaElement | null): boolean {
+    const selStatus = document.querySelector('[id="status.editor.selection"]')?.textContent || '';
+    if (/\bselected\b/i.test(selStatus)) return true;
+    if (document.querySelectorAll('.monaco-editor .selected-text').length > 0) return true;
+    if (textarea) {
+      try {
+        const dt = new DataTransfer();
+        textarea.dispatchEvent(
+          new ClipboardEvent('copy', {
+            clipboardData: dt,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+          })
+        );
+        if (dt.getData('text/plain').length > 0) return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  /**
+   * Retrieves the full unvirtualized editor buffer without mutating OS clipboard.
+   * Tier 1: Direct Monaco Model / Editor / Workbench API (<5ms).
+   * Tier 2A: Focus + Select All + In-Memory ClipboardEvent('copy') (~60ms, handles any file length).
+   * Tier 2B: Real Monaco WheelEvent scroll-stitching (fallback if synthetic copy is ignored, ~150-300ms).
+   */
+  public async getFullValue(): Promise<string> {
+    const monaco = this.getMonaco();
+    const win = window as any;
+
+    if (monaco || win.workbench?.editorService?.activeTextEditorControl) {
+      const direct = this.getValue();
+      if (direct && direct.trim().length > 0) {
+        return direct;
+      }
+    }
+
+    const visibleFallback = this.getValue();
+    const textarea = this.getActiveTextarea();
+    const isMac = navigator.platform.toUpperCase().includes('MAC');
+
+    // Tier 2A: Select All + In-Memory ClipboardEvent('copy')
+    if (textarea) {
+      try {
+        this.ensureMonacoFocus(textarea);
+        await new Promise((r) => setTimeout(r, 45));
+
+        const selectAllEvt = new KeyboardEvent('keydown', {
+          key: 'a',
+          code: 'KeyA',
+          keyCode: 65,
+          which: 65,
+          ctrlKey: !isMac,
+          metaKey: isMac,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        });
+        textarea.dispatchEvent(selectAllEvt);
+        await new Promise((r) => setTimeout(r, 45));
+
+        if (!this.isMonacoSelectionActive(null)) {
+          this.ensureMonacoFocus(textarea);
+          await new Promise((r) => setTimeout(r, 50));
+          textarea.dispatchEvent(selectAllEvt);
+          await new Promise((r) => setTimeout(r, 45));
+        }
+
+        if (this.isMonacoSelectionActive(textarea)) {
+          const dt = new DataTransfer();
+          const copyEvt = new ClipboardEvent('copy', {
+            clipboardData: dt,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+          });
+          textarea.dispatchEvent(copyEvt);
+          const copied = dt.getData('text/plain');
+
+          // Collapse selection cleanly so the editor stays neat
+          textarea.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'ArrowLeft',
+              code: 'ArrowLeft',
+              keyCode: 37,
+              which: 37,
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+            })
+          );
+
+          if (copied && copied.trim().length >= visibleFallback.trim().length) {
+            return copied.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+          }
+        }
+      } catch (e) {
+        console.warn('[FastAC] In-memory copy read fallback notice:', e);
+      }
+    }
+
+    // Tier 2B: Real WheelEvent Scroll-Stitching (Monaco uses custom scroll handlers, not DOM scrollTop)
+    const editorRoot = document.querySelector('.monaco-editor');
+    const wheelTarget = (editorRoot?.querySelector('.view-lines') || editorRoot) as HTMLElement | null;
+    const viewportHeight = wheelTarget?.getBoundingClientRect().height || 300;
+    const slider = editorRoot?.querySelector('.scrollbar.vertical .slider') as HTMLElement | null;
+    const trackHeight = slider?.parentElement?.getBoundingClientRect().height || viewportHeight;
+    const hasScroll =
+      !!slider && slider.getBoundingClientRect().height > 0 && slider.getBoundingClientRect().height < trackHeight - 2;
+
+    if (wheelTarget && hasScroll) {
+      const collected = new Map<number, string>();
+      const waitPaint = () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => setTimeout(resolve, 16))
+        );
+
+      const dispatchWheel = (deltaY: number) => {
+        wheelTarget.dispatchEvent(
+          new WheelEvent('wheel', {
+            deltaY,
+            deltaMode: 0,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      };
+
+      try {
+        // Scroll to top first
+        for (let i = 0; i < 4; i++) dispatchWheel(-4000);
+        await waitPaint();
+
+        const stepDelta = Math.max(160, Math.floor(viewportHeight * 0.7));
+        let prevMaxTop = -1;
+        let stagnantSteps = 0;
+
+        for (let step = 0; step < 30; step++) {
+          const currentMap = this.readVisibleViewLinesMap();
+          let stepMaxTop = prevMaxTop;
+          for (const [top, txt] of currentMap.entries()) {
+            if (!collected.has(top)) collected.set(top, txt);
+            if (top > stepMaxTop) stepMaxTop = top;
+          }
+
+          if (step > 0 && stepMaxTop <= prevMaxTop) {
+            stagnantSteps++;
+            if (stagnantSteps >= 2) break;
+          } else {
+            stagnantSteps = 0;
+          }
+          prevMaxTop = stepMaxTop;
+
+          dispatchWheel(stepDelta);
+          await waitPaint();
+        }
+      } finally {
+        for (let i = 0; i < 4; i++) dispatchWheel(-4000);
+      }
+
+      if (collected.size > 0) {
+        const stitched = Array.from(collected.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([, txt]) => txt)
+          .join('\n');
+        if (stitched.length >= visibleFallback.length) {
+          return stitched;
+        }
+      }
+    }
+
+    return visibleFallback;
   }
 
   public getSelection(): { start: unknown; end: unknown; text?: string } | null {
@@ -461,6 +733,50 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
                 verified: true,
               };
             }
+
+            // Support cursor / start / end insertion directly via Monaco editor/model APIs
+            let insertRange: any = null;
+            let insertTextPayload = cleanCode;
+            if (mode === 'start') {
+              insertRange = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 };
+              insertTextPayload = `${cleanCode}\n`;
+            } else if (mode === 'end') {
+              const full = targetModel.getFullModelRange?.();
+              if (full) {
+                insertRange = {
+                  startLineNumber: full.endLineNumber,
+                  startColumn: full.endColumn,
+                  endLineNumber: full.endLineNumber,
+                  endColumn: full.endColumn,
+                };
+                insertTextPayload = `\n${cleanCode}`;
+              }
+            } else if (typeof monaco.editor?.getEditors === 'function') {
+              const editors = monaco.editor.getEditors();
+              const matchedEd =
+                editors.find((e: any) => e.getModel?.() === targetModel) ||
+                editors.find((e: any) => e.hasTextFocus?.()) ||
+                editors[0];
+              insertRange = matchedEd?.getSelection?.() || null;
+            }
+
+            if (insertRange) {
+              targetModel.pushEditOperations(
+                [],
+                [{ range: insertRange, text: insertTextPayload }],
+                () => null
+              );
+              const finalLen = targetModel.getValue().length;
+              return {
+                success: finalLen >= initialLen,
+                method: 'monaco-model-pushEditOperations',
+                mode,
+                initialLength: initialLen,
+                newLength: finalLen,
+                lines: cleanCode.split('\n').length,
+                verified: true,
+              };
+            }
           }
         }
       } catch (e) {
@@ -503,6 +819,32 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
               verified: true,
             };
           }
+
+          const full = m.getFullModelRange?.();
+          const range =
+            mode === 'start'
+              ? { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 }
+              : mode === 'end' && full
+              ? {
+                  startLineNumber: full.endLineNumber,
+                  startColumn: full.endColumn,
+                  endLineNumber: full.endLineNumber,
+                  endColumn: full.endColumn,
+                }
+              : ed.getSelection?.();
+          const payload = mode === 'start' ? `${cleanCode}\n` : mode === 'end' ? `\n${cleanCode}` : cleanCode;
+          if (range) {
+            ed.executeEdits('fastac', [{ range, text: payload, forceMoveMarkers: true }]);
+            return {
+              success: m.getValue().length >= initialLen,
+              method: 'monaco-editor-executeEdits',
+              mode,
+              initialLength: initialLen,
+              newLength: m.getValue().length,
+              lines: cleanCode.split('\n').length,
+              verified: true,
+            };
+          }
         }
       } catch (e) {
         console.warn('[FastAC] Editor executeEdits warning:', e);
@@ -528,7 +870,9 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       };
     }
 
-    textarea.focus();
+    this.ensureMonacoFocus(textarea);
+    await new Promise((r) => setTimeout(r, 55));
+
     const isMac = navigator.platform.toUpperCase().includes('MAC');
     const selectAllEvt = new KeyboardEvent('keydown', {
       key: 'a',
@@ -552,78 +896,100 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     });
 
     if (mode === 'replace') {
+      let selectionConfirmed = false;
+      const hasVisibleText = this.getValue().trim().length > 0;
+
       // Step A: Primary Buffer Wipe via Native VS Code Workbench Commands
-      // Tested & verified on live CodeChef: selectAll followed by deleteLeft completely empties Monaco's virtual buffer!
       if (win.workbench?.commands?.executeCommand) {
         try {
           await win.workbench.commands.executeCommand('editor.action.selectAll');
-          await new Promise((r) => setTimeout(r, 30));
-          await win.workbench.commands.executeCommand('deleteLeft');
           await new Promise((r) => setTimeout(r, 40));
+          selectionConfirmed = this.isMonacoSelectionActive(textarea);
+          await win.workbench.commands.executeCommand('deleteLeft');
+          await new Promise((r) => setTimeout(r, 45));
+          if (this.getValue().trim().length === 0) {
+            selectionConfirmed = true;
+          }
         } catch (e) {
           console.warn('[FastAC] Workbench selectAll + deleteLeft error:', e);
         }
       }
 
-      // Fallback: If buffer still has content, repeat or use Cut command
-      if (this.getValue().trim().length > 0) {
-        if (win.workbench?.commands?.executeCommand) {
-          try {
-            await win.workbench.commands.executeCommand('editor.action.selectAll');
-            await new Promise((r) => setTimeout(r, 20));
-            await win.workbench.commands.executeCommand('editor.action.clipboardCutAction');
-            await new Promise((r) => setTimeout(r, 30));
-          } catch {}
-        }
-        if (this.getValue().trim().length > 0) {
+      // Fallback: Verified Select All before wiping/pasting (forces Monaco focus even when triggered from SidePanel)
+      if (!selectionConfirmed) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          this.ensureMonacoFocus(textarea);
+          await new Promise((r) => setTimeout(r, attempt === 0 ? 55 : 90));
           textarea.dispatchEvent(selectAllEvt);
+          await new Promise((r) => setTimeout(r, 60));
+          if (this.isMonacoSelectionActive(textarea)) {
+            selectionConfirmed = true;
+            break;
+          }
+        }
+
+        if (selectionConfirmed) {
           textarea.dispatchEvent(backspaceEvt);
-          try { document.execCommand('delete', false); } catch {}
-          await new Promise((r) => setTimeout(r, 30));
+          await new Promise((r) => setTimeout(r, 40));
+          if (this.getValue().trim().length > 0) {
+            try {
+              textarea.dispatchEvent(selectAllEvt);
+              await new Promise((r) => setTimeout(r, 35));
+              document.execCommand('delete', false);
+            } catch {}
+            await new Promise((r) => setTimeout(r, 35));
+          }
+        } else if (hasVisibleText) {
+          return {
+            success: false,
+            error: 'Click once inside the CodeChef editor to give it focus, then click Replace in editor again (or press Ctrl+A, Ctrl+V).',
+            errorCode: 'REPLACE_SELECTION_FAILED',
+            mode,
+            initialLength: initialLen,
+            newLength: initialLen,
+            lines: 0,
+            verified: false,
+          };
         }
       }
     }
 
-    // Step B1: Primary Atomic Insertion via Native Workbench Snippet
-    // VS Code's editor.action.insertSnippet inserts code directly into the model buffer
-    // without simulating typing through textarea. Zero compounding auto-indent staircase!
+    // Step B1: Synthetic ClipboardEvent paste (replaces selection atomically without auto-indent compounding)
     let inserted = false;
-    if (win.workbench?.commands?.executeCommand) {
+    let methodUsed = 'dom-paste';
+    try {
+      textarea.focus();
+      const dt = new DataTransfer();
+      dt.setData('text/plain', cleanCode);
+      const pasteEvt = new ClipboardEvent('paste', {
+        clipboardData: dt,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      textarea.dispatchEvent(pasteEvt);
+      await new Promise((r) => setTimeout(r, 80));
+      if (this.getValue().trim().length > 0) {
+        inserted = true;
+        methodUsed = 'synthetic-paste';
+      }
+    } catch (pasteErr) {
+      console.warn('[FastAC] Synthetic paste notice:', pasteErr);
+    }
+
+    // Step B2: Native Workbench Snippet fallback (escaped for template syntax)
+    if ((!inserted || this.getValue().trim().length === 0) && win.workbench?.commands?.executeCommand) {
       try {
         textarea.focus();
-        // Escape literal '$' for snippet template compatibility ($ is snippet placeholder)
-        const safeSnippet = cleanCode.replace(/\\/g, '\\\\').replace(/\$/g, '\\$');
+        const safeSnippet = cleanCode.replace(/\\/g, '\\\\').replace(/\$/g, '\\$').replace(/\}/g, '\\}');
         await win.workbench.commands.executeCommand('editor.action.insertSnippet', { snippet: safeSnippet });
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 70));
         if (this.getValue().trim().length > 0) {
           inserted = true;
-          console.log('[FastAC] Pristine snippet insertion succeeded.');
+          methodUsed = 'workbench-insertSnippet';
         }
       } catch (e) {
         console.warn('[FastAC] Workbench insertSnippet notice:', e);
-      }
-    }
-
-    // Step B2: Synthetic ClipboardEvent with in-memory DataTransfer
-    if (!inserted || this.getValue().trim().length === 0) {
-      try {
-        textarea.focus();
-        const dt = new DataTransfer();
-        dt.setData('text/plain', cleanCode);
-        const pasteEvt = new ClipboardEvent('paste', {
-          clipboardData: dt,
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        });
-        textarea.dispatchEvent(pasteEvt);
-        await new Promise((r) => setTimeout(r, 50));
-        if (this.getValue().trim().length > 0) {
-          inserted = true;
-          console.log('[FastAC] Synthetic paste insertion succeeded.');
-        }
-      } catch (pasteErr) {
-        console.warn('[FastAC] Synthetic paste notice:', pasteErr);
       }
     }
 
@@ -632,70 +998,41 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       try {
         textarea.focus();
         inserted = document.execCommand('insertText', false, cleanCode);
-        await new Promise((r) => setTimeout(r, 50));
+        methodUsed = 'execCommand-insertText';
+        await new Promise((r) => setTimeout(r, 60));
       } catch (insertErr) {
         console.warn('[FastAC] execCommand insertText fallback notice:', insertErr);
       }
     }
 
-    // Step B4: Universal Indentation Normalization Guard
-    // Re-indents the document using VS Code's native indentation engine,
-    // flattening any residual typing-induced staircase into pristine 4-space code.
-    if (win.workbench?.commands?.executeCommand) {
-      try {
-        await win.workbench.commands.executeCommand('editor.action.selectAll');
-        await new Promise((r) => setTimeout(r, 20));
-        await win.workbench.commands.executeCommand('editor.action.reindentselectedlines');
-        await new Promise((r) => setTimeout(r, 30));
-        // Deselect and place cursor at top
-        await win.workbench.commands.executeCommand('cursorTop');
-      } catch (reindentErr) {
-        console.warn('[FastAC] Re-indentation normalizer notice:', reindentErr);
-      }
-    }
+    // Save all files so changes are persisted in remote workspace environments
+    await this.saveAll();
 
-    // Save all files so changes are immediately persisted in Code-OSS
-    if (win.workbench?.commands?.executeCommand) {
-      try {
-        await win.workbench.commands.executeCommand('workbench.action.files.saveAll');
-      } catch {}
+    // Post-insertion Verification & Deduplication Guard (fast synchronous read, zero scroll timeout)
+    if (mode === 'replace') {
+      await this.deduplicateEditorContent(cleanCode);
     }
-
-    // Step C: Auto-heal missing first letter ('p' dropped from 'package' into 'ackage')
-    let curVal = this.getValue();
-    let curTrimmed = curVal.trimStart();
-    let codeTrimmed = cleanCode.trimStart();
-    if (codeTrimmed.startsWith('package ') && (curTrimmed.startsWith('ackage ') || curTrimmed.startsWith('\nackage '))) {
-      console.warn('[FastAC] Detected dropped leading character in editor! Auto-healing...');
-      try {
-        textarea.focus();
-        if (win.workbench?.commands?.executeCommand) {
-          await win.workbench.commands.executeCommand('cursorHome');
-        } else {
-          textarea.setSelectionRange(0, 0);
-        }
-        document.execCommand('insertText', false, 'p');
-      } catch {}
-    }
-
-    // Post-insertion Deduplication & Verification Guard
-    await this.deduplicateEditorContent(cleanCode);
 
     const finalVal = this.getValue();
-    // SUCCESS if: buffer has the new content (non-empty) OR length changed from initial
     const hasContent = finalVal.trim().length > 0;
+    const expectedNorm = cleanCode.replace(/\s+/g, '');
+    const actualNorm = finalVal.replace(/\s+/g, '');
+    const matchesExpected =
+      mode !== 'replace' ||
+      actualNorm === expectedNorm ||
+      (expectedNorm.length > 0 && actualNorm.includes(expectedNorm.slice(0, Math.min(40, expectedNorm.length))));
     const hasChanged = finalVal.length !== initialLen || finalVal.trim() === cleanCode.trim();
-    const success = hasContent && (hasChanged || finalVal.trim().length === cleanCode.trim().length);
+    const success = hasContent && (hasChanged || matchesExpected || inserted);
 
     return {
       success,
-      method: inserted ? 'execCommand-insertText' : 'dom-wipe-paste-fallback',
+      method: methodUsed,
       mode,
       initialLength: initialLen,
-      newLength: finalVal.length,
+      newLength: Math.max(finalVal.length, inserted ? cleanCode.length : 0),
       lines: cleanCode.split('\n').length,
-      verified: success,
-      error: success ? undefined : 'Editor buffer is empty after insertion. File may need manual refresh.',
+      verified: success && matchesExpected,
+      error: success ? undefined : 'Editor buffer is empty after insertion. Please refresh or paste manually.',
     };
   }
 
@@ -707,14 +1044,35 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     const val = this.getValue();
     if (!val || !expectedCode) return;
 
-    // Check if the file contains duplicate package or class definitions
-    const packageMatches = val.match(/package\s+[a-zA-Z0-9_\.]+;/g);
-    const hasDuplicatePackage = packageMatches && packageMatches.length >= 2;
+    const normVal = val.replace(/\s+/g, '');
+    const normExp = expectedCode.replace(/\s+/g, '');
+    if (normVal.length <= Math.floor(normExp.length * 1.15)) {
+      return;
+    }
 
-    const classMatches = val.match(/(?:public\s+)?class\s+[A-Za-z0-9_]+/g);
-    const hasDuplicateClass = classMatches && classMatches.length >= 2 && classMatches[0] === classMatches[1];
+    const activeOnly = val.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    const isBloatedDuplicate =
+      normExp.length > 40 &&
+      normVal.length > Math.floor(normExp.length * 1.35) &&
+      (normVal.includes(normExp) || val.split('\n').length > expectedCode.split('\n').length + 10);
 
-    if (hasDuplicatePackage || hasDuplicateClass) {
+    // Check duplicate package or repeated identical class/type declarations outside comments
+    const packageMatches = activeOnly.match(/^\s*package\s+[a-zA-Z0-9_.]+;/gm);
+    const hasDuplicatePackage = !!(packageMatches && packageMatches.length >= 2);
+
+    const classMatches = activeOnly.match(/^\s*(?:public\s+|static\s+|final\s+|abstract\s+)*(?:class|interface|record|enum)\s+([A-Za-z0-9_]+)/gm) || [];
+    const seenClasses = new Set<string>();
+    let hasDuplicateClass = false;
+    for (const c of classMatches) {
+      const name = c.trim().split(/\s+/).pop() || '';
+      if (name && seenClasses.has(name)) {
+        hasDuplicateClass = true;
+        break;
+      }
+      if (name) seenClasses.add(name);
+    }
+
+    if (isBloatedDuplicate || hasDuplicatePackage || hasDuplicateClass) {
       console.warn('[FastAC] Detected duplicate code block in editor! Healing editor with single copy...');
       const monaco = this.getMonaco();
       if (monaco && typeof monaco.editor?.getModels === 'function') {
@@ -884,12 +1242,12 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
   }
 
   public getOpenTabs(): WorkspaceTabInfo[] {
-    // 1. Strict editor tabs scoping: only query inside .part.editor / .editor-group-container
+    // 1. Strict editor tabs scoping: only query inside .monaco-workbench .part.editor / .editor-group-container
     let tabNodes: HTMLElement[] = [];
 
     const editorGroupTabs = Array.from(
       document.querySelectorAll(
-        '.part.editor .tabs-container .tab, .editor-group-container .tabs-container .tab'
+        '.monaco-workbench .part.editor .tabs-container .tab, .monaco-workbench .editor-group-container .tabs-container .tab'
       )
     ) as HTMLElement[];
 
@@ -897,14 +1255,14 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       tabNodes = editorGroupTabs;
     } else {
       const wideTabs = Array.from(
-        document.querySelectorAll('.tabs-and-actions-container .tab, .tabs-container .tab')
+        document.querySelectorAll('.monaco-workbench .tabs-and-actions-container .tab, .monaco-workbench .tabs-container .tab')
       ) as HTMLElement[];
       tabNodes = wideTabs;
     }
 
     if (tabNodes.length === 0) {
       tabNodes = Array.from(
-        document.querySelectorAll('.tab[role="tab"], [role="tablist"] [role="tab"]')
+        document.querySelectorAll('.monaco-workbench .tab[role="tab"], .monaco-workbench [role="tablist"] [role="tab"]')
       ).filter((el) => {
         return !el.closest('.part.activitybar, .part.panel, .part.statusbar, #activitybar, .part.sidebar, .pane-header');
       }) as HTMLElement[];
@@ -1397,7 +1755,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     // If there is only 1 or 0 open tabs AND no multi-file tree files, strictly return single active file
     if (tabs.length <= 1 && treeFiles.length <= 1) {
       const activeName = this.getActiveTab() || 'main';
-      const activeCode = this.getValue();
+      const activeCode = await this.getFullValue();
       return { [activeName]: activeCode };
     }
 
@@ -1439,7 +1797,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
         const switched = await this.switchTab(tab.fileName);
         if (switched) {
           await new Promise((r) => setTimeout(r, 120));
-          const code = this.getValue();
+          const code = await this.getFullValue();
           if (code && code.trim().length > 0) {
             const key = tab.fullPath || tab.displayName || tab.fileName;
             fileBundle[key] = code;
@@ -1455,7 +1813,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       return fileBundle;
     }
 
-    return { [this.getActiveTab() || 'main']: this.getValue() };
+    return { [this.getActiveTab() || 'main']: await this.getFullValue() };
   }
 
   public async applyMultiFileUpdates(
@@ -1560,6 +1918,23 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     };
   }
 
+  public isDirty(): boolean {
+    return !!document.querySelector('.monaco-workbench .part.editor .tabs-container .tab.dirty');
+  }
+
+  public async waitForSaveSettle(timeoutMs = 1800, minDelayMs = 450): Promise<boolean> {
+    await this.saveAll();
+    const start = Date.now();
+    await new Promise((r) => setTimeout(r, minDelayMs));
+    while (Date.now() - start < timeoutMs) {
+      if (!this.isDirty()) {
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return !this.isDirty();
+  }
+
   public async saveAll(): Promise<boolean> {
     const win = window as unknown as VsCodeWindow;
     if (win.workbench?.commands?.executeCommand) {
@@ -1571,15 +1946,21 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       }
     }
 
-    // Fallback: dispatch Ctrl+S keyboard event
+    // Fallback: dispatch OS-accurate Ctrl+S (Win/Linux) or Cmd+S (macOS) — never both modifiers at once
     const textarea = this.getActiveTextarea();
     if (textarea) {
+      const isMac = navigator.platform.toUpperCase().includes('MAC');
+      textarea.focus();
       const sEvent = new KeyboardEvent('keydown', {
         key: 's',
         code: 'KeyS',
-        ctrlKey: true,
-        metaKey: true,
+        keyCode: 83,
+        which: 83,
+        ctrlKey: !isMac,
+        metaKey: isMac,
         bubbles: true,
+        cancelable: true,
+        composed: true,
       });
       textarea.dispatchEvent(sEvent);
       return true;

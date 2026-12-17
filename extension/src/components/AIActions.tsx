@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Play,
   RefreshCw,
@@ -9,7 +9,7 @@ import {
   CheckCircle2,
   FileCode,
   Trash2,
-  Sparkles,
+  Download,
 } from 'lucide-react';
 import { ProblemContext } from '../types/problem';
 import {
@@ -28,6 +28,17 @@ import { usePersistentDraft } from '../hooks/usePersistentDraft';
 import { useAuth } from '../context/AuthContext';
 import { ClipboardManager } from '../clipboard/clipboard-manager';
 import { StorageService } from '../services/storage';
+import {
+  buildMultiFileDownloadEntries,
+  downloadMultiFileZip,
+} from '../utils/solution-download';
+import {
+  getProblemKey,
+  LAST_SOLUTION_STORAGE_KEY,
+  MULTIFILE_SESSION_STORAGE_KEY,
+  PersistedSolutionSnapshot,
+  SolutionSessionService,
+} from '../services/solution-session';
 
 interface AIActionsProps {
   problemContext: ProblemContext | null;
@@ -35,6 +46,7 @@ interface AIActionsProps {
   onSelectLanguage?: (lang: string) => void;
   providerOverride?: string;
   onNotify: (message: string, isError?: boolean) => void;
+  onOpenSettings?: () => void;
 }
 
 type AITab = 'generate' | 'optimize';
@@ -45,6 +57,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
   onSelectLanguage,
   providerOverride,
   onNotify,
+  onOpenSettings,
 }) => {
   const { user, subscription } = useAuth();
   const userRole = (user?.role || '').toUpperCase();
@@ -58,8 +71,9 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
   const [activeTab, setActiveTab] = useState<AITab>('generate');
 
-  // Loading states
+  // Loading & live phase feedback
   const [loadingGenerate, setLoadingGenerate] = useState(false);
+  const [loadingPhase, setLoadingPhase] = useState<string>('Synthesizing optimal solution');
   const [loadingOptimize, setLoadingOptimize] = useState(false);
 
   // Errors
@@ -76,7 +90,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
       generateAbortRef.current = null;
     }
     setLoadingGenerate(false);
-    onNotify('Generation stopped by user.', false);
+    onNotify('Generation stopped', false);
   };
 
   const handleStopOptimize = () => {
@@ -85,35 +99,43 @@ export const AIActions: React.FC<AIActionsProps> = ({
       optimizeAbortRef.current = null;
     }
     setLoadingOptimize(false);
-    onNotify('Optimization stopped by user.', false);
+    onNotify('Optimization stopped', false);
   };
 
   // Results
   const [solutionResult, setSolutionResult] = useState<SolutionResponseDTO | null>(null);
+  const [activeSolutionFilename, setActiveSolutionFilename] = useState<string | null>(null);
   const [optimizationResult, setOptimizationResult] = useState<OptimizationResponseDTO | null>(null);
 
-  // Persistent drafts for user inputs across popup dismissals (Linear/Raycast UX)
-  const [studentCode, setStudentCode] = usePersistentDraft('student_code_opt', '');
-  const [manualStatement, setManualStatement, clearManualStatement] = usePersistentDraft('manual_problem_stmt', '');
+  // Persistent drafts
+  const [studentCode, setStudentCode, clearStudentCode] = usePersistentDraft('student_code_opt', '');
+  const [manualStatement, setManualStatement, clearManualStatement] = usePersistentDraft(
+    'manual_problem_stmt',
+    ''
+  );
   const [showManualInput, setShowManualInput] = useState<boolean>(false);
 
-  // Multi-File Project Architecture Session State (Practice Section History)
+  // Multi-File Project Architecture Session State
   const [multiFileSession, setMultiFileSession] = useState<any>(null);
   const [regeneratingFile, setRegeneratingFile] = useState<string | null>(null);
+
+  const currentProblemKey = getProblemKey(problemContext);
+  const prevProblemKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     const loadSession = () => {
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['fastac_multifile_session_v1'], (st) => {
-          setMultiFileSession(st?.fastac_multifile_session_v1 || null);
+        chrome.storage.local.get([MULTIFILE_SESSION_STORAGE_KEY], (st) => {
+          setMultiFileSession(st?.[MULTIFILE_SESSION_STORAGE_KEY] || null);
         });
       }
     };
     loadSession();
 
     const storageListener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
-      if (areaName === 'local' && changes['fastac_multifile_session_v1']) {
-        setMultiFileSession(changes['fastac_multifile_session_v1'].newValue || null);
+      if (areaName !== 'local') return;
+      if (changes[MULTIFILE_SESSION_STORAGE_KEY]) {
+        setMultiFileSession(changes[MULTIFILE_SESSION_STORAGE_KEY].newValue || null);
       }
     };
     chrome.storage?.onChanged?.addListener(storageListener);
@@ -122,33 +144,130 @@ export const AIActions: React.FC<AIActionsProps> = ({
     };
   }, []);
 
-  // Reactive Memory Context Eviction: Automatically flush cached session when problem statement changes
+  // Reactive state reset + cross-context snapshot hydration on problem change
+  useEffect(() => {
+    if (
+      prevProblemKeyRef.current !== null &&
+      currentProblemKey !== prevProblemKeyRef.current
+    ) {
+      if (generateAbortRef.current) {
+        generateAbortRef.current.abort();
+        generateAbortRef.current = null;
+      }
+      if (optimizeAbortRef.current) {
+        optimizeAbortRef.current.abort();
+        optimizeAbortRef.current = null;
+      }
+      setLoadingGenerate(false);
+      setLoadingOptimize(false);
+      setSolutionResult(null);
+      setActiveSolutionFilename(null);
+      setOptimizationResult(null);
+      setErrorGenerate(null);
+      setErrorOptimize(null);
+      clearStudentCode();
+      clearManualStatement();
+      setShowManualInput(false);
+    }
+    prevProblemKeyRef.current = currentProblemKey;
+
+    if (!currentProblemKey) return;
+
+    SolutionSessionService.loadSnapshotForProblem(problemContext).then((snap) => {
+      if (snap && snap.problemKey === currentProblemKey && snap.solution?.code) {
+        setSolutionResult(snap.solution);
+        setActiveSolutionFilename(snap.targetFilename || problemContext?.activeFileName || null);
+        setErrorGenerate(null);
+      }
+    });
+
+    if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) return;
+    const snapListener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+      if (areaName !== 'local' || !changes[LAST_SOLUTION_STORAGE_KEY]) return;
+      const snap = changes[LAST_SOLUTION_STORAGE_KEY].newValue as PersistedSolutionSnapshot | undefined;
+      if (!snap) {
+        setSolutionResult(null);
+        setActiveSolutionFilename(null);
+        return;
+      }
+      if (snap.problemKey === currentProblemKey && snap.solution?.code) {
+        setSolutionResult(snap.solution);
+        setActiveSolutionFilename(snap.targetFilename || problemContext?.activeFileName || null);
+        setErrorGenerate(null);
+      }
+    };
+    chrome.storage.onChanged.addListener(snapListener);
+    return () => {
+      chrome.storage.onChanged.removeListener(snapListener);
+    };
+  }, [currentProblemKey, problemContext, clearStudentCode, clearManualStatement]);
+
+  // Reactive Memory Context Eviction when problem changes
   useEffect(() => {
     const currentTitle = (problemContext?.problemTitle || problemContext?.problemCode || '').trim();
-    if (multiFileSession && currentTitle && multiFileSession.problem_title) {
-      const sessTitle = (multiFileSession.problem_title || '').trim();
-      if (sessTitle !== currentTitle) {
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.remove(['fastac_multifile_session_v1'], () => {
-            setMultiFileSession(null);
-          });
-          ProjectService.clearEphemeralContext();
-        }
+    const mismatchByKey =
+      Boolean(multiFileSession?.problem_key && currentProblemKey && multiFileSession.problem_key !== currentProblemKey);
+    const mismatchByTitle =
+      Boolean(multiFileSession && currentTitle && multiFileSession.problem_title && multiFileSession.problem_title.trim() !== currentTitle);
+    if (mismatchByKey || mismatchByTitle) {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.remove([MULTIFILE_SESSION_STORAGE_KEY], () => {
+          setMultiFileSession(null);
+        });
+        ProjectService.clearEphemeralContext();
       }
     }
-  }, [problemContext?.problemTitle, problemContext?.problemCode, multiFileSession]);
+  }, [currentProblemKey, problemContext?.problemTitle, problemContext?.problemCode, multiFileSession]);
 
   const handleClearSession = () => {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.remove(['fastac_multifile_session_v1'], () => {
         setMultiFileSession(null);
-        onNotify('Multi-file project session cleared.', false);
+        setActiveSolutionFilename(null);
+        onNotify('Multi-file session cleared', false);
       });
       ProjectService.clearEphemeralContext();
     }
   };
 
-  const lookupFileContent = (fileMap: Record<string, string> | undefined, targetFilename: string): string => {
+  const multiFileDownloadEntries = useMemo(
+    () => buildMultiFileDownloadEntries(multiFileSession, solutionResult?.workspace_files),
+    [multiFileSession, solutionResult?.workspace_files]
+  );
+
+  const isMultiFileProblem = Boolean(
+    (Array.isArray(multiFileSession?.files) && multiFileSession.files.length >= 2) ||
+      (Array.isArray(solutionResult?.workspace_files) && solutionResult.workspace_files.length >= 2)
+  );
+
+  const completedMultiCount = Array.isArray(multiFileSession?.files)
+    ? multiFileSession.files.filter((f: any) => Boolean(f?.code && String(f.code).trim())).length
+    : 0;
+
+  const handleDownloadMultiFileZip = () => {
+    if (multiFileDownloadEntries.length === 0) {
+      onNotify('Generate at least one file before downloading ZIP', true);
+      return;
+    }
+    try {
+      const result = downloadMultiFileZip({
+        files: multiFileDownloadEntries,
+        problemName:
+          multiFileSession?.problem_title ||
+          problemContext?.problemCode ||
+          problemContext?.problemTitle ||
+          'fastac-project',
+      });
+      onNotify(`Downloaded ${result.filename} (${result.fileCount} files)`);
+    } catch (err: any) {
+      onNotify(err?.message || 'Failed to create ZIP archive', true);
+    }
+  };
+
+  const lookupFileContent = (
+    fileMap: Record<string, string> | undefined,
+    targetFilename: string
+  ): string => {
     if (!fileMap || !targetFilename) return '';
     if (fileMap[targetFilename]) return fileMap[targetFilename];
 
@@ -158,7 +277,11 @@ export const AIActions: React.FC<AIActionsProps> = ({
     for (const [key, content] of Object.entries(fileMap)) {
       const keyClean = key.toLowerCase().replace(/^[\\\/]+/, '');
       const keyBase = keyClean.split('/').pop()?.split('\\').pop() || keyClean;
-      if (keyBase === targetBase || keyClean.endsWith('/' + targetBase) || keyClean.endsWith('\\' + targetBase)) {
+      if (
+        keyBase === targetBase ||
+        keyClean.endsWith('/' + targetBase) ||
+        keyClean.endsWith('\\' + targetBase)
+      ) {
         return content;
       }
     }
@@ -169,7 +292,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
     const baseName = filename.split('/').pop() || filename;
     const targetFileObj = multiFileSession?.files?.find((f: any) => f.filename === filename);
 
-    // Update Solution Preview immediately
+    setActiveSolutionFilename(filename);
     setSolutionResult({
       success: true,
       problem_summary: `Multi-File Architecture: ${baseName}`,
@@ -195,7 +318,6 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
     try {
       if (hasOneClick) {
-        // Switch tab first and verify active tab
         await ExtensionMessagingService.switchTab(filename);
         await new Promise((r) => setTimeout(r, 150));
 
@@ -205,18 +327,18 @@ export const AIActions: React.FC<AIActionsProps> = ({
           targetFile: filename,
         });
         if (res?.success) {
-          onNotify(`✓ Replaced ${baseName} in active editor`, false);
+          onNotify(`Replaced ${baseName} in editor`, false);
         } else {
           await ClipboardManager.copyCode(code);
-          onNotify(`Copied ${baseName} to clipboard! Paste into editor (Ctrl+V)`, false);
+          onNotify(`Copied ${baseName} to clipboard (Ctrl+V)`, false);
         }
       } else {
         await ClipboardManager.copyCode(code);
-        onNotify(`✓ Copied ${baseName} to clipboard! Paste into ${baseName} (Ctrl+V)`, false);
+        onNotify(`Copied ${baseName} to clipboard (Ctrl+V)`, false);
       }
     } catch {
       await ClipboardManager.copyCode(code);
-      onNotify(`Copied ${baseName} to clipboard! Paste into editor (Ctrl+V)`, false);
+      onNotify(`Copied ${baseName} to clipboard (Ctrl+V)`, false);
     }
   };
 
@@ -238,9 +360,14 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
       const settings = await StorageService.getSettings();
       const isManaged = settings.aiMode === 'managed';
-      const activeProvider = isManaged ? undefined : (providerOverride || settings.activeProvider || 'openrouter');
-      const activeModel = isManaged ? undefined : (settings.selectedModel || 'cohere/north-mini-code:free');
-      const apiKey = settings.aiMode === 'byok' && activeProvider ? (settings.byokVault?.[activeProvider.toLowerCase()] || undefined) : undefined;
+      const activeProvider = isManaged
+        ? undefined
+        : providerOverride || settings.activeProvider || 'openrouter';
+      const activeModel = isManaged ? undefined : settings.selectedModel || 'openrouter/free';
+      const apiKey =
+        settings.aiMode === 'byok' && activeProvider
+          ? settings.byokVault?.[activeProvider.toLowerCase()] || undefined
+          : undefined;
 
       const targetFileObj = multiFileSession.files?.find((f: any) => f.filename === filename);
       const initialCode =
@@ -253,7 +380,8 @@ export const AIActions: React.FC<AIActionsProps> = ({
         filename,
         file_content: initialCode,
         problem_title: multiFileSession.problem_title || problemContext?.problemTitle || 'Task',
-        problem_statement: multiFileSession.problem_statement || problemContext?.problemStatement || '',
+        problem_statement:
+          multiFileSession.problem_statement || problemContext?.problemStatement || '',
         selected_language: multiFileSession.selected_language || selectedLanguage || 'java',
         completed_files_context: completedFilesContext,
       };
@@ -292,7 +420,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
         chrome.storage.local.set({ fastac_multifile_session_v1: updated });
         setMultiFileSession(updated);
 
-        // Update Solution Preview as well
+        setActiveSolutionFilename(filename);
         setSolutionResult({
           success: true,
           problem_summary: `Multi-File Architecture: ${baseName}`,
@@ -322,10 +450,10 @@ export const AIActions: React.FC<AIActionsProps> = ({
             mode: 'replace',
             targetFile: filename,
           });
-          onNotify(`✓ ${baseName} regenerated and synced to editor!`, false);
+          onNotify(`${baseName} regenerated & synced to editor`, false);
         } else {
           await ClipboardManager.copyCode(newCode);
-          onNotify(`✓ ${baseName} regenerated! Copied to clipboard — paste into editor (Ctrl+V)`, false);
+          onNotify(`${baseName} regenerated & copied to clipboard`, false);
         }
       } else {
         throw new Error(res?.error || 'Failed to regenerate code');
@@ -337,9 +465,6 @@ export const AIActions: React.FC<AIActionsProps> = ({
     }
   };
 
-  /**
-   * Helper to normalize problem into ProblemRequestDTO
-   */
   const buildProblemRequest = (starterCode?: string): ProblemRequestDTO => {
     const rawStatement =
       manualStatement.trim() ||
@@ -356,27 +481,24 @@ export const AIActions: React.FC<AIActionsProps> = ({
       constraints: problemContext?.constraints,
       examples: problemContext?.sampleCases || [],
       selected_language: normalizeLanguage(selectedLanguage),
+      target_filename: problemContext?.activeFileName,
+      language_dialect: problemContext?.languageDialect,
       starter_code: starterCode,
       platform: problemContext?.platform?.toLowerCase() || 'codechef',
       problem_url: problemContext?.url,
     };
   };
 
-  /**
-   * 1. Generate Solution Action (Single Active File Focus with Project Memory Context)
-   * Solves ONLY the currently active open file while retaining full workspace memory of other files.
-   * Full multi-file autonomous runs are reserved for 1-Click Auto Solve / Assistant.
-   */
   const handleGenerate = async () => {
     if (loadingGenerate) return;
     const abortCtrl = new AbortController();
     generateAbortRef.current = abortCtrl;
     setLoadingGenerate(true);
+    setLoadingPhase('Reading active editor context');
     setErrorGenerate(null);
     setActiveTab('generate');
 
     try {
-      // 1. Fetch current open editor code and active tab name
       let starterCode: string | undefined = undefined;
       let activeFileName: string | null = null;
       try {
@@ -387,7 +509,9 @@ export const AIActions: React.FC<AIActionsProps> = ({
         }
       } catch {}
 
-      // 2. Harvest project workspace files into memory context (prevents contract drift)
+      if (abortCtrl.signal.aborted) return;
+      setLoadingPhase('Inspecting project workspace');
+
       let workspaceFiles: Record<string, string> | undefined = undefined;
       try {
         const harvestRes = await ExtensionMessagingService.harvestWorkspace();
@@ -396,7 +520,8 @@ export const AIActions: React.FC<AIActionsProps> = ({
         }
       } catch {}
 
-      // 3. Build focused problem request for the active file
+      if (abortCtrl.signal.aborted) return;
+
       const rawStatement =
         manualStatement.trim() ||
         problemContext?.problemStatement ||
@@ -410,34 +535,55 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
       const titleWithFile = activeFileName
         ? `${problemContext?.problemTitle || 'Task'} — ${activeFileName}`
-        : (problemContext?.problemTitle || problemContext?.problemCode || 'CodeChef Problem');
+        : problemContext?.problemTitle || problemContext?.problemCode || 'CodeChef Problem';
 
-      // Auto-detect active file language if it differs from current selector
       let targetLang = selectedLanguage;
-      if (activeFileName?.endsWith('.java') || /package\s+[a-zA-Z0-9_\.]+;|import\s+java\./.test(starterCode || '')) {
+      const lowerTab = (activeFileName || '').toLowerCase();
+      if (lowerTab.endsWith('.java') || /package\s+[a-zA-Z0-9_\.]+;|import\s+java\./.test(starterCode || '')) {
         targetLang = 'Java';
-      } else if (activeFileName?.endsWith('.py')) {
+      } else if (lowerTab.endsWith('.py')) {
         targetLang = 'Python3';
-      } else if (activeFileName?.endsWith('.cpp') || activeFileName?.endsWith('.cc')) {
+      } else if (lowerTab.endsWith('.tsx') || lowerTab.endsWith('.ts')) {
+        targetLang = 'TypeScript';
+      } else if (lowerTab.endsWith('.jsx') || lowerTab.endsWith('.js') || lowerTab.endsWith('.mjs') || lowerTab.endsWith('.cjs')) {
+        targetLang = 'JavaScript';
+      } else if (lowerTab.endsWith('.sql')) {
+        targetLang = 'SQL';
+      } else if (lowerTab.endsWith('.html') || lowerTab.endsWith('.htm')) {
+        targetLang = 'HTML';
+      } else if (lowerTab.endsWith('.css') || lowerTab.endsWith('.scss')) {
+        targetLang = 'CSS';
+      } else if (lowerTab.endsWith('.go')) {
+        targetLang = 'Go';
+      } else if (lowerTab.endsWith('.cpp') || lowerTab.endsWith('.cc') || lowerTab.endsWith('.cxx')) {
         targetLang = 'C++';
+      } else if (lowerTab.endsWith('.c')) {
+        targetLang = 'C';
       }
       if (onSelectLanguage && targetLang !== selectedLanguage) {
         onSelectLanguage(targetLang);
       }
 
-      // Check if this is a Multi-File Project (>= 2 files harvested)
       if (workspaceFiles && Object.keys(workspaceFiles).length >= 2) {
         const settings = await StorageService.getSettings();
         const baseUrl = settings.backendUrl;
         const isManaged = settings.aiMode === 'managed';
-        const activeProvider = isManaged ? undefined : (providerOverride || settings.activeProvider || 'openrouter');
-        const activeModel = isManaged ? undefined : (settings.selectedModel || 'cohere/north-mini-code:free');
-        const apiKey = settings.aiMode === 'byok' && activeProvider ? (settings.byokVault?.[activeProvider.toLowerCase()] || undefined) : undefined;
+        const activeProvider = isManaged
+          ? undefined
+          : providerOverride || settings.activeProvider || 'openrouter';
+        const activeModel = isManaged ? undefined : settings.selectedModel || 'openrouter/free';
+        const apiKey =
+          settings.aiMode === 'byok' && activeProvider
+            ? settings.byokVault?.[activeProvider.toLowerCase()] || undefined
+            : undefined;
 
         let session = multiFileSession;
-        const currentTitle = (problemContext?.problemTitle || problemContext?.problemCode || 'Task').trim();
+        const currentTitle = (
+          problemContext?.problemTitle ||
+          problemContext?.problemCode ||
+          'Task'
+        ).trim();
 
-        // Check if there are newly harvested workspace files not yet represented in the active session
         const sessionFileNames = new Set(
           (session?.files || []).map((f: any) =>
             (f.filename || '').split('/').pop()?.split('\\').pop()?.trim().toLowerCase()
@@ -456,13 +602,11 @@ export const AIActions: React.FC<AIActionsProps> = ({
           session.files.length === 0 ||
           hasNewHarvestedFiles;
 
-        // Step A: Initialize blueprint & multi-file card if not created or if new workspace files discovered
         if (shouldReArchitect) {
-          onNotify(
+          setLoadingPhase(
             hasNewHarvestedFiles
-              ? 'Discovered newly opened project files — updating architectural blueprint...'
-              : 'Architecting multi-file project blueprint...',
-            false
+              ? 'Updating project blueprint'
+              : 'Architecting multi-file blueprint'
           );
           const blueprintRes: any = await new Promise((resolve) => {
             chrome.runtime.sendMessage(
@@ -485,20 +629,24 @@ export const AIActions: React.FC<AIActionsProps> = ({
           });
 
           if (blueprintRes?.success && blueprintRes.data?.execution_plan) {
-            const actionable = blueprintRes.data.execution_plan.filter((s: any) => s.action === 'MODIFY');
-            // Natural Tab-Order: Prioritize active tab if focused
+            const actionable = blueprintRes.data.execution_plan.filter(
+              (s: any) => s.action === 'MODIFY'
+            );
             if (activeFileName) {
               const activeLower = activeFileName.toLowerCase();
               actionable.sort((a: any, b: any) => {
-                const aMatch = activeLower.includes(a.filename.toLowerCase()) || a.filename.toLowerCase().includes(activeLower);
-                const bMatch = activeLower.includes(b.filename.toLowerCase()) || b.filename.toLowerCase().includes(activeLower);
+                const aMatch =
+                  activeLower.includes(a.filename.toLowerCase()) ||
+                  a.filename.toLowerCase().includes(activeLower);
+                const bMatch =
+                  activeLower.includes(b.filename.toLowerCase()) ||
+                  b.filename.toLowerCase().includes(activeLower);
                 if (aMatch && !bMatch) return -1;
                 if (!aMatch && bMatch) return 1;
                 return 0;
               });
             }
 
-            // Retain any completed file solutions already generated in this session
             const previousCompleted = new Map<string, { code: string; status: string }>();
             if (session && Array.isArray(session.files)) {
               for (const pf of session.files) {
@@ -511,6 +659,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
             session = {
               project_id: blueprintRes.data.project_id || 'proj_session',
+              problem_key: currentProblemKey,
               problem_title: currentTitle,
               problem_statement: rawStatement,
               selected_language: normalizeLanguage(targetLang),
@@ -536,45 +685,38 @@ export const AIActions: React.FC<AIActionsProps> = ({
           }
         }
 
-        // Step B: Pick target file to solve (prioritize active tab if pending, or first pending step, or active tab to re-solve)
         let targetFile = '';
         if (session && Array.isArray(session.files)) {
-          // If active tab matches a pending file, prioritize solving that file first
           if (activeFileName) {
             const activeLower = activeFileName.toLowerCase();
-            const matched = session.files.find((f: any) =>
-              activeLower.includes(f.filename.toLowerCase()) || f.filename.toLowerCase().includes(activeLower)
+            const matched = session.files.find(
+              (f: any) =>
+                activeLower.includes(f.filename.toLowerCase()) ||
+                f.filename.toLowerCase().includes(activeLower)
             );
             if (matched && matched.status !== 'completed') {
               targetFile = matched.filename;
             }
           }
-          // Otherwise find the first pending file in the project
           if (!targetFile) {
             const firstPending = session.files.find((f: any) => f.status !== 'completed');
-            if (firstPending) {
-              targetFile = firstPending.filename;
-            }
+            if (firstPending) targetFile = firstPending.filename;
           }
-          // If all files are completed, but user clicked Generate while focused on a file, re-solve that file
           if (!targetFile && activeFileName) {
             const activeLower = activeFileName.toLowerCase();
-            const matched = session.files.find((f: any) =>
-              activeLower.includes(f.filename.toLowerCase()) || f.filename.toLowerCase().includes(activeLower)
+            const matched = session.files.find(
+              (f: any) =>
+                activeLower.includes(f.filename.toLowerCase()) ||
+                f.filename.toLowerCase().includes(activeLower)
             );
-            if (matched) {
-              targetFile = matched.filename;
-            }
+            if (matched) targetFile = matched.filename;
           }
-          // Fallback to first file
-          if (!targetFile) {
-            targetFile = session.files[0]?.filename || '';
-          }
+          if (!targetFile) targetFile = session.files[0]?.filename || '';
         }
 
         if (targetFile && session) {
           const baseName = targetFile.split('/').pop() || targetFile;
-          onNotify(`Solving ${baseName}...`, false);
+          setLoadingPhase(`Synthesizing ${baseName}`);
 
           const completedFilesContext: Record<string, string> = {};
           for (const f of session.files) {
@@ -588,7 +730,9 @@ export const AIActions: React.FC<AIActionsProps> = ({
             targetFileObj?.initial_code ||
             lookupFileContent(session.initial_files, targetFile) ||
             lookupFileContent(workspaceFiles, targetFile) ||
-            (activeFileName && activeFileName.toLowerCase().includes(baseName.toLowerCase()) ? (starterCode || '') : '') ||
+            (activeFileName && activeFileName.toLowerCase().includes(baseName.toLowerCase())
+              ? starterCode || ''
+              : '') ||
             '';
 
           const completeRes: any = await new Promise((resolve) => {
@@ -627,8 +771,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
             chrome.storage.local.set({ fastac_multifile_session_v1: updated });
             setMultiFileSession(updated);
 
-            // Display in Solution Preview below
-            setSolutionResult({
+            const multiStepSolution: SolutionResponseDTO = {
               success: true,
               problem_summary: `Multi-File Architecture: ${baseName}`,
               approach: {
@@ -649,10 +792,23 @@ export const AIActions: React.FC<AIActionsProps> = ({
               warnings: [],
               provider: activeProvider || 'managed',
               model: activeModel || 'default',
-            });
+            };
+            setActiveSolutionFilename(targetFile);
+            setSolutionResult(multiStepSolution);
+            if (currentProblemKey) {
+              await SolutionSessionService.saveSnapshot({
+                problemKey: currentProblemKey,
+                problemCode: problemContext?.problemCode,
+                problemTitle: problemContext?.problemTitle,
+                targetFilename: targetFile,
+                source: 'practice',
+                solution: multiStepSolution,
+                timestamp: Date.now(),
+              });
+            }
 
-            // Action: Auto-insert if Paid (Core / AutoPilot), or copy to clipboard if Free
             if (hasOneClick) {
+              setLoadingPhase(`Replacing ${baseName} in editor`);
               await ExtensionMessagingService.switchTab(targetFile);
               await new Promise((r) => setTimeout(r, 150));
               await ExtensionMessagingService.insertCode({
@@ -660,15 +816,19 @@ export const AIActions: React.FC<AIActionsProps> = ({
                 mode: 'replace',
                 targetFile,
               });
-              onNotify(`✓ Solved and replaced ${baseName} in editor!`, false);
+              onNotify(`Solved and replaced ${baseName} in editor`, false);
             } else {
               await ClipboardManager.copyCode(newCode);
-              onNotify(`✓ Solved ${baseName}! Copied to clipboard — paste into editor (Ctrl+V)`, false);
+              onNotify(`Solved ${baseName} and copied to clipboard`, false);
             }
             return;
           }
         }
       }
+
+      setLoadingPhase(
+        activeFileName ? `Synthesizing ${activeFileName}` : `Synthesizing ${targetLang} solution`
+      );
 
       const req: ProblemRequestDTO = {
         title: titleWithFile,
@@ -678,6 +838,8 @@ export const AIActions: React.FC<AIActionsProps> = ({
         constraints: problemContext?.constraints,
         examples: problemContext?.sampleCases || [],
         selected_language: normalizeLanguage(targetLang),
+        target_filename: activeFileName || problemContext?.activeFileName,
+        language_dialect: problemContext?.languageDialect,
         starter_code: starterCode,
         workspace_files: workspaceFiles,
         platform: problemContext?.platform?.toLowerCase() || 'codechef',
@@ -685,9 +847,24 @@ export const AIActions: React.FC<AIActionsProps> = ({
       };
 
       const res = await SolutionService.generate(req, providerOverride, abortCtrl.signal);
+      if (abortCtrl.signal.aborted) return;
+      const resolvedFile = activeFileName || problemContext?.activeFileName || null;
+      setActiveSolutionFilename(resolvedFile);
       setSolutionResult(res);
+      if (currentProblemKey && res?.code) {
+        await SolutionSessionService.saveSnapshot({
+          problemKey: currentProblemKey,
+          problemCode: problemContext?.problemCode,
+          problemTitle: problemContext?.problemTitle,
+          targetFilename: resolvedFile,
+          source: 'practice',
+          solution: res,
+          timestamp: Date.now(),
+        });
+      }
 
       if (hasOneClick && res.code) {
+        setLoadingPhase('Inserting into editor');
         await ExtensionMessagingService.insertCode({
           code: res.code,
           mode: 'replace',
@@ -695,8 +872,8 @@ export const AIActions: React.FC<AIActionsProps> = ({
         });
         onNotify(
           activeFileName
-            ? `✓ Optimal solution generated & replaced in ${activeFileName}!`
-            : `✓ Optimal ${selectedLanguage} solution generated & replaced in editor!`
+            ? `Solution generated & replaced in ${activeFileName}`
+            : `Optimal ${targetLang} solution inserted in editor`
         );
       } else {
         if (res.code) {
@@ -704,8 +881,8 @@ export const AIActions: React.FC<AIActionsProps> = ({
         }
         onNotify(
           activeFileName
-            ? `✓ Optimal solution generated for ${activeFileName}! Copied to clipboard (Ctrl+V)`
-            : `✓ Optimal ${selectedLanguage} solution generated! Copied to clipboard (Ctrl+V)`
+            ? `Solution ready for ${activeFileName} — copied to clipboard`
+            : `Optimal ${targetLang} solution copied to clipboard`
         );
       }
     } catch (err: any) {
@@ -721,27 +898,24 @@ export const AIActions: React.FC<AIActionsProps> = ({
     }
   };
 
-  /**
-   * 2. Fetch Code from Ace Editor & Optimize
-   */
   const handleFetchFromEditor = async () => {
     try {
       const res = await ExtensionMessagingService.getEditorCode();
       if (res.success && res.data?.code) {
         setStudentCode(res.data.code);
-        onNotify(`✓ Extracted ${res.data.lineCount} lines from CodeChef editor.`);
+        onNotify(`Extracted ${res.data.lineCount} lines from editor`);
       } else {
-        onNotify('Could not read editor code. You can paste code directly.', true);
+        onNotify('Could not read editor code — paste manually', true);
       }
     } catch {
-      onNotify('Editor read error. Paste code manually.', true);
+      onNotify('Editor unavailable — paste code manually', true);
     }
   };
 
   const handleOptimize = async () => {
     if (loadingOptimize) return;
     if (!studentCode.trim()) {
-      onNotify('Please enter or fetch student code first.', true);
+      onNotify('Enter or fetch code first', true);
       return;
     }
 
@@ -763,7 +937,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
         abortCtrl.signal
       );
       setOptimizationResult(res);
-      onNotify('✓ Code refactored and optimized!');
+      onNotify('Code refactored & optimized');
     } catch (err: any) {
       if (err?.name === 'AbortError' || err?.message?.includes('aborted')) {
         return;
@@ -777,28 +951,64 @@ export const AIActions: React.FC<AIActionsProps> = ({
     }
   };
 
+  const handlePreviewCodeChange = (nextCode: string) => {
+    setSolutionResult((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, code: nextCode };
+      if (currentProblemKey) {
+        SolutionSessionService.saveSnapshot({
+          problemKey: currentProblemKey,
+          problemCode: problemContext?.problemCode,
+          problemTitle: problemContext?.problemTitle,
+          targetFilename: activeSolutionFilename || problemContext?.activeFileName || null,
+          source: 'practice',
+          solution: updated,
+          timestamp: Date.now(),
+        });
+      }
+      return updated;
+    });
+
+    if (activeSolutionFilename && multiFileSession && Array.isArray(multiFileSession.files)) {
+      const updatedSession = {
+        ...multiFileSession,
+        files: multiFileSession.files.map((f: any) =>
+          f.filename === activeSolutionFilename ? { ...f, code: nextCode, status: 'completed' } : f
+        ),
+      };
+      setMultiFileSession(updatedSession);
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        chrome.storage.local.set({ [MULTIFILE_SESSION_STORAGE_KEY]: updatedSession });
+      }
+    }
+  };
+
   return (
     <div className="flex flex-col gap-2.5">
-      {/* Segmented Mode Selector */}
-      <div className="flex items-center p-0.5 bg-slate-900 border border-slate-800 rounded-lg text-xs">
+      {/* Apple Segmented Mode Toggle */}
+      <div role="tablist" aria-label="Practice mode" className="fa-segment-track flex items-center text-[11.5px]">
         <button
+          role="tab"
+          aria-selected={activeTab === 'generate'}
           onClick={() => setActiveTab('generate')}
-          className={`flex-1 py-1.5 px-3 rounded-md font-medium text-xs transition-colors cursor-pointer text-center ${
+          className={`fa-segment-pill flex-1 py-1.5 px-3 font-medium cursor-pointer text-center ${
             activeTab === 'generate'
-              ? 'bg-slate-800 text-white'
+              ? 'fa-segment-pill-active font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           Generate solution
         </button>
         <button
+          role="tab"
+          aria-selected={activeTab === 'optimize'}
           onClick={() => {
             setActiveTab('optimize');
             if (!studentCode) handleFetchFromEditor();
           }}
-          className={`flex-1 py-1.5 px-3 rounded-md font-medium text-xs transition-colors cursor-pointer text-center ${
+          className={`fa-segment-pill flex-1 py-1.5 px-3 font-medium cursor-pointer text-center ${
             activeTab === 'optimize'
-              ? 'bg-slate-800 text-white'
+              ? 'fa-segment-pill-active font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -809,25 +1019,30 @@ export const AIActions: React.FC<AIActionsProps> = ({
       {/* Mode 1: Solution Synthesis */}
       {activeTab === 'generate' && (
         <div className="flex flex-col gap-2.5 animate-fade-in">
-          {/* Action Toolbar: Unified Target Language & Statement Control */}
-          <div className="flex items-center justify-between text-xs px-1">
+          {/* Unified Target Language & Manual Statement Bar */}
+          <div className="flex items-center justify-between text-xs px-0.5">
             <div className="flex items-center gap-1.5">
               <Terminal className="w-3.5 h-3.5 text-indigo-400" />
-              <span className="text-[11px] font-semibold text-slate-300">Target:</span>
+              <span className="text-[11px] font-medium text-slate-400">Language</span>
               {onSelectLanguage ? (
                 <select
+                  aria-label="Target programming language"
                   value={selectedLanguage}
                   onChange={(e) => onSelectLanguage(e.target.value)}
-                  className="bg-slate-800 border border-slate-700 text-indigo-300 text-[11px] font-bold rounded-md px-2 py-0.5 outline-none focus:border-indigo-500 cursor-pointer"
+                  className="fa-input text-indigo-300 text-[11px] font-semibold px-2 py-0.5 cursor-pointer"
                 >
                   {SUPPORTED_LANGUAGES.map((l) => (
-                    <option key={l.id} value={l.label}>
+                    <option
+                      key={l.id}
+                      value={l.label}
+                      style={{ backgroundColor: 'var(--fa-surface)', color: 'var(--fa-text)' }}
+                    >
                       {l.label}
                     </option>
                   ))}
                 </select>
               ) : (
-                <span className="text-[11px] font-mono font-bold text-indigo-300 px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700">
+                <span className="text-[11px] font-mono font-semibold text-indigo-300 px-2 py-0.5 fa-well">
                   {selectedLanguage}
                 </span>
               )}
@@ -835,192 +1050,207 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
             <button
               onClick={() => setShowManualInput(!showManualInput)}
-              className="text-[10px] text-slate-400 hover:text-indigo-300 font-normal flex items-center gap-1 transition-colors cursor-pointer"
+              className="fa-icon-btn px-2 py-1 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
             >
               <FileText className="w-3 h-3" />
-              <span>{showManualInput ? 'Hide Statement' : 'Edit Statement'}</span>
+              <span>{showManualInput ? 'Hide statement' : 'Edit statement'}</span>
             </button>
           </div>
 
-          {/* Manual Statement Drawer with Persistent Session Draft */}
+          {/* Manual Statement Drawer */}
           {showManualInput && (
-            <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col gap-2 text-xs animate-fade-in">
-              <div className="flex items-center justify-between text-slate-300 font-medium">
-                <span>Problem Statement Text:</span>
-                <span className="text-[10px] text-slate-500">
-                  {problemContext?.extractionSuccess ? 'Auto-Extracted from CodeChef' : 'Manual / Draft Entry'}
+            <div className="fa-card p-3 flex flex-col gap-2 text-xs animate-fade-in">
+              <div className="flex items-center justify-between text-slate-200 font-medium text-[11px]">
+                <span>Problem Statement</span>
+                <span className="text-[10px] text-slate-400">
+                  {problemContext?.extractionSuccess ? 'Auto-extracted' : 'Manual draft'}
                 </span>
               </div>
               <textarea
                 value={manualStatement || problemContext?.problemStatement || ''}
                 onChange={(e) => setManualStatement(e.target.value)}
-                placeholder="Paste or edit problem statement..."
-                className="w-full h-24 bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-[11px] text-slate-300 outline-none focus:border-indigo-500 resize-y"
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !loadingGenerate) {
+                    e.preventDefault();
+                    handleGenerate();
+                  }
+                }}
+                placeholder="Paste or refine problem statement (⌘/Ctrl+Enter to generate)..."
+                className="fa-input w-full h-24 p-2.5 font-mono text-[11px] leading-relaxed resize-y"
               />
-              <div className="flex items-center justify-between text-[10px] text-slate-500">
-                <span>Constraints: {problemContext?.constraints ? 'Detected' : 'None specified'}</span>
+              <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                <span>Constraints: {problemContext?.constraints ? 'Detected' : 'None'}</span>
                 <button
                   onClick={() => {
                     clearManualStatement();
                     setShowManualInput(false);
                   }}
-                  className="text-slate-400 hover:text-white"
+                  className="hover:text-slate-200 transition-colors cursor-pointer"
                 >
-                  Reset to Extracted
+                  Reset to detected
                 </button>
               </div>
             </div>
           )}
 
-          {/* Multi-File Architecture Session History Card */}
-          {multiFileSession && Array.isArray(multiFileSession.files) && multiFileSession.files.length > 0 && (
-            <div className="p-3 rounded-xl bg-slate-900/95 border border-indigo-500/30 flex flex-col gap-2.5 text-xs shadow-lg shadow-indigo-950/25 animate-fade-in">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 font-semibold text-indigo-300">
-                  <FolderGit2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                  <span className="truncate max-w-[170px]" title={multiFileSession.problem_title}>
-                    {multiFileSession.problem_title || 'Multi-File Architecture'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-800 font-mono">
-                    {multiFileSession.files.filter((f: any) => f.status === 'completed').length}/{multiFileSession.files.length} Done
-                  </span>
-                  <button
-                    onClick={handleClearSession}
-                    className="text-slate-400 hover:text-rose-400 p-1 transition-colors cursor-pointer"
-                    title="Clear session history"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-
-              {/* File Rows with Per-File Sync & Regenerate */}
-              <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto pr-0.5">
-                {multiFileSession.files.map((file: any, idx: number) => {
-                  const baseName = (file.filename || '').split('/').pop() || file.filename;
-                  const isDone = file.status === 'completed';
-                  const isBusy = regeneratingFile === file.filename;
-
-                  return (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between p-1.5 rounded-lg bg-slate-950/80 border border-slate-800/80 text-[11px] group"
+          {/* Multi-File Architecture Session History */}
+          {multiFileSession &&
+            Array.isArray(multiFileSession.files) &&
+            multiFileSession.files.length > 0 && (
+              <div className="fa-card p-3 flex flex-col gap-2.5 text-xs animate-fade-in">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 font-semibold text-indigo-300 min-w-0">
+                    <FolderGit2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <span className="truncate" title={multiFileSession.problem_title}>
+                      {multiFileSession.problem_title || 'Multi-File Architecture'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 font-mono tabular-nums">
+                      {multiFileSession.files.filter((f: any) => f.status === 'completed').length}/
+                      {multiFileSession.files.length}
+                    </span>
+                    <button
+                      onClick={handleClearSession}
+                      className="fa-icon-btn p-1 hover:text-rose-400 cursor-pointer"
+                      title="Clear project session"
                     >
-                      <div
-                        onClick={() => file.code && handleSyncFileToEditor(file.filename, file.code)}
-                        className={`flex items-center gap-1.5 min-w-0 pr-1 ${file.code ? 'cursor-pointer hover:opacity-85' : ''}`}
-                        title={file.code ? `Click to view or insert ${baseName} into editor` : file.filename}
-                      >
-                        {isDone ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        ) : isBusy ? (
-                          <RefreshCw className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0" />
-                        ) : (
-                          <FileCode className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                        )}
-                        <span className="font-mono text-slate-200 truncate group-hover:text-indigo-300 transition-colors" title={file.filename}>
-                          {baseName}
-                        </span>
-                        {file.role && (
-                          <span className="text-[9px] px-1 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0 font-sans">
-                            {file.role}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {file.code && (
-                          <button
-                            onClick={() => handleSyncFileToEditor(file.filename, file.code)}
-                            className="px-2 py-0.5 rounded bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-300 hover:text-indigo-200 border border-indigo-500/30 text-[10px] font-medium transition-colors cursor-pointer"
-                            title={`Sync & replace ${baseName} in active editor`}
-                          >
-                            Sync
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleRegenerateFile(file.filename)}
-                          disabled={isBusy}
-                          className="p-1 rounded text-slate-400 hover:text-indigo-300 hover:bg-slate-800/80 transition-colors cursor-pointer disabled:opacity-50"
-                          title="Regenerate this specific file using session memory"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin text-amber-400' : ''}`} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
 
-          {/* Primary Action Button */}
+                <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                  {multiFileSession.files.map((file: any, idx: number) => {
+                    const baseName = (file.filename || '').split('/').pop() || file.filename;
+                    const isDone = file.status === 'completed';
+                    const isBusy = regeneratingFile === file.filename;
+
+                    return (
+                      <div
+                        key={idx}
+                        className="fa-well flex items-center justify-between p-1.5 px-2 text-[11px] group"
+                      >
+                        <div
+                          onClick={() => file.code && handleSyncFileToEditor(file.filename, file.code)}
+                          className={`flex items-center gap-1.5 min-w-0 pr-1 ${
+                            file.code ? 'cursor-pointer hover:opacity-85' : ''
+                          }`}
+                          title={file.code ? `Preview & sync ${baseName}` : file.filename}
+                        >
+                          {isDone ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          ) : isBusy ? (
+                            <RefreshCw className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0" />
+                          ) : (
+                            <FileCode className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          )}
+                          <span
+                            className="font-mono text-slate-200 truncate group-hover:text-indigo-300 transition-colors"
+                            title={file.filename}
+                          >
+                            {baseName}
+                          </span>
+                          {file.role && (
+                            <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 shrink-0 font-sans">
+                              {file.role}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {file.code && (
+                            <button
+                              onClick={() => handleSyncFileToEditor(file.filename, file.code)}
+                              className="px-2 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/25 text-[10px] font-medium transition-colors cursor-pointer"
+                            >
+                              Sync
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleRegenerateFile(file.filename)}
+                            disabled={isBusy}
+                            className="fa-icon-btn p-1 cursor-pointer disabled:opacity-50"
+                            title="Regenerate this file"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin text-amber-400' : ''}`}
+                            />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {completedMultiCount > 0 && multiFileDownloadEntries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadMultiFileZip}
+                    className="fa-btn-secondary w-full py-1.5 px-2.5 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 border border-indigo-500/25 flex items-center justify-center gap-1.5 cursor-pointer"
+                    title="Download solved project files as a ZIP archive"
+                  >
+                    <Download className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>
+                      Download Project ZIP ({completedMultiCount}/{multiFileSession.files.length}{' '}
+                      {multiFileSession.files.length === 1 ? 'file' : 'files'})
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+
+          {/* Primary Action Button (no redundant double spinner when SolutionPreview is loading) */}
           {loadingGenerate ? (
             <div className="flex items-center gap-2 w-full">
               <button
                 disabled
-                className="flex-1 py-2 px-3 rounded-lg font-medium text-xs text-white bg-slate-800 border border-slate-700 flex items-center justify-center gap-2 cursor-wait"
+                className="fa-btn-secondary flex-1 py-2 px-3 font-medium text-xs flex items-center justify-center gap-2 cursor-wait opacity-85"
               >
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-slate-400" />
-                <span>Generating solution...</span>
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                <span>Generating...</span>
               </button>
               <button
                 onClick={handleStopGenerate}
-                className="py-2 px-3 rounded-lg font-medium text-xs text-rose-300 bg-rose-950/60 hover:bg-rose-900/80 border border-rose-800 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                title="Stop"
+                className="py-2 px-3 rounded-[10px] font-medium text-xs text-rose-300 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                title="Cancel generation"
               >
-                <Square className="w-3 h-3 fill-current text-rose-400" />
+                <Square className="w-3 h-3 fill-current" />
                 <span>Stop</span>
               </button>
             </div>
           ) : (
             <button
               onClick={handleGenerate}
-              className="w-full py-2 px-3 rounded-lg font-medium text-xs text-white bg-indigo-600 hover:bg-indigo-500 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className="fa-btn-primary w-full py-2.5 px-3 font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>{solutionResult ? 'Regenerate solution' : 'Generate solution'}</span>
             </button>
           )}
 
-          {/* Execution Telemetry Badge */}
-          {solutionResult && !loadingGenerate && (
-            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-[10px] text-slate-400">
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="w-3 h-3 text-indigo-400" />
-                <span>
-                  Synthesized via <strong className="text-slate-200">{(solutionResult as any)._meta?.model || (solutionResult as any)._meta?.provider || 'AI Engine'}</strong>
-                </span>
-              </span>
-              <div className="flex items-center gap-2">
-                {(solutionResult as any)._meta?.fallbackUsed && (
-                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 font-medium">
-                    ⚡ Fallback recovered
-                  </span>
-                )}
-                {(solutionResult as any)._meta?.latencyMs && (
-                  <span className="font-mono text-slate-400">
-                    {((solutionResult as any)._meta.latencyMs / 1000).toFixed(1)}s
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Solution Preview with Honest Actions & Line-Wrapping */}
+          {/* Solution Preview */}
           <SolutionPreview
             code={solutionResult?.code}
             language={solutionResult?.language || selectedLanguage}
+            targetFilename={activeSolutionFilename || problemContext?.activeFileName}
+            problemName={problemContext?.problemCode || problemContext?.problemTitle}
+            multiFileEntries={multiFileDownloadEntries}
+            isMultiFileProblem={isMultiFileProblem}
             algorithm={solutionResult?.algorithm}
             complexity={solutionResult?.complexity}
             edgeCases={solutionResult?.edge_cases}
             warnings={solutionResult?.warnings}
+            latencyMs={(solutionResult as any)?._meta?.latencyMs}
+            fallbackUsed={(solutionResult as any)?._meta?.fallbackUsed}
             isLoading={loadingGenerate}
+            loadingPhase={loadingPhase}
             error={errorGenerate}
-            emptyMessage={`Click "Generate Solution" above to write an optimal ${selectedLanguage} solution.`}
+            emptyMessage={`Click "Generate solution" above to write an optimal ${selectedLanguage} solution.`}
+            onCodeChange={handlePreviewCodeChange}
             onRetry={handleGenerate}
             onStop={handleStopGenerate}
+            onOpenSettings={onOpenSettings}
+            onNotify={onNotify}
           />
         </div>
       )}
@@ -1038,6 +1268,9 @@ export const AIActions: React.FC<AIActionsProps> = ({
             isLoading={loadingOptimize}
             error={errorOptimize}
             language={selectedLanguage}
+            targetFilename={problemContext?.activeFileName}
+            problemName={problemContext?.problemCode || problemContext?.problemTitle}
+            onNotify={onNotify}
           />
         </div>
       )}

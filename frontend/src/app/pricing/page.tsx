@@ -52,7 +52,7 @@ const pricingFaqItems: FaqItem[] = [
     category: "Platform",
     question: "Which platforms does FastAC support?",
     answer:
-      "FastAC provides intelligent in-browser companion features for CodeChef and LeetCode problems (codechef.com and leetcode.com). It integrates with web Monaco/CodeMirror editors, reads problem constraints and sample test cases, and avoids TLE with language-specific Fast I/O.",
+      "FastAC supports CodeChef practice problems, rated contests, and CodeChef Cloud Workspaces (codechef.com). It integrates directly with web Monaco and CodeMirror editors, reads constraints and sample test cases, and prevents TLE with language-specific Fast I/O.",
   },
   {
     id: "security",

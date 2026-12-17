@@ -53,7 +53,11 @@ from app.schemas.admin import (
     AdminSettingsDTO,
     AdminFeatureFlagDTO,
     AdminFeatureFlagUpdateRequest,
+    AdminPlanUpdateRequest,
+    AdminExtensionConfigDTO,
+    AdminExtensionConfigUpdateRequest,
 )
+from app.schemas.payment import PlanResponse
 from app.schemas.promo import (
     AdminGrantSubscriptionRequest,
     AdminPromoCodeCreateRequest,
@@ -140,7 +144,9 @@ async def list_admin_users(
     """Lists registered users with roles, subscription tiers, and session counts."""
     query = select(User).order_by(User.created_at.desc())
     if search:
-        query = query.where(User.email.ilike(f"%{search}%") | User.display_name.ilike(f"%{search}%"))
+        from app.core.security import escape_like
+        safe_s = escape_like(search)
+        query = query.where(User.email.ilike(f"%{safe_s}%", escape="\\") | User.display_name.ilike(f"%{safe_s}%", escape="\\"))
 
     query = query.limit(limit).offset(offset)
     res = await db.execute(query)
@@ -214,6 +220,8 @@ async def suspend_user(
         .values(session_status=SessionStatus.REVOKED.value)
     )
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(user_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -244,6 +252,8 @@ async def reactivate_user(
 
     target.account_status = AccountStatus.ACTIVE.value
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(user_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -276,6 +286,8 @@ async def update_user_role(
     prev_role = target.role
     target.role = payload.role.upper()
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(user_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -306,6 +318,8 @@ async def revoke_user_sessions(
     )
     revoked_count = res.rowcount or 0
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(user_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -801,6 +815,8 @@ async def ban_user(
         .values(session_status=SessionStatus.REVOKED.value)
     )
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(user_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -830,6 +846,8 @@ async def unban_user(
 
     target.account_status = AccountStatus.ACTIVE.value
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(user_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -899,6 +917,9 @@ async def revoke_user_device(
         .values(session_status=SessionStatus.REVOKED.value)
     )
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_device(user_id, device_id)
+    await AuthCache.invalidate_user(user_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -973,6 +994,8 @@ async def admin_cancel_subscription(
     sub.status = SubscriptionStatus.CANCELLED.value
     sub.cancel_at_period_end = True
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_subscription(sub.user_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -1003,10 +1026,12 @@ async def list_admin_payments(
     """Lists payments across all customers with order IDs and payment status."""
     q = select(Payment, User).join(User, Payment.user_id == User.id)
     if search:
+        from app.core.security import escape_like
+        safe_s = escape_like(search)
         q = q.where(
-            User.email.ilike(f"%{search}%") |
-            Payment.provider_order_id.ilike(f"%{search}%") |
-            Payment.provider_payment_id.ilike(f"%{search}%")
+            User.email.ilike(f"%{safe_s}%", escape="\\") |
+            Payment.provider_order_id.ilike(f"%{safe_s}%", escape="\\") |
+            Payment.provider_payment_id.ilike(f"%{safe_s}%", escape="\\")
         )
     if status_filter:
         q = q.where(Payment.payment_status == status_filter.upper())
@@ -1029,7 +1054,7 @@ async def list_admin_payments(
                 user_id=u.id,
                 user_email=u.email,
                 plan_id=resolved_plan_id,
-                plan_name=plan_titles.get((pay.plan_id or "").upper(), "Core / AutoPilot Pass"),
+                plan_name=plan_titles.get((pay.plan_id or "").upper(), pay.plan_id or "FastAC Pass"),
                 amount_paise=pay.amount,
                 amount_rupees=round(pay.amount / 100.0, 2),
                 currency=pay.currency,
@@ -1111,6 +1136,8 @@ async def refund_payment(
             sub.status = SubscriptionStatus.CANCELLED.value
 
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_subscription(pay.user_id)
 
     # Log audit event
     await AuditService.log_admin_action(
@@ -1510,6 +1537,128 @@ async def update_admin_settings(
     return payload
 
 
+def _build_admin_extension_config_dto(
+    raw_overrides: Dict[str, Any],
+    is_enabled: bool,
+    updated_at: Any,
+) -> AdminExtensionConfigDTO:
+    from app.api.routes.extension_config import (
+        DEFAULT_DOM_SELECTORS,
+        get_default_model_remaps,
+        merge_dom_selectors,
+    )
+    from app.core.config import settings
+
+    default_remaps = get_default_model_remaps()
+    effective_remaps = dict(default_remaps)
+    if isinstance(raw_overrides.get("model_remaps"), dict):
+        effective_remaps.update(raw_overrides["model_remaps"])
+
+    effective_selectors = merge_dom_selectors(raw_overrides.get("dom_selectors"))
+    latest_ver = str(raw_overrides.get("latest_version") or settings.LATEST_EXTENSION_VERSION or "1.0.0")
+    min_ver = str(raw_overrides.get("minimum_supported_version") or settings.MIN_SUPPORTED_EXTENSION_VERSION or "1.0.0")
+    download_url = (
+        raw_overrides.get("download_url")
+        or settings.EXTENSION_DOWNLOAD_URL
+        or f"{settings.FRONTEND_URL.rstrip('/')}/downloads/fastac-extension.zip"
+    )
+    release_notes = str(
+        raw_overrides.get("release_notes")
+        or "Live AI model updates and reliability improvements."
+    )
+    announcement = raw_overrides.get("announcement")
+
+    return AdminExtensionConfigDTO(
+        is_enabled=is_enabled,
+        latest_version=latest_ver,
+        minimum_supported_version=min_ver,
+        download_url=download_url,
+        release_notes=release_notes,
+        announcement=announcement,
+        model_remaps=effective_remaps,
+        dom_selectors=effective_selectors,
+        default_selectors=DEFAULT_DOM_SELECTORS,
+        default_model_remaps=default_remaps,
+        updated_at=updated_at or utc_now(),
+    )
+
+
+@router.get("/extension-config", response_model=AdminExtensionConfigDTO)
+async def get_admin_extension_config(
+    admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_FEATURE_FLAGS)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Reads extension OTA release config, model deprecation remaps, and DOM selector overrides."""
+    from app.api.routes.extension_config import load_ota_flag_record
+
+    raw_overrides, is_enabled, updated_at = await load_ota_flag_record(db)
+    return _build_admin_extension_config_dto(raw_overrides, is_enabled, updated_at)
+
+
+@router.put("/extension-config", response_model=AdminExtensionConfigDTO)
+async def update_admin_extension_config(
+    payload: AdminExtensionConfigUpdateRequest,
+    request: Request,
+    admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_FEATURE_FLAGS)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Updates extension OTA version gates, remaps, and remote DOM selectors with immediate Redis invalidation."""
+    from app.api.routes.extension_config import invalidate_and_publish_ota_overrides
+
+    ota_dict: Dict[str, Any] = {
+        "latest_version": payload.latest_version,
+        "minimum_supported_version": payload.minimum_supported_version,
+        "download_url": payload.download_url,
+        "release_notes": (payload.release_notes or "").strip() or "Live AI model updates and reliability improvements.",
+        "announcement": (payload.announcement or "").strip() or None,
+        "model_remaps": payload.model_remaps,
+        "dom_selectors": payload.dom_selectors,
+    }
+    ota_json = json.dumps(ota_dict)
+
+    flag_q = select(FeatureFlag).where(FeatureFlag.key == "extension_ota_config")
+    flag = (await db.execute(flag_q)).scalars().first()
+    now_ts = utc_now()
+
+    if not flag:
+        flag = FeatureFlag(
+            key="extension_ota_config",
+            name="Extension OTA Config",
+            description=ota_json,
+            is_enabled=payload.is_enabled,
+            target_audience="all",
+            created_by_id=admin.id,
+        )
+        db.add(flag)
+    else:
+        flag.description = ota_json
+        flag.is_enabled = payload.is_enabled
+        flag.updated_at = now_ts
+
+    await db.commit()
+    await db.refresh(flag)
+
+    await invalidate_and_publish_ota_overrides(ota_dict, is_enabled=payload.is_enabled)
+
+    await AuditService.log_admin_action(
+        db=db,
+        admin_user=admin,
+        action="UPDATE_EXTENSION_OTA_CONFIG",
+        resource_type="extension_ota",
+        resource_id="extension_ota_config",
+        details={
+            "is_enabled": payload.is_enabled,
+            "latest_version": payload.latest_version,
+            "minimum_supported_version": payload.minimum_supported_version,
+            "remap_count": len(payload.model_remaps),
+            "selector_platforms": list(payload.dom_selectors.keys()),
+        },
+        request=request,
+    )
+
+    return _build_admin_extension_config_dto(ota_dict, payload.is_enabled, flag.updated_at or flag.created_at)
+
+
 # ------------------------------------------------------------------------------
 # FEATURE FLAGS & DYNAMIC ROLLOUTS
 # ------------------------------------------------------------------------------
@@ -1643,6 +1792,85 @@ async def update_admin_feature_flag(
         created_at=flag.created_at,
         updated_at=flag.updated_at,
     )
+
+
+@router.put("/plans/{plan_id}", response_model=PlanResponse)
+async def update_admin_plan(
+    plan_id: str,
+    payload: AdminPlanUpdateRequest,
+    request: Request,
+    admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_SUBSCRIPTIONS)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Updates plan pricing, quotas, limits, or feature entitlements without code edits. Audited."""
+    plan = await db.get(Plan, plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail=f"Plan '{plan_id}' not found.")
+
+    before = {
+        "price": plan.price,
+        "ai_usage_limit": plan.ai_usage_limit,
+        "device_limit": plan.device_limit,
+        "concurrent_session_limit": plan.concurrent_session_limit,
+        "active": plan.active,
+    }
+
+    if payload.name is not None:
+        plan.name = payload.name.strip()
+    if payload.description is not None:
+        plan.description = payload.description.strip()
+    if payload.price is not None:
+        plan.price = int(payload.price)
+    if payload.device_limit is not None:
+        plan.device_limit = int(payload.device_limit)
+    if payload.concurrent_session_limit is not None:
+        plan.concurrent_session_limit = int(payload.concurrent_session_limit)
+    if payload.ai_usage_limit is not None:
+        plan.ai_usage_limit = int(payload.ai_usage_limit)
+    if payload.feature_entitlements is not None:
+        cleaned_ents = [e.strip() for e in payload.feature_entitlements if isinstance(e, str) and e.strip()]
+        plan.feature_entitlements = json.dumps(cleaned_ents)
+    if payload.active is not None:
+        plan.active = bool(payload.active)
+
+    await db.commit()
+    await db.refresh(plan)
+
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_plans()
+
+    await AuditService.log_admin_action(
+        db=db,
+        admin_user=admin,
+        action="PLAN_UPDATED",
+        resource_type="plan",
+        resource_id=plan.id,
+        details={"before": before, "after": payload.model_dump(exclude_unset=True)},
+        request=request,
+    )
+
+    return PlanResponse(
+        id=plan.id,
+        name=plan.name,
+        description=plan.description,
+        price=plan.price,
+        currency=plan.currency,
+        billing_interval=plan.billing_interval,
+        device_limit=plan.device_limit,
+        concurrent_session_limit=plan.concurrent_session_limit,
+        ai_usage_limit=plan.ai_usage_limit,
+        feature_entitlements=json.loads(plan.feature_entitlements) if plan.feature_entitlements else [],
+        active=plan.active,
+    )
+
+
+@router.get("/metrics")
+async def get_admin_runtime_metrics(
+    admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
+):
+    """Returns real-time HTTP, cache, AI gateway, telemetry queue, and DB pool metrics."""
+    from app.core.metrics import metrics
+    return metrics.snapshot_json()
 
 
 

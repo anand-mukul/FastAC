@@ -9,6 +9,9 @@ from enum import Enum
 
 class UserRole(str, Enum):
     USER = "USER"
+    AUDITOR = "AUDITOR"
+    SUPPORT_AGENT = "SUPPORT_AGENT"
+    FINANCE_OPS = "FINANCE_OPS"
     ADMIN = "ADMIN"
 
 

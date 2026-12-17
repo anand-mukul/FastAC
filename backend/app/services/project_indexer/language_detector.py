@@ -30,6 +30,10 @@ EXTENSION_LANGUAGE_MAP: Dict[str, str] = {
     ".yml": "yaml",
     ".properties": "properties",
     ".sql": "sql",
+    ".html": "html",
+    ".htm": "html",
+    ".css": "css",
+    ".scss": "scss",
     ".md": "markdown",
     ".gradle": "groovy",
 }
@@ -82,22 +86,54 @@ class LanguageDetector:
         has_gradle = any(p.endswith("build.gradle") or p.endswith("build.gradle.kts") for p in norm_paths)
         has_java = any(p.endswith(".java") for p in norm_paths)
         has_pyproject = any(p.endswith("pyproject.toml") or p.endswith("requirements.txt") or p.endswith("setup.py") for p in norm_paths)
+        has_py = any(p.endswith(".py") for p in norm_paths)
         has_package_json = any(p.endswith("package.json") for p in norm_paths)
+        has_react_files = any(p.endswith((".tsx", ".jsx")) or "vite.config" in p for p in norm_paths)
+        has_ts = any(p.endswith((".ts", ".tsx")) for p in norm_paths)
+        has_js = any(p.endswith((".js", ".jsx", ".mjs", ".cjs")) for p in norm_paths)
+        has_html = any(p.endswith((".html", ".htm")) for p in norm_paths)
+        has_css = any(p.endswith((".css", ".scss")) for p in norm_paths)
+        has_sql = any(p.endswith(".sql") for p in norm_paths)
+        has_go = any(p.endswith(("go.mod", ".go")) for p in norm_paths)
+        has_cpp = any(p.endswith((".cpp", ".cc", ".cxx", ".hpp")) for p in norm_paths)
+        has_c = any(p.endswith(".c") for p in norm_paths)
 
         # 1. Spring Boot Detection
         if (has_pom or has_gradle) and has_java:
             build_tool = "maven" if has_pom else "gradle"
             return "java", "spring-boot", build_tool
 
-        # 2. Python / FastAPI / Flask
-        if has_pyproject or any(p.endswith(".py") for p in norm_paths):
+        # 2. Python / FastAPI / Flask / Django
+        if has_pyproject or has_py:
             return "python", "fastapi", "pip"
 
-        # 3. Node / React / TypeScript
-        if has_package_json:
-            return "typescript", "react", "npm"
+        # 3. Static HTML/CSS/JS Frontend Project (no Vite/React bundler)
+        if has_html and (has_css or has_js or not (has_package_json or has_react_files)) and not has_react_files and not has_package_json:
+            return "html", "html-css-js", "static"
 
-        # Fallback
+        # 4. Node / React / Express / TypeScript / JS
+        if has_package_json or has_react_files or has_ts or has_js:
+            if has_package_json and not has_react_files and any(
+                p.endswith(("server.js", "server.ts", "app.js")) for p in norm_paths
+            ) and not has_html:
+                return ("typescript" if has_ts else "javascript"), "node-express", "npm"
+            if has_ts or has_package_json:
+                return "typescript", "react", "npm"
+            return "javascript", "react" if has_react_files else "node", "npm"
+
+        # 5. SQL Project
+        if has_sql and not (has_java or has_py or has_cpp or has_c):
+            return "sql", "sql-project", "sql"
+
+        # 6. Go / C++ / C
+        if has_go:
+            return "go", "go-module", "go"
+        if has_cpp:
+            return "cpp", "cpp-project", "g++"
+        if has_c:
+            return "c", "c-project", "gcc"
+
+        # 7. Generic Java
         if has_java:
             return "java", "generic-java", "manual"
 

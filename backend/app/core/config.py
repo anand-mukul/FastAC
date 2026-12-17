@@ -34,8 +34,12 @@ class Settings(BaseSettings):
 
     # Security & CORS
     ALLOWED_ORIGINS: str = Field(
-        default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,chrome-extension://*,https://fastac.dev,https://app.fastac.dev,https://fastac.in",
+        default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,https://fastac.dev,https://app.fastac.dev,https://fastac.in",
         description="Comma-separated allowed CORS origins",
+    )
+    ALLOWED_EXTENSION_IDS: Optional[str] = Field(
+        default=None,
+        description="Optional comma-separated Chrome Extension IDs to pin CORS in production",
     )
     FRONTEND_URL: str = Field(
         default="http://localhost:3000",
@@ -45,6 +49,22 @@ class Settings(BaseSettings):
         default=1_048_576, description="Max allowed request payload size in bytes (1MB default)"
     )
     RATE_LIMIT_PER_MINUTE: int = Field(default=60, description="Maximum requests per client per minute")
+    TRUSTED_PROXY_IPS: str = Field(
+        default="127.0.0.1/32,::1/128",
+        description="Comma-separated trusted proxy IPs/CIDRs permitted to supply X-Forwarded-For headers",
+    )
+    INTERNAL_PROXY_SECRET: Optional[str] = Field(
+        default=None,
+        description="Shared secret authenticating BFF proxy forwarding (e.g. Vercel Next.js -> Render) for real client IP resolution",
+    )
+
+    # Extension OTA Release & Config Metadata
+    LATEST_EXTENSION_VERSION: str = Field(default="1.0.0", description="Latest released extension semver")
+    MIN_SUPPORTED_EXTENSION_VERSION: str = Field(default="1.0.0", description="Minimum supported extension semver")
+    EXTENSION_DOWNLOAD_URL: Optional[str] = Field(
+        default=None,
+        description="Optional override download URL for latest sideloaded ZIP / CWS listing",
+    )
 
     # AI Provider Configuration (Admin configured: deepseek, openai, gemini, openrouter)
     AI_PROVIDER: str = Field(
@@ -62,7 +82,7 @@ class Settings(BaseSettings):
     OPENROUTER_MODEL: Optional[str] = Field(default="meta-llama/llama-3.3-70b-instruct", description="OpenRouter model")
     OPENROUTER_BASE_URL: Optional[str] = Field(default="https://openrouter.ai/api/v1", description="OpenRouter API Base URL")
     ANTHROPIC_API_KEY: Optional[str] = Field(default=None, description="Anthropic Claude API Key")
-    ANTHROPIC_MODEL: Optional[str] = Field(default="claude-3-5-sonnet-20241022", description="Claude model")
+    ANTHROPIC_MODEL: Optional[str] = Field(default="claude-sonnet-5-5", description="Claude model")
     ANTHROPIC_BASE_URL: Optional[str] = Field(default="https://api.anthropic.com/v1", description="Claude API Base URL")
     DEEPSEEK_API_KEY: Optional[str] = Field(default=None, description="DeepSeek API Key")
     DEEPSEEK_MODEL: Optional[str] = Field(default="deepseek-flash", description="DeepSeek model (deepseek-flash, deepseek-v4-pro)")
@@ -73,20 +93,23 @@ class Settings(BaseSettings):
     )
     DEEPSEEK_EFFORT: Optional[str] = Field(
         default="low",
-        description="Reasoning effort level: 'low', 'high', 'max'"
+        description="DeepSeek reasoning_effort level: 'none', 'low', 'high', 'max'"
     )
     DEEPSEEK_MAX_TOKENS: int = Field(
-        default=8192,
+        default=16384,
         ge=512,
-        le=16384,
-        description="Max output tokens for DeepSeek completions"
+        le=65536,
+        description="Max output tokens for DeepSeek completions (covers reasoning + final JSON output)"
     )
     XAI_API_KEY: Optional[str] = Field(default=None, description="xAI Grok API Key")
-    XAI_MODEL: Optional[str] = Field(default="grok-2", description="Grok model")
+    XAI_MODEL: Optional[str] = Field(default="grok-4-1-fast", description="Grok model")
     XAI_BASE_URL: Optional[str] = Field(default="https://api.x.ai/v1", description="xAI Base URL")
     AI_TEMPERATURE: float = Field(default=0.2, ge=0.0, le=1.0, description="Model generation temperature")
-    AI_MAX_OUTPUT_TOKENS: int = Field(default=8192, ge=256, le=16384, description="Max output tokens")
+    AI_MAX_OUTPUT_TOKENS: int = Field(default=8192, ge=256, le=65536, description="Max output tokens")
     AI_TIMEOUT_SECONDS: float = Field(default=60.0, ge=5.0, le=120.0, description="HTTP request timeout in seconds")
+    AI_CASCADE_TOTAL_TIMEOUT_SECONDS: float = Field(
+        default=60.0, ge=5.0, le=180.0, description="Total time budget across all AI cascade fallback hops and pre-return repair"
+    )
     AI_MAX_RETRIES: int = Field(default=2, ge=0, le=5, description="Max retry attempts on transient network error")
 
     # Persistence & Database (SQLite dev fallback, PostgreSQL in production)
@@ -102,8 +125,8 @@ class Settings(BaseSettings):
         default=None,
         description="Direct (non-pooled) PostgreSQL URL for Alembic DDL migrations"
     )
-    DB_POOL_SIZE: int = Field(default=20, ge=5, le=100, description="PostgreSQL connection pool size")
-    DB_MAX_OVERFLOW: int = Field(default=10, ge=0, le=50, description="PostgreSQL max overflow connections")
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=100, description="PostgreSQL connection pool size per worker")
+    DB_MAX_OVERFLOW: int = Field(default=5, ge=0, le=50, description="PostgreSQL max overflow connections per worker")
     DB_POOL_RECYCLE: int = Field(default=1800, description="PostgreSQL pool recycle timeout in seconds")
     DB_POOL_TIMEOUT: int = Field(default=30, description="PostgreSQL pool timeout in seconds")
 
@@ -117,6 +140,26 @@ class Settings(BaseSettings):
     UPSTASH_REDIS_REST_TOKEN: Optional[str] = Field(
         default=None, description="Upstash Redis REST Token"
     )
+    REDIS_TRANSPORT_PRIORITY: str = Field(
+        default="auto",
+        description="Redis transport preference: 'auto' (native TCP when REDIS_URL exists in prod/dev else REST), 'tcp', or 'rest'",
+    )
+    AUTH_CACHE_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable short-TTL Redis auth/subscription cache (defaults False in test, True otherwise)",
+    )
+    TELEMETRY_QUEUE_MAX_SIZE: int = Field(default=5000, ge=100, le=50000, description="Max queued async telemetry events per worker")
+    TELEMETRY_FLUSH_INTERVAL_SECONDS: float = Field(default=2.0, ge=0.2, le=30.0, description="Background telemetry flush cadence")
+    METRICS_SCRAPE_TOKEN: Optional[str] = Field(
+        default=None,
+        description="Optional scrape bearer/header token for /metrics observability endpoint",
+    )
+
+    @property
+    def is_auth_cache_enabled(self) -> bool:
+        if self.AUTH_CACHE_ENABLED is not None:
+            return bool(self.AUTH_CACHE_ENABLED)
+        return (self.ENVIRONMENT or "").lower().strip() != "test"
 
     @property
     def redis_url_normalized(self) -> Optional[str]:
@@ -222,9 +265,23 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> List[str]:
         if not self.ALLOWED_ORIGINS:
-            return ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://127.0.0.1:3000", "chrome-extension://*"]
-        origins = [orig.strip() for orig in self.ALLOWED_ORIGINS.split(",") if orig.strip()]
+            return ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://127.0.0.1:3000"]
+        origins = [
+            orig.strip()
+            for orig in self.ALLOWED_ORIGINS.split(",")
+            if orig.strip() and orig.strip() != "chrome-extension://*"
+        ]
         return origins
+
+    @property
+    def extension_origin_regex(self) -> str:
+        """Pins Chrome Extension origins to configured IDs in production when provided."""
+        import re as _re
+        if self.ENVIRONMENT.lower().strip() == "production" and self.ALLOWED_EXTENSION_IDS:
+            ids = [_re.escape(x.strip()) for x in self.ALLOWED_EXTENSION_IDS.split(",") if x.strip()]
+            if ids:
+                return rf"^chrome-extension://({'|'.join(ids)})$"
+        return r"^chrome-extension://[a-z0-9]+$"
 
     @field_validator("AI_PROVIDER")
     @classmethod
@@ -243,6 +300,21 @@ class Settings(BaseSettings):
             if not self.JWT_SECRET_KEY or self.JWT_SECRET_KEY == default_secret or len(self.JWT_SECRET_KEY) < 32:
                 raise ValueError("JWT_SECRET_KEY must be set to a strong 32+ character secret in production.")
 
+            dummy_rzp_values = {
+                "rzp_test_fastac_sandbox_id",
+                "rzp_test_fastac_dummy_secret",
+                "rzp_webhook_secret_dummy_12345",
+            }
+            if (
+                not self.RAZORPAY_KEY_ID
+                or self.RAZORPAY_KEY_ID in dummy_rzp_values
+                or not self.RAZORPAY_KEY_SECRET
+                or self.RAZORPAY_KEY_SECRET in dummy_rzp_values
+                or not self.RAZORPAY_WEBHOOK_SECRET
+                or self.RAZORPAY_WEBHOOK_SECRET in dummy_rzp_values
+            ):
+                raise ValueError("Live Razorpay credentials and webhook secret must be configured in production.")
+
         provider = self.AI_PROVIDER.lower().strip()
         # Keep each provider's API key isolated; only map AI_MODEL when explicitly unset
         if provider == "deepseek" and self.DEEPSEEK_MODEL:
@@ -253,6 +325,10 @@ class Settings(BaseSettings):
             self.AI_MODEL = self.OPENAI_MODEL
         elif provider == "openrouter" and self.OPENROUTER_MODEL:
             self.AI_MODEL = self.OPENROUTER_MODEL
+        elif provider in ("anthropic", "claude") and self.ANTHROPIC_MODEL:
+            self.AI_MODEL = self.ANTHROPIC_MODEL
+        elif provider in ("xai", "grok") and self.XAI_MODEL:
+            self.AI_MODEL = self.XAI_MODEL
 
         # Resolve Upstash REST configuration from REDIS_URL if not explicitly set
         if self.REDIS_URL:

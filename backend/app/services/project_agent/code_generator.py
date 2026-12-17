@@ -114,10 +114,12 @@ class CodeGenerator:
                     f"Return ONLY the complete updated content for '{file_path}' inside a single markdown code block preserving imports, package declarations, and signatures."
                 )
                 try:
+                    from app.ai.openrouter_provider import is_free_openrouter_model
                     raw = await AIGateway.execute_text(
                         prompt=prompt,
                         system_prompt="You are a senior software engineer producing surgical multi-file code patches. Return only valid updated code inside triple backticks.",
                         primary_provider=provider,
+                        is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
                         user_id=user_id,
                         request=request,
                         response=response,

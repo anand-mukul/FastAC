@@ -18,6 +18,9 @@ from app.services.entitlement_service import get_current_user
 
 class AdminRole(str, Enum):
     ADMIN = "ADMIN"
+    SUPPORT_AGENT = "SUPPORT_AGENT"
+    FINANCE_OPS = "FINANCE_OPS"
+    AUDITOR = "AUDITOR"
     USER = "USER"
 
 
@@ -33,7 +36,7 @@ class AdminPermission(str, Enum):
     VIEW_AUDIT_LOGS = "view_audit_logs"
 
 
-# Strict Role-to-Permissions Matrix (Exactly two roles: ADMIN and USER)
+# Role-to-Permissions Matrix enforcing Least Privilege
 ROLE_PERMISSIONS: Dict[AdminRole, List[AdminPermission]] = {
     AdminRole.ADMIN: [
         AdminPermission.VIEW_ANALYTICS,
@@ -46,8 +49,34 @@ ROLE_PERMISSIONS: Dict[AdminRole, List[AdminPermission]] = {
         AdminPermission.MANAGE_ADMIN_ROLES,
         AdminPermission.VIEW_AUDIT_LOGS,
     ],
+    AdminRole.SUPPORT_AGENT: [
+        AdminPermission.VIEW_USERS,
+        AdminPermission.MANAGE_USERS,
+        AdminPermission.MANAGE_SUPPORT_TICKETS,
+        AdminPermission.MANAGE_FEATURE_REQUESTS,
+        AdminPermission.VIEW_AUDIT_LOGS,
+    ],
+    AdminRole.FINANCE_OPS: [
+        AdminPermission.VIEW_ANALYTICS,
+        AdminPermission.VIEW_USERS,
+        AdminPermission.MANAGE_SUBSCRIPTIONS,
+        AdminPermission.VIEW_AUDIT_LOGS,
+    ],
+    AdminRole.AUDITOR: [
+        AdminPermission.VIEW_ANALYTICS,
+        AdminPermission.VIEW_USERS,
+        AdminPermission.VIEW_AUDIT_LOGS,
+    ],
     AdminRole.USER: [],
 }
+
+
+def _resolve_admin_role(raw_role: Optional[str]) -> AdminRole:
+    norm = (raw_role or "USER").upper().strip()
+    try:
+        return AdminRole(norm)
+    except ValueError:
+        return AdminRole.USER
 
 
 def require_admin_permission(permission: AdminPermission):
@@ -58,8 +87,7 @@ def require_admin_permission(permission: AdminPermission):
     async def _dependency(
         user: User = Depends(get_current_user),
     ) -> User:
-        user_role_str = (user.role or "USER").upper()
-        role = AdminRole.ADMIN if user_role_str == "ADMIN" else AdminRole.USER
+        role = _resolve_admin_role(user.role)
 
         allowed_perms = ROLE_PERMISSIONS.get(role, [])
         if permission not in allowed_perms:
@@ -87,8 +115,7 @@ def require_admin_role(*allowed_roles: AdminRole):
     async def _dependency(
         user: User = Depends(get_current_user),
     ) -> User:
-        user_role_str = (user.role or "USER").upper()
-        role = AdminRole.ADMIN if user_role_str == "ADMIN" else AdminRole.USER
+        role = _resolve_admin_role(user.role)
 
         if role not in allowed_roles:
             raise HTTPException(

@@ -9,7 +9,8 @@ import json
 import uuid
 from datetime import datetime
 from typing import List, Optional
-from sqlalchemy import select, and_
+from sqlalchemy import select, and_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 
@@ -76,12 +77,20 @@ class PaymentService:
             final_price = validation["final_price"]
             applied_code = validation["code"]
 
-        # Generate order identifier (using Razorpay client if real key provided, or test mock order)
-        order_id = f"order_{uuid.uuid4().hex[:14]}"
-        if (
+        # Generate order identifier (fail-closed in production; test mock order allowed only in non-production)
+        is_prod = (settings.ENVIRONMENT or "").lower().strip() == "production"
+        has_live_rzp = bool(
             settings.RAZORPAY_KEY_ID
             and not settings.RAZORPAY_KEY_ID.startswith("rzp_test_fastac_sandbox")
-        ):
+        )
+        if is_prod and not has_live_rzp:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Payment gateway credentials are not configured for production.",
+            )
+
+        order_id = f"order_{uuid.uuid4().hex[:14]}"
+        if has_live_rzp:
             try:
                 import razorpay
                 client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
@@ -94,6 +103,12 @@ class PaymentService:
                 rzp_order = client.order.create(data=order_payload)
                 order_id = rzp_order["id"]
             except Exception as e:
+                if is_prod:
+                    logger.error("Live Razorpay order creation failed in production: %s", format_exception_detail(e))
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Payment gateway unavailable while creating checkout order. Please retry.",
+                    )
                 logger.warning("Live Razorpay order creation fallback to test mode: %s", format_exception_detail(e))
 
         # Record payment order in database
@@ -123,6 +138,49 @@ class PaymentService:
         )
 
     @classmethod
+    async def _record_coupon_redemption_once(cls, db: AsyncSession, payment: Payment) -> None:
+        """Atomically claims a promotional coupon slot & records PromoRedemption once per user."""
+        if not payment.coupon_code:
+            return
+        promo = (await db.execute(select(PromoCode).where(PromoCode.code == payment.coupon_code))).scalars().first()
+        if not promo:
+            return
+        existing_red = (
+            await db.execute(
+                select(PromoRedemption).where(
+                    and_(PromoRedemption.promo_code_id == promo.id, PromoRedemption.user_id == payment.user_id)
+                )
+            )
+        ).scalars().first()
+        if existing_red:
+            return
+
+        # Atomic conditional counter increment prevents over-claiming max_redemptions
+        await db.execute(
+            update(PromoCode)
+            .where(
+                and_(
+                    PromoCode.id == promo.id,
+                    (PromoCode.max_redemptions.is_(None)) | (PromoCode.times_redeemed < PromoCode.max_redemptions),
+                )
+            )
+            .values(times_redeemed=PromoCode.times_redeemed + 1)
+        )
+        try:
+            async with db.begin_nested():
+                db.add(
+                    PromoRedemption(
+                        promo_code_id=promo.id,
+                        user_id=payment.user_id,
+                        discount_applied_paise=payment.discount_amount or 0,
+                        final_price_paise=payment.amount,
+                    )
+                )
+                await db.flush()
+        except IntegrityError:
+            pass
+
+    @classmethod
     async def verify_payment(
         cls,
         db: AsyncSession,
@@ -133,12 +191,14 @@ class PaymentService:
         plan_id: str,
     ) -> SubscriptionResponse:
         """
-        Verifies client-provided Razorpay payment signature server-side.
-        Upon verification, records captured payment and activates subscription.
+        Verifies client-provided Razorpay payment signature server-side with row-level lock.
+        Upon verification, records captured payment and activates subscription idempotently.
         """
-        # Retrieve payment order
-        query = select(Payment).where(
-            and_(Payment.user_id == user.id, Payment.provider_order_id == razorpay_order_id)
+        # Acquire row lock to prevent concurrent verify + webhook double-activation
+        query = (
+            select(Payment)
+            .where(and_(Payment.user_id == user.id, Payment.provider_order_id == razorpay_order_id))
+            .with_for_update()
         )
         result = await db.execute(query)
         payment = result.scalars().first()
@@ -151,7 +211,7 @@ class PaymentService:
 
         # Idempotency guard: block replay extensions on already captured orders
         if (payment.payment_status or "").upper() == PaymentStatus.CAPTURED.value:
-            if payment.provider_payment_id == razorpay_payment_id:
+            if not payment.provider_payment_id or payment.provider_payment_id == razorpay_payment_id:
                 return await SubscriptionService.get_subscription_summary(db, user.id)
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -191,27 +251,7 @@ class PaymentService:
         payment.payment_status = PaymentStatus.CAPTURED.value
         payment.verified_at = now
 
-        # Record promo redemption & increment counter if a coupon was applied
-        if payment.coupon_code:
-            promo = (await db.execute(select(PromoCode).where(PromoCode.code == payment.coupon_code))).scalars().first()
-            if promo:
-                existing_red = (
-                    await db.execute(
-                        select(PromoRedemption).where(
-                            and_(PromoRedemption.promo_code_id == promo.id, PromoRedemption.user_id == user.id)
-                        )
-                    )
-                ).scalars().first()
-                if not existing_red:
-                    promo.times_redeemed = (promo.times_redeemed or 0) + 1
-                    db.add(
-                        PromoRedemption(
-                            promo_code_id=promo.id,
-                            user_id=user.id,
-                            discount_applied_paise=payment.discount_amount or 0,
-                            final_price_paise=payment.amount,
-                        )
-                    )
+        await cls._record_coupon_redemption_once(db, payment)
 
         # Activate subscription using strictly authoritative plan_id
         sub = await SubscriptionService.activate_subscription(
@@ -298,33 +338,14 @@ class PaymentService:
         payment_id = payload_entity.get("id")
 
         if event_type == "payment.captured" and order_id:
-            pay_q = select(Payment).where(Payment.provider_order_id == order_id)
+            pay_q = select(Payment).where(Payment.provider_order_id == order_id).with_for_update()
             pay_res = await db.execute(pay_q)
             pay_rec = pay_res.scalars().first()
             if pay_rec and (pay_rec.payment_status or "").upper() != PaymentStatus.CAPTURED.value:
                 pay_rec.payment_status = PaymentStatus.CAPTURED.value
                 pay_rec.provider_payment_id = payment_id
                 pay_rec.verified_at = now
-                if pay_rec.coupon_code:
-                    promo = (await db.execute(select(PromoCode).where(PromoCode.code == pay_rec.coupon_code))).scalars().first()
-                    if promo:
-                        existing_red = (
-                            await db.execute(
-                                select(PromoRedemption).where(
-                                    and_(PromoRedemption.promo_code_id == promo.id, PromoRedemption.user_id == pay_rec.user_id)
-                                )
-                            )
-                        ).scalars().first()
-                        if not existing_red:
-                            promo.times_redeemed = (promo.times_redeemed or 0) + 1
-                            db.add(
-                                PromoRedemption(
-                                    promo_code_id=promo.id,
-                                    user_id=pay_rec.user_id,
-                                    discount_applied_paise=pay_rec.discount_amount or 0,
-                                    final_price_paise=pay_rec.amount,
-                                )
-                            )
+                await cls._record_coupon_redemption_once(db, pay_rec)
                 notes = payload_entity.get("notes", {}) or {}
                 authoritative_plan_id = pay_rec.plan_id or notes.get("plan_id") or "PLAN_CORE_PASS"
                 sub = await SubscriptionService.activate_subscription(
@@ -337,11 +358,37 @@ class PaymentService:
                 pay_rec.subscription_id = sub.id
 
         elif event_type == "payment.failed" and order_id:
-            pay_q = select(Payment).where(Payment.provider_order_id == order_id)
+            pay_q = select(Payment).where(Payment.provider_order_id == order_id).with_for_update()
             pay_res = await db.execute(pay_q)
             pay_rec = pay_res.scalars().first()
-            if pay_rec:
+            if pay_rec and (pay_rec.payment_status or "").upper() != PaymentStatus.CAPTURED.value:
                 pay_rec.payment_status = PaymentStatus.FAILED.value
+
+        elif event_type in ("refund.processed", "payment.refunded"):
+            refund_entity = payload.get("payload", {}).get("refund", {}).get("entity", {}) or {}
+            ref_payment_id = refund_entity.get("payment_id") or payment_id
+            ref_amount = refund_entity.get("amount")
+            pay_rec = None
+            if ref_payment_id:
+                pay_rec = (
+                    await db.execute(select(Payment).where(Payment.provider_payment_id == ref_payment_id).with_for_update())
+                ).scalars().first()
+            elif order_id:
+                pay_rec = (
+                    await db.execute(select(Payment).where(Payment.provider_order_id == order_id).with_for_update())
+                ).scalars().first()
+            if pay_rec and (pay_rec.payment_status or "").upper() != PaymentStatus.REFUNDED.value:
+                is_full = ref_amount is None or int(ref_amount) >= int(pay_rec.amount or 0)
+                if is_full:
+                    pay_rec.payment_status = PaymentStatus.REFUNDED.value
+                    if pay_rec.subscription_id:
+                        sub_rec = (
+                            await db.execute(select(Subscription).where(Subscription.id == pay_rec.subscription_id))
+                        ).scalars().first()
+                        if sub_rec:
+                            sub_rec.status = SubscriptionStatus.CANCELLED.value
+                    from app.services.auth_cache import AuthCache
+                    await AuthCache.invalidate_subscription(pay_rec.user_id)
 
         elif event_type == "subscription.halted":
             sub_id = payload.get("payload", {}).get("subscription", {}).get("entity", {}).get("id")

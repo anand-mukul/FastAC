@@ -28,7 +28,12 @@ export default function LandingPage() {
   const [selectedLang, setSelectedLang] = useState<"cpp" | "java" | "python">("cpp");
   const [testRunStatus, setTestRunStatus] = useState<"idle" | "running" | "passed">("idle");
 
-  const apiDocsUrl = `${process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"}/docs`;
+  const apiDocsUrl = process.env.NEXT_PUBLIC_API_URL
+    ? `${process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "")}/docs`
+    : process.env.NODE_ENV === "development"
+      ? "http://127.0.0.1:8000/docs"
+      : "/api/health";
+  const isDocsEndpoint = apiDocsUrl.endsWith("/docs");
 
   const codeSnippets: Record<"cpp" | "java" | "python", string> = {
     cpp: `// FastAC • Optimized CodeChef Contest Template
@@ -218,7 +223,7 @@ if __name__ == "__main__":
             rel="noreferrer"
             className="hover:text-white transition flex items-center gap-1"
           >
-            <span>API</span>
+            <span>{isDocsEndpoint ? "API" : "Status"}</span>
             <ExternalLink className="w-3 h-3 text-zinc-500" />
           </a>
         </nav>
@@ -651,7 +656,7 @@ if __name__ == "__main__":
                   rel="noreferrer"
                   className="hover:text-white transition flex items-center gap-1.5"
                 >
-                  <span>FastAPI Docs</span>
+                  <span>{isDocsEndpoint ? "FastAPI Docs" : "System Health"}</span>
                   <ExternalLink className="w-3.5 h-3.5 text-zinc-500" />
                 </a>
               </li>

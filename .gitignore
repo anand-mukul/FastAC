@@ -69,6 +69,7 @@ frontend/.env.*
 extension/.env
 extension/.env.*
 !extension/.env.example
+!extension/.env.production.example
 *.pem
 *.key
 
@@ -139,7 +140,11 @@ htmlcov/
 *.sqlite3
 fastac.db*
 backend/fastac.db*
+# Track Alembic migration scripts so deploys (Render/Docker) stay schema-synchronized
 backend/alembic/versions/*
+!backend/alembic/versions/.gitkeep
+!backend/alembic/versions/*.py
+backend/alembic/versions/__pycache__/
 backend/app/tests/*
 # ------------------------------------------------------------------------------
 # 11. Prompts, Scratch Notes & Specs

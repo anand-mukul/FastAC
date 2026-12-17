@@ -5,10 +5,11 @@ Reference: https://api-docs.deepseek.com/
 """
 
 import time
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from typing import Any, AsyncIterator, Dict, List, Optional, Type, TypeVar
 import httpx
 from pydantic import BaseModel
 from app.ai.openai_provider import OpenAIProvider
+from app.ai.provider import acquire_ai_http_client, iter_openai_sse_chunks
 from app.ai.parsers.response_parser import parse_structured_response
 from app.core.config import settings
 from app.core.logging import logger
@@ -67,13 +68,14 @@ class DeepSeekProvider(OpenAIProvider):
         messages: List[Dict[str, str]],
         json_mode: bool = False,
         include_thinking_control: bool = True,
+        force_disable_thinking: bool = False,
     ) -> Dict[str, Any]:
         """
         Builds optimized request payload for DeepSeek API.
-        Enforces proper token budget (min 8192) and reasoning controls.
+        Enforces V4.1 token budget (min 8192, configurable up to 65536) and OpenAI-format reasoning controls.
         """
         max_tokens = max(
-            getattr(settings, "DEEPSEEK_MAX_TOKENS", 8192) or 8192,
+            getattr(settings, "DEEPSEEK_MAX_TOKENS", 16384) or 16384,
             getattr(settings, "AI_MAX_OUTPUT_TOKENS", 8192) or 8192,
         )
 
@@ -85,17 +87,21 @@ class DeepSeekProvider(OpenAIProvider):
 
         thinking_enabled = False
         is_native_reasoner = "reasoner" in (self._model_name or "").lower()
+        disable_cfg = force_disable_thinking or bool(getattr(settings, "DEEPSEEK_DISABLE_THINKING", True))
+        effort_cfg = (getattr(settings, "DEEPSEEK_EFFORT", None) or "low").strip().lower()
+
         if include_thinking_control and not is_native_reasoner:
-            if getattr(settings, "DEEPSEEK_DISABLE_THINKING", True):
+            if disable_cfg or effort_cfg == "none":
                 payload["thinking"] = {"type": "disabled"}
             else:
                 thinking_enabled = True
-                if getattr(settings, "DEEPSEEK_EFFORT", None):
-                    payload["effort"] = settings.DEEPSEEK_EFFORT
+                payload["thinking"] = {"type": "enabled"}
+                if effort_cfg in ("low", "high", "max", "minimal", "medium", "xhigh", "ultra"):
+                    payload["reasoning_effort"] = effort_cfg
         elif is_native_reasoner:
             thinking_enabled = True
 
-        # DeepSeek API rejects temperature when thinking/reasoning mode is active
+        # DeepSeek API does not apply temperature when thinking mode is active
         if not thinking_enabled:
             payload["temperature"] = settings.AI_TEMPERATURE
 
@@ -103,6 +109,22 @@ class DeepSeekProvider(OpenAIProvider):
             payload["response_format"] = {"type": "json_object"}
 
         return payload
+
+    def _capture_deepseek_usage(self, data: Dict[str, Any]) -> None:
+        usage = data.get("usage") or {}
+        if not usage:
+            return
+        details = usage.get("completion_tokens_details") or {}
+        prompt_details = usage.get("prompt_tokens_details") or {}
+        cached_tok = usage.get("prompt_cache_hit_tokens") or prompt_details.get("cached_tokens") or 0
+        reasoning_tok = details.get("reasoning_tokens") or 0
+        self._record_usage(
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            usage.get("total_tokens"),
+            cached_tokens=cached_tok,
+            thinking_tokens=reasoning_tok,
+        )
 
     async def generate_text(
         self,
@@ -119,11 +141,11 @@ class DeepSeekProvider(OpenAIProvider):
         payload = self._build_payload(messages, json_mode=False)
         url = f"{self._base_url}/chat/completions"
 
-        async with httpx.AsyncClient(timeout=settings.AI_TIMEOUT_SECONDS) as client:
+        async with acquire_ai_http_client() as client:
             try:
                 response = await client.post(url, json=payload, headers=headers)
-                # If upstream rejected the thinking parameter, retry once without it
-                if response.status_code == 400 and "thinking" in payload:
+                # If upstream rejected the thinking/reasoning_effort parameter, retry once without them
+                if response.status_code == 400 and ("thinking" in payload or "reasoning_effort" in payload):
                     fallback_payload = self._build_payload(messages, json_mode=False, include_thinking_control=False)
                     response = await client.post(url, json=fallback_payload, headers=headers)
             except httpx.TimeoutException as exc:
@@ -139,9 +161,7 @@ class DeepSeekProvider(OpenAIProvider):
             raise RuntimeError(f"DeepSeek API responded with HTTP {response.status_code}")
 
         data = response.json()
-        usage = data.get("usage") or {}
-        if usage:
-            self._record_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
+        self._capture_deepseek_usage(data)
         try:
             choice = data["choices"][0]
             msg = choice.get("message", {})
@@ -174,10 +194,10 @@ class DeepSeekProvider(OpenAIProvider):
         payload = self._build_payload(messages, json_mode=True)
         url = f"{self._base_url}/chat/completions"
 
-        async with httpx.AsyncClient(timeout=settings.AI_TIMEOUT_SECONDS) as client:
+        async with acquire_ai_http_client() as client:
             try:
                 response = await client.post(url, json=payload, headers=headers)
-                if response.status_code == 400 and "thinking" in payload:
+                if response.status_code == 400 and ("thinking" in payload or "reasoning_effort" in payload):
                     fallback_payload = self._build_payload(messages, json_mode=True, include_thinking_control=False)
                     response = await client.post(url, json=fallback_payload, headers=headers)
             except httpx.TimeoutException as exc:
@@ -192,9 +212,7 @@ class DeepSeekProvider(OpenAIProvider):
             raise RuntimeError(f"DeepSeek API error (HTTP {response.status_code}): {response.text[:200]}")
 
         data = response.json()
-        usage = data.get("usage") or {}
-        if usage:
-            self._record_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
+        self._capture_deepseek_usage(data)
         try:
             choice = data["choices"][0]
             message_obj = choice.get("message", {})
@@ -208,11 +226,23 @@ class DeepSeekProvider(OpenAIProvider):
         if refusal:
             raise RuntimeError(f"DeepSeek refused to generate response: {refusal}")
 
-        # Recovery mechanism: If content is empty but reasoning contains valid JSON, extract from reasoning
+        # Recovery mechanism 1: If content is empty/whitespace (json_object blank-spaces edge case) and reasoning holds JSON
         if (raw_text is None or not str(raw_text).strip()) and reasoning_text:
             if "{" in reasoning_text and "}" in reasoning_text:
                 logger.info("DeepSeek returned empty content but found JSON structure in reasoning_content; recovering.")
                 raw_text = reasoning_text
+
+        # Recovery mechanism 2: If json_object with thinking returned blank whitespace, retry once with thinking disabled
+        if (raw_text is None or not str(raw_text).strip()) and payload.get("thinking", {}).get("type") == "enabled":
+            retry_payload = self._build_payload(messages, json_mode=True, force_disable_thinking=True)
+            async with acquire_ai_http_client() as retry_client:
+                retry_resp = await retry_client.post(url, json=retry_payload, headers=headers)
+                if retry_resp.status_code == 200:
+                    retry_data = retry_resp.json()
+                    self._capture_deepseek_usage(retry_data)
+                    retry_choice = (retry_data.get("choices") or [{}])[0]
+                    raw_text = (retry_choice.get("message") or {}).get("content")
+                    finish_reason = retry_choice.get("finish_reason") or finish_reason
 
         if raw_text is None or not str(raw_text).strip():
             if finish_reason == "length":
@@ -222,6 +252,26 @@ class DeepSeekProvider(OpenAIProvider):
             raise ValueError(f"DeepSeek returned empty content (finish_reason={finish_reason}).")
 
         return parse_structured_response(raw_text, response_schema, finish_reason=finish_reason)
+
+    async def stream_text(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+    ) -> AsyncIterator[str]:
+        if not self._has_valid_key():
+            raise ValueError("DeepSeek API key is not configured.")
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+        payload = self._build_payload(messages, json_mode=False)
+        async for chunk in iter_openai_sse_chunks(
+            f"{self._base_url}/chat/completions",
+            payload,
+            self._get_headers(),
+            "DeepSeek",
+        ):
+            yield chunk
 
     async def check_connection(self) -> Dict[str, Any]:
         """
@@ -239,10 +289,11 @@ class DeepSeekProvider(OpenAIProvider):
 
         t0 = time.perf_counter()
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with acquire_ai_http_client() as client:
                 res = await client.get(
                     f"{self._base_url}/models",
                     headers=self._get_headers(),
+                    timeout=8.0,
                 )
                 latency_ms = round((time.perf_counter() - t0) * 1000, 2)
 

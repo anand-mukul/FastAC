@@ -233,15 +233,18 @@ export class ReliabilityEngine {
 
     // Wrap execution inside managed scheduler promise
     const taskPromise = (async () => {
-      // Wait for concurrency slot if active count exceeds limit
-      while (this.activeCount >= this.maxConcurrency) {
-        if (signal?.aborted) throw new Error('Request cancelled by user before execution slot opened');
-        await new Promise((r) => setTimeout(r, 100));
+      // Only interactive AI operations queue behind the single concurrency slot.
+      // Lightweight background health/status probes bypass the AI queue so offline checks
+      // or retries never block user-triggered generation/optimization.
+      if (isInteractive) {
+        while (this.activeCount >= this.maxConcurrency) {
+          if (signal?.aborted) throw new Error('Request cancelled by user before execution slot opened');
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        this.activeCount++;
+        this.metrics.inFlightRequests = this.activeCount;
+        this.notifyListeners();
       }
-
-      this.activeCount++;
-      this.metrics.inFlightRequests = this.activeCount;
-      this.notifyListeners();
 
       const startTime = Date.now();
       let lastErr: Error | null = null;
@@ -302,9 +305,11 @@ export class ReliabilityEngine {
 
         throw lastErr || new Error('Request failed after max retries');
       } finally {
-        this.activeCount = Math.max(0, this.activeCount - 1);
+        if (isInteractive) {
+          this.activeCount = Math.max(0, this.activeCount - 1);
+          this.metrics.inFlightRequests = this.activeCount;
+        }
         this.inFlightMap.delete(operationKey);
-        this.metrics.inFlightRequests = this.activeCount;
         this.notifyListeners();
       }
     })();

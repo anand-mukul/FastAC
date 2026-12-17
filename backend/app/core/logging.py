@@ -198,10 +198,15 @@ class StandardConsoleFormatter(logging.Formatter):
         else:
             level_tag = f"[{level_str}]"
 
-        logger_tag = f"[{record.name}]"
+        display_name = "uvicorn.server" if (record.name == "uvicorn.error" and record.levelno < logging.ERROR) else record.name
+        logger_tag = f"[{display_name}]"
 
         req_id = getattr(record, "request_id", None)
-        req_tag = f" [req={req_id[:8]}]" if req_id else ""
+        if req_id:
+            compact_id = req_id if len(req_id) <= 20 else f"{req_id[:8]}..{req_id[-6:]}"
+            req_tag = f" [req={compact_id}]"
+        else:
+            req_tag = ""
 
         try:
             message = record.getMessage()

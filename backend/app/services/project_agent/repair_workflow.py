@@ -163,10 +163,12 @@ class RepairWorkflow:
             f"Return ONLY the complete corrected file inside triple backticks, changing only what is required to fix the error."
         )
         try:
+            from app.ai.openrouter_provider import is_free_openrouter_model
             raw = await AIGateway.execute_text(
                 prompt=prompt,
                 system_prompt="You are a build diagnostic repair agent. Return only the repaired complete file content inside markdown code fences.",
                 primary_provider=provider,
+                is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
                 user_id=user_id,
                 request=request,
                 response=response,

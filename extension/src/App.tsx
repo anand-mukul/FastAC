@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { ProblemCard } from './components/ProblemCard';
 import { SmartClipboard } from './components/SmartClipboard';
@@ -7,9 +7,9 @@ import { AISettingsModal } from './components/AISettingsModal';
 import { LoadingState } from './components/LoadingState';
 import { useEditorStatus } from './hooks/useEditorStatus';
 import { AISystemService } from './services/api';
-import { StorageService, AIMode } from './services/storage';
+import { StorageService, AIMode, getDefaultApiBaseUrl } from './services/storage';
 import { AIStatusResponseDTO } from './types/ai';
-import { Sparkles, ClipboardList, Zap, Lock, ArrowLeft } from 'lucide-react';
+import { Sparkles, ClipboardList, Zap, Lock, ArrowLeft, ArrowUpCircle, X } from 'lucide-react';
 import { ReliabilityEngine } from './services/reliability-engine';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -17,9 +17,10 @@ import { AccountView } from './components/AccountView';
 import { AuthGate } from './components/AuthGate';
 import { EmailVerificationGate } from './components/EmailVerificationGate';
 import { SafeAutoPilot } from './components/SafeAutoPilot';
-import { Toast, ToastNotification } from './components/Toast';
+import { Toast, ToastNotification, ToastVariant } from './components/Toast';
 import { AnalyticsService } from './services/analytics-service';
 import { AuthService } from './services/auth-service';
+import { RemoteConfigService, ExtensionUpdateStatus } from './services/remote-config';
 
 export interface AppProps {
   isSidePanel?: boolean;
@@ -33,6 +34,7 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
     problemContext,
     isSupportedPage,
     loading,
+    isRefreshing,
     refreshStatus,
   } = useEditorStatus();
 
@@ -43,6 +45,7 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
 
   const [selectedLanguage, setSelectedLanguage] = useState<string>('C++');
   const [activeToast, setActiveToast] = useState<ToastNotification | null>(null);
+  const toastSeqRef = useRef<number>(1);
 
   // Backend & AI Status
   const [backendOnline, setBackendOnline] = useState<boolean>(false);
@@ -50,11 +53,13 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
   const [aiMode, setAiMode] = useState<AIMode>('free');
   const [aiStatus, setAiStatus] = useState<AIStatusResponseDTO | null>(null);
 
-  // In-flow settings drawer (replaces popups/clipping modals)
+  // In-flow settings drawer
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
 
   // 3 Core navigation tabs: Practice | Assistant | Clipboard
   const [activeSubView, setActiveSubView] = useState<SubView>('code');
+  const [otaUpdate, setOtaUpdate] = useState<ExtensionUpdateStatus | null>(null);
+  const [dismissedUpdateVer, setDismissedUpdateVer] = useState<string | null>(null);
 
   // Auto-sync selected language with detected problem language
   useEffect(() => {
@@ -67,12 +72,40 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
     AnalyticsService.init();
   }, []);
 
-  const showToast = useCallback((message: string, isError = false) => {
-    setActiveToast({ message, isError });
+  // Global Escape shortcut to dismiss settings drawer
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSettingsOpen]);
+
+  const showToast = useCallback((message: string, isError = false, variant?: ToastVariant) => {
+    toastSeqRef.current += 1;
+    setActiveToast({
+      id: toastSeqRef.current,
+      message: message.replace(/^[✓⚠️🚀🎉🔒]+\s*/u, ''),
+      isError,
+      variant: variant || (isError ? 'error' : 'success'),
+    });
   }, []);
 
   const handleDismissToast = useCallback(() => {
     setActiveToast(null);
+  }, []);
+
+  // Keep backendOnline synchronized with any successful API/auth call across the extension
+  useEffect(() => {
+    const unsub = ReliabilityEngine.subscribe((metrics) => {
+      if (metrics.backendOnline) {
+        setBackendOnline(true);
+      }
+    });
+    return unsub;
   }, []);
 
   const checkBackendStatus = useCallback(async () => {
@@ -81,19 +114,18 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
       setAiMode(s.aiMode);
 
       let isHealthy = false;
+      const base = AISystemService.getBaseUrl();
       try {
         const health = await AISystemService.getHealth();
-        isHealthy = health.status === 'healthy';
+        isHealthy = health?.status === 'healthy';
       } catch {
-        // Windows IPv4/IPv6 Fallback: If localhost failed, test 127.0.0.1
-        const currentUrl = AISystemService.getBaseUrl();
-        if (currentUrl.includes('localhost')) {
+        if (base.includes('localhost')) {
           try {
-            const fallbackUrl = currentUrl.replace('localhost', '127.0.0.1');
+            const fallbackUrl = base.replace('localhost', '127.0.0.1');
             AISystemService.setBaseUrl(fallbackUrl);
             AuthService.setBaseUrl(fallbackUrl);
             const health = await AISystemService.getHealth();
-            isHealthy = health.status === 'healthy';
+            isHealthy = health?.status === 'healthy';
           } catch {}
         }
       }
@@ -106,7 +138,6 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
         return;
       }
 
-      // Check provider AI status independently without pulling backend offline
       try {
         const status = await AISystemService.getStatus(s.aiMode === 'managed' ? undefined : activeProvider);
         setAiStatus(status);
@@ -114,6 +145,12 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
         console.warn('[FastAC] AI provider status check warning:', aiErr);
         setAiStatus(null);
       }
+
+      RemoteConfigService.getUpdateStatus(AISystemService.getBaseUrl())
+        .then((upd) => {
+          if (upd?.updateAvailable) setOtaUpdate(upd);
+        })
+        .catch(() => {});
     } catch {
       setBackendOnline(false);
       setAiStatus(null);
@@ -122,209 +159,290 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
   }, [activeProvider]);
 
   useEffect(() => {
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
     StorageService.getSettings().then(async (s) => {
-      const defaultUrl = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000';
+      if (cancelled) return;
+      const defaultUrl = getDefaultApiBaseUrl();
       const activeUrl = s.backendUrl || defaultUrl;
       AISystemService.setBaseUrl(activeUrl);
       AuthService.setBaseUrl(activeUrl);
       setActiveProvider(s.activeProvider);
       setAiMode(s.aiMode);
-      checkBackendStatus();
+      await checkBackendStatus();
     });
+
+    const handleOnlineOrFocus = () => {
+      checkBackendStatus();
+    };
+    window.addEventListener('online', handleOnlineOrFocus);
+    window.addEventListener('focus', handleOnlineOrFocus);
+
+    // If still offline after initial mount, perform one quiet background re-check
+    retryTimer = setTimeout(() => {
+      if (!cancelled && !ReliabilityEngine.getMetrics().backendOnline) {
+        checkBackendStatus();
+      }
+    }, 3500);
+
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      window.removeEventListener('online', handleOnlineOrFocus);
+      window.removeEventListener('focus', handleOnlineOrFocus);
+    };
   }, [checkBackendStatus]);
 
-  const handleFullRefresh = () => {
+  const handleFullRefresh = useCallback(() => {
     refreshStatus();
     refreshAuth();
     checkBackendStatus();
-  };
+    showToast('Workspace & status refreshed', false, 'info');
+  }, [refreshStatus, refreshAuth, checkBackendStatus, showToast]);
 
   const getFooterAIStatus = () => {
     if (!backendOnline) return 'Offline';
-    if (aiMode === 'managed') return 'Connected';
+    if (aiMode === 'managed') return 'Cloud Connected';
     switch (activeProvider?.toLowerCase()) {
       case 'deepseek':
-        return 'DeepSeek connected';
+        return 'DeepSeek Ready';
       case 'gemini':
-        return 'Gemini connected';
+        return 'Gemini Ready';
       case 'openai':
-        return 'OpenAI connected';
+        return 'OpenAI Ready';
       case 'openrouter':
-        return 'OpenRouter connected';
+        return 'OpenRouter Ready';
       default:
         return 'Connected';
     }
   };
 
   return (
-    <div className="w-full min-h-screen bg-slate-950 text-slate-100 p-3 flex flex-col gap-2.5 select-none font-sans">
-      {/* Clean, Single-Row Header */}
+    <div className="w-full h-full bg-slate-950 text-slate-100 flex flex-col select-none font-sans overflow-hidden">
+      {/* Sticky Apple Frosted Header */}
       <Header
         onRefresh={handleFullRefresh}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen((prev) => !prev)}
         planName={isPrivileged ? 'Admin Pass' : (subscription?.plan_name || 'Free')}
-        isLoading={loading}
+        isLoading={loading || isRefreshing}
         isSidePanel={isSidePanel}
       />
 
-      {/* Settings Drawer (Raycast/Linear UX: Manage AI | Account & Preferences) */}
-      {isSettingsOpen ? (
-        <div className="flex-1 flex flex-col animate-fade-in pb-2">
-          <AISettingsModal
-            isOpen={isSettingsOpen}
-            onClose={() => setIsSettingsOpen(false)}
-            activeProvider={activeProvider}
-            onSelectProvider={(p) => {
-              if (p !== activeProvider) {
-                setActiveProvider(p);
-                showToast(`Switched provider to ${p}`);
-              }
-            }}
-            aiStatus={aiStatus}
-            onRefreshStatus={checkBackendStatus}
-            onOpenFullAccount={() => setActiveSubView('full_account')}
-          />
+      {otaUpdate?.updateAvailable && dismissedUpdateVer !== otaUpdate.latestVersion && (
+        <div className="mx-3 mt-2 px-2.5 py-1.5 rounded-xl border border-indigo-500/35 bg-indigo-500/12 flex items-center justify-between gap-2 text-[11px]">
+          <button
+            onClick={() => chrome.tabs?.create?.({ url: otaUpdate.downloadUrl })}
+            className="flex items-center gap-1.5 text-indigo-200 hover:text-white font-medium text-left cursor-pointer truncate"
+            title={otaUpdate.releaseNotes || 'Download latest FastAC extension release'}
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <span className="truncate">
+              Update v{otaUpdate.latestVersion} available
+            </span>
+          </button>
+          <button
+            onClick={() => setDismissedUpdateVer(otaUpdate.latestVersion)}
+            aria-label="Dismiss update notice"
+            className="text-slate-400 hover:text-slate-200 p-0.5 cursor-pointer shrink-0"
+          >
+            <X className="w-3 h-3" />
+          </button>
         </div>
-      ) : loading && !editorStatus && activeSubView === 'code' ? (
-        <LoadingState message="Connecting to CodeChef practice editor & AI backend..." />
-      ) : !user ? (
-        <AuthGate onNotify={showToast} />
-      ) : !user.email_verified && activeSubView !== 'full_account' ? (
-        <EmailVerificationGate
-          user={user}
-          onVerified={refreshAuth}
-          onNotify={showToast}
-          onLogout={logout}
-        />
-      ) : (
-        <main className="flex flex-col gap-2.5">
-          {/* Active Problem Card (shown on Practice and Assistant tabs) */}
-          {(activeSubView === 'code' || activeSubView === 'autopilot') && (
-            <ProblemCard
-              problem={problemContext}
-              isSupported={isSupportedPage}
-              onRefresh={handleFullRefresh}
-              isLoading={loading}
-            />
-          )}
-
-          {/* 3 Core Tabs: Practice | Assistant | Clipboard */}
-          {activeSubView !== 'full_account' && (
-            <div className="flex items-center p-0.5 bg-slate-900 border border-slate-800 rounded-lg text-xs">
-              <button
-                onClick={() => setActiveSubView('code')}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md font-medium text-xs whitespace-nowrap transition-colors cursor-pointer ${
-                  activeSubView === 'code'
-                    ? 'bg-slate-800 text-white shadow-xs'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5 shrink-0 text-indigo-400" />
-                <span>Practice</span>
-              </button>
-
-              <button
-                onClick={() => setActiveSubView('autopilot')}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md font-medium text-xs whitespace-nowrap transition-colors cursor-pointer ${
-                  activeSubView === 'autopilot'
-                    ? 'bg-slate-800 text-white shadow-xs'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Zap className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Assistant</span>
-                {!hasAutopilot && (
-                  <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0 ml-0.5" />
-                )}
-              </button>
-
-              <button
-                onClick={() => setActiveSubView('clipboard')}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md font-medium text-xs whitespace-nowrap transition-colors cursor-pointer ${
-                  activeSubView === 'clipboard'
-                    ? 'bg-slate-800 text-white shadow-xs'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <ClipboardList className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                <span>Clipboard</span>
-              </button>
-            </div>
-          )}
-
-          {/* Tab 1: AI Code Practice (Generate & Optimize) */}
-          {activeSubView === 'code' && (
-            <div className="flex flex-col gap-2.5 animate-fade-in">
-              <AIActions
-                problemContext={problemContext}
-                selectedLanguage={selectedLanguage}
-                onSelectLanguage={setSelectedLanguage}
-                providerOverride={aiMode === 'managed' ? undefined : activeProvider}
-                onNotify={showToast}
-              />
-            </div>
-          )}
-
-          {/* Tab 2: FastAC Assistant (Safe AutoPilot) */}
-          {activeSubView === 'autopilot' && (
-            <div className="animate-fade-in">
-              <SafeAutoPilot
-                problemContext={problemContext}
-                selectedLanguage={selectedLanguage}
-                providerOverride={aiMode === 'managed' ? undefined : activeProvider}
-                onNotify={showToast}
-              />
-            </div>
-          )}
-
-          {/* Tab 3: Smart Clipboard */}
-          {activeSubView === 'clipboard' && (
-            <div className="animate-fade-in">
-              <SmartClipboard
-                onNotify={showToast}
-              />
-            </div>
-          )}
-
-          {/* Full Account & Devices Detail View (accessible via Settings) */}
-          {activeSubView === 'full_account' && (
-            <div className="animate-fade-in flex flex-col gap-2.5">
-              <button
-                onClick={() => setActiveSubView('code')}
-                className="self-start text-[11px] text-slate-400 hover:text-white flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900/80 hover:bg-slate-800 border border-slate-800/80 transition-all font-medium cursor-pointer shadow-xs"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Practice</span>
-              </button>
-              <AccountView onNotify={showToast} />
-            </div>
-          )}
-        </main>
       )}
 
-      {/* Auto-Dismissing Toast */}
+      {/* Scrollable Content Region */}
+      <div className="flex-1 overflow-y-auto px-3 py-2.5 flex flex-col gap-2.5">
+        {isSettingsOpen ? (
+          <div className="flex-1 flex flex-col animate-fade-in pb-2">
+            <AISettingsModal
+              isOpen={isSettingsOpen}
+              onClose={() => setIsSettingsOpen(false)}
+              activeProvider={activeProvider}
+              onSelectProvider={(p) => {
+                if (p !== activeProvider) {
+                  setActiveProvider(p);
+                  showToast(`Switched AI provider to ${p}`, false, 'info');
+                }
+              }}
+              aiStatus={aiStatus}
+              onRefreshStatus={checkBackendStatus}
+              onOpenFullAccount={() => setActiveSubView('full_account')}
+            />
+          </div>
+        ) : loading && !problemContext && !editorStatus && activeSubView === 'code' ? (
+          <LoadingState message="Connecting to CodeChef editor & FastAC engine..." />
+        ) : !user ? (
+          <AuthGate onNotify={showToast} />
+        ) : !user.email_verified && activeSubView !== 'full_account' ? (
+          <EmailVerificationGate
+            user={user}
+            onVerified={refreshAuth}
+            onNotify={showToast}
+            onLogout={logout}
+          />
+        ) : (
+          <main className="flex flex-col gap-2.5 pb-1">
+            {/* Active Problem Context Pill Card */}
+            {(activeSubView === 'code' || activeSubView === 'autopilot') && (
+              <ProblemCard
+                problem={problemContext}
+                editorStatus={editorStatus}
+                isSupported={isSupportedPage}
+                onRefresh={handleFullRefresh}
+                isLoading={loading || isRefreshing}
+              />
+            )}
+
+            {/* Apple HIG Segmented Navigation */}
+            {activeSubView !== 'full_account' && (
+              <nav
+                role="tablist"
+                aria-label="Primary workspace views"
+                className="fa-segment-track flex items-center text-[11.5px]"
+              >
+                <button
+                  role="tab"
+                  aria-selected={activeSubView === 'code'}
+                  onClick={() => setActiveSubView('code')}
+                  className={`fa-segment-pill flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 font-medium whitespace-nowrap cursor-pointer ${
+                    activeSubView === 'code'
+                      ? 'fa-segment-pill-active font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-indigo-400" />
+                  <span>Practice</span>
+                </button>
+
+                <button
+                  role="tab"
+                  aria-selected={activeSubView === 'autopilot'}
+                  onClick={() => setActiveSubView('autopilot')}
+                  className={`fa-segment-pill flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 font-medium whitespace-nowrap cursor-pointer ${
+                    activeSubView === 'autopilot'
+                      ? 'fa-segment-pill-active font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Assistant</span>
+                  {!hasAutopilot && (
+                    <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                  )}
+                </button>
+
+                <button
+                  role="tab"
+                  aria-selected={activeSubView === 'clipboard'}
+                  onClick={() => setActiveSubView('clipboard')}
+                  className={`fa-segment-pill flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 font-medium whitespace-nowrap cursor-pointer ${
+                    activeSubView === 'clipboard'
+                      ? 'fa-segment-pill-active font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                  <span>Clipboard</span>
+                </button>
+              </nav>
+            )}
+
+            {/* Tab 1: AI Code Practice */}
+            {activeSubView === 'code' && (
+              <div className="flex flex-col gap-2.5 animate-fade-in">
+                <AIActions
+                  problemContext={problemContext}
+                  selectedLanguage={selectedLanguage}
+                  onSelectLanguage={setSelectedLanguage}
+                  providerOverride={aiMode === 'managed' ? undefined : activeProvider}
+                  onNotify={showToast}
+                  onOpenSettings={() => setIsSettingsOpen(true)}
+                />
+              </div>
+            )}
+
+            {/* Tab 2: Practice Assistant (Safe AutoPilot) */}
+            {activeSubView === 'autopilot' && (
+              <div className="animate-fade-in">
+                <SafeAutoPilot
+                  problemContext={problemContext}
+                  selectedLanguage={selectedLanguage}
+                  providerOverride={aiMode === 'managed' ? undefined : activeProvider}
+                  onNotify={showToast}
+                />
+              </div>
+            )}
+
+            {/* Tab 3: Smart Clipboard */}
+            {activeSubView === 'clipboard' && (
+              <div className="animate-fade-in">
+                <SmartClipboard onNotify={showToast} />
+              </div>
+            )}
+
+            {/* Full Account & Diagnostics Detail View */}
+            {activeSubView === 'full_account' && (
+              <div className="animate-fade-in flex flex-col gap-2.5">
+                <button
+                  onClick={() => setActiveSubView('code')}
+                  className="fa-btn-secondary self-start text-[11px] flex items-center gap-1.5 px-2.5 py-1 font-medium cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Practice</span>
+                </button>
+                <AccountView onNotify={showToast} />
+              </div>
+            )}
+          </main>
+        )}
+      </div>
+
+      {/* Floating Apple-style Toast */}
       <Toast
         notification={activeToast}
         onDismiss={handleDismissToast}
-        duration={2800}
+        duration={3000}
       />
 
-      {/* Calm, Utilitarian Footer */}
-      <footer className="pt-2 mt-auto border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-        <span className="truncate max-w-[190px]" title={user?.email || 'Guest'}>
+      {/* Sticky Utilitarian Footer */}
+      <footer className="shrink-0 px-3 py-1.5 border-t fa-glass-bar flex items-center justify-between text-[11px] text-slate-400">
+        <button
+          type="button"
+          onClick={() => {
+            if (user) {
+              setIsSettingsOpen(false);
+              setActiveSubView('full_account');
+            }
+          }}
+          className="truncate max-w-[180px] hover:text-slate-200 transition-colors cursor-pointer text-left"
+          title={user?.email ? `Account: ${user.email}` : 'Not signed in'}
+        >
           {user?.email ? user.email.split('@')[0] : 'Guest'}
-        </span>
+        </button>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            if (!backendOnline) {
+              checkBackendStatus();
+              showToast('Checking service connection...', false, 'info');
+            } else {
+              setIsSettingsOpen(true);
+            }
+          }}
+          className="flex items-center gap-1.5 shrink-0 hover:text-slate-200 transition-colors cursor-pointer"
+          title={backendOnline ? 'Open AI Model Settings' : 'Click to retry backend connection'}
+        >
           <span
             className={`w-1.5 h-1.5 rounded-full ${
-              backendOnline ? 'bg-emerald-500' : 'bg-slate-600'
+              backendOnline ? 'bg-emerald-400' : 'bg-amber-400'
             }`}
           />
-          <span className="text-slate-400 font-normal">
-            {getFooterAIStatus()}
+          <span className="font-medium">
+            {backendOnline ? getFooterAIStatus() : 'Offline • Retry'}
           </span>
-        </div>
+        </button>
       </footer>
     </div>
   );

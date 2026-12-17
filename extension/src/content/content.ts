@@ -5,12 +5,19 @@
  * randomized nonces, strict message payload validation, and teardown timeouts.
  */
 
-import { PageDetector } from './page-detector';
+import { PageDetector, CodeChefDOMResolver } from './page-detector';
 import { PageObserver } from './page-observer';
 import { FloatingLauncher } from './floating-launcher';
 import { ExtensionMessage, MessageResponse } from '../types/messaging';
 import { EditorStatus, InsertionResult, EditorOperation } from '../types/editor';
 import { ClipboardManager } from '../clipboard/clipboard-manager';
+import { OTA_CACHE_KEY, RemoteConfigService } from '../services/remote-config';
+import { StorageService, getDefaultApiBaseUrl } from '../services/storage';
+import {
+  getProblemKey,
+  LAST_SOLUTION_STORAGE_KEY,
+  MULTIFILE_SESSION_STORAGE_KEY,
+} from '../services/solution-session';
 
 function isValidJWT(token: string): boolean {
   if (typeof token !== 'string' || !token) return false;
@@ -24,11 +31,25 @@ function isValidJWT(token: string): boolean {
   const CHANNEL_REQUEST = 'FASTAC_REQUEST';
   const CHANNEL_RESPONSE = 'FASTAC_RESPONSE';
 
+  // Helper to apply OTA DOM selectors to both isolated PageDetector and MAIN world bridge
+  let lastAppliedOtaSelectors: Record<string, string[]> | null = null;
+  const applyOtaDomSelectors = (domSelectors?: Record<string, Record<string, string[]>> | null) => {
+    CodeChefDOMResolver.setOtaDomSelectors(domSelectors);
+    const codechefSelectors = domSelectors?.codechef || null;
+    lastAppliedOtaSelectors = codechefSelectors;
+    if (bridgeSecret && codechefSelectors) {
+      sendToMainWorld('UPDATE_OTA_SELECTORS', { selectors: codechefSelectors }).catch(() => {});
+    }
+  };
+
   // Secure session authentication handshake with content-main.ts (race-free in any load order)
   let bridgeSecret = document.documentElement.getAttribute('data-fastac-sec') || '';
   if (bridgeSecret) {
     document.documentElement.removeAttribute('data-fastac-sec');
     window.dispatchEvent(new CustomEvent('FASTAC_HANDSHAKE'));
+    if (lastAppliedOtaSelectors) {
+      sendToMainWorld('UPDATE_OTA_SELECTORS', { selectors: lastAppliedOtaSelectors }).catch(() => {});
+    }
   } else if (typeof MutationObserver !== 'undefined') {
     const observer = new MutationObserver(() => {
       const incoming = document.documentElement.getAttribute('data-fastac-sec');
@@ -38,6 +59,9 @@ function isValidJWT(token: string): boolean {
         window.dispatchEvent(new CustomEvent('FASTAC_HANDSHAKE'));
         if (PageDetector.isCodeChef()) {
           FloatingLauncher.setBridgeSecret(bridgeSecret);
+        }
+        if (lastAppliedOtaSelectors) {
+          sendToMainWorld('UPDATE_OTA_SELECTORS', { selectors: lastAppliedOtaSelectors }).catch(() => {});
         }
         observer.disconnect();
       }
@@ -100,13 +124,23 @@ function isValidJWT(token: string): boolean {
   function sendToMainWorld<T>(operation: EditorOperation | string, payload?: unknown): Promise<T> {
     return new Promise((resolve, reject) => {
       const nonce = `fa_${generateSecureNonce()}`;
+      const longOps = new Set([
+        'INSERT_CODE',
+        'REPLACE_ALL',
+        'GET_VALUE',
+        'GET_EDITOR_CODE',
+        'HARVEST_WORKSPACE',
+        'APPLY_MULTIFILE_PATCH',
+        'TRIGGER_RUN',
+      ]);
+      const timeoutMs = longOps.has(String(operation).toUpperCase()) ? 10000 : 4000;
 
       const timer = setTimeout(() => {
         if (pendingRequests.has(nonce)) {
           pendingRequests.delete(nonce);
           reject(new Error(`Timeout waiting for editor operation: ${operation}`));
         }
-      }, 4000);
+      }, timeoutMs);
 
       pendingRequests.set(nonce, { resolve: resolve as (val: unknown) => void, reject, timer });
 
@@ -129,16 +163,27 @@ function isValidJWT(token: string): boolean {
   if (PageDetector.isCodeChef()) {
     FloatingLauncher.setBridgeSecret(bridgeSecret);
     let lastProblemIdentifier: string | null = null;
+    let lastSyncedFingerprint: string | null = null;
+    let floatingLauncherEnabled = true;
+    let navTimers: number[] = [];
+
+    const applyLauncherVisibility = () => {
+      if (floatingLauncherEnabled && PageDetector.isSupportedPracticePage()) {
+        FloatingLauncher.inject();
+      } else {
+        FloatingLauncher.remove();
+      }
+    };
 
     const syncCurrentProblem = () => {
       if (PageDetector.isSupportedPracticePage()) {
         try {
           const problem = PageDetector.getProblemContext();
-          const currentId = problem.problemCode || problem.problemTitle;
-          // Evict stale multi-file working memory whenever the user switches problem statements
+          const currentId = getProblemKey(problem) || problem.problemCode || problem.problemTitle;
+          // Evict stale single-file & multi-file working memory whenever the user switches problem statements
           if (lastProblemIdentifier && currentId && lastProblemIdentifier !== currentId) {
             if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-              chrome.storage.local.remove(['fastac_multifile_session_v1']);
+              chrome.storage.local.remove([MULTIFILE_SESSION_STORAGE_KEY, LAST_SOLUTION_STORAGE_KEY]);
               if (chrome.runtime && chrome.runtime.sendMessage) {
                 chrome.runtime.sendMessage({
                   type: 'SECURE_FORWARD_API',
@@ -152,6 +197,22 @@ function isValidJWT(token: string): boolean {
             lastProblemIdentifier = currentId;
           }
 
+          // Deduplicate storage/IPC broadcasts when extracted problem context has not changed
+          const fingerprint = [
+            problem.url,
+            problem.problemCode || '',
+            problem.problemTitle || '',
+            problem.language || '',
+            problem.activeFileName || '',
+            problem.extractionSuccess ? '1' : '0',
+            problem.problemStatement?.length || 0,
+          ].join('|');
+
+          if (fingerprint === lastSyncedFingerprint) {
+            return;
+          }
+          lastSyncedFingerprint = fingerprint;
+
           if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
             chrome.storage.local.set({ fastac_active_problem_v1: problem });
           }
@@ -164,19 +225,71 @@ function isValidJWT(token: string): boolean {
       }
     };
 
-    if (PageDetector.isSupportedPracticePage()) {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get(['fastac_settings_v1'], (st) => {
+        const s = st?.fastac_settings_v1;
+        floatingLauncherEnabled = s?.floatingLauncherEnabled !== false;
+        applyLauncherVisibility();
+      });
+
+      chrome.storage.onChanged?.addListener((changes, areaName) => {
+        if (areaName === 'local' && changes.fastac_settings_v1) {
+          const nextSettings = changes.fastac_settings_v1.newValue;
+          const nextEnabled = nextSettings?.floatingLauncherEnabled !== false;
+          const wasEnabled = floatingLauncherEnabled;
+          floatingLauncherEnabled = nextEnabled;
+          if (nextEnabled && !wasEnabled) {
+            try {
+              localStorage.removeItem('fastac_floating_minimized');
+            } catch {}
+          }
+          applyLauncherVisibility();
+        }
+        if (areaName === 'local' && changes[OTA_CACHE_KEY]) {
+          const nextOta = changes[OTA_CACHE_KEY].newValue;
+          applyOtaDomSelectors(nextOta?.dom_selectors);
+          syncCurrentProblem();
+        }
+      });
+
+      // Hydrate OTA remote selectors immediately and sync in background even if SidePanel isn't open
+      RemoteConfigService.getCachedConfig()
+        .then((cached) => {
+          if (cached?.dom_selectors) {
+            applyOtaDomSelectors(cached.dom_selectors);
+            syncCurrentProblem();
+          }
+        })
+        .catch(() => {});
+
+      StorageService.getSettings()
+        .then((s) => RemoteConfigService.syncIfStale(s.backendUrl || getDefaultApiBaseUrl()))
+        .then((fresh) => {
+          if (fresh?.dom_selectors) {
+            applyOtaDomSelectors(fresh.dom_selectors);
+            syncCurrentProblem();
+          }
+        })
+        .catch(() => {});
+    } else if (PageDetector.isSupportedPracticePage()) {
       FloatingLauncher.inject();
+    }
+
+    if (PageDetector.isSupportedPracticePage()) {
       syncCurrentProblem();
     }
 
     const observer = new PageObserver((changeType) => {
       if (PageDetector.isSupportedPracticePage()) {
-        FloatingLauncher.inject();
+        applyLauncherVisibility();
         syncCurrentProblem();
         if (changeType === 'NAVIGATION') {
-          setTimeout(syncCurrentProblem, 500);
-          setTimeout(syncCurrentProblem, 1500);
-          setTimeout(syncCurrentProblem, 3000);
+          navTimers.forEach((id) => clearTimeout(id));
+          navTimers = [
+            window.setTimeout(syncCurrentProblem, 500),
+            window.setTimeout(syncCurrentProblem, 1500),
+            window.setTimeout(syncCurrentProblem, 3000),
+          ];
         }
       } else {
         FloatingLauncher.remove();
@@ -187,13 +300,14 @@ function isValidJWT(token: string): boolean {
   }
 
   // --- BI-DIRECTIONAL AUTH SYNCHRONIZATION BRIDGE (Web <-> Extension) ---
-  const configuredPortalUrl = (import.meta as any).env?.VITE_WEB_PORTAL_URL || 'http://localhost:3000';
+  const defaultPortalFallback = (import.meta as any).env?.PROD ? 'https://fastac.dev' : 'http://localhost:3000';
+  const configuredPortalUrl = (import.meta as any).env?.VITE_WEB_PORTAL_URL || defaultPortalFallback;
   const TRUSTED_PORTAL_ORIGINS = new Set<string>();
 
   try {
     TRUSTED_PORTAL_ORIGINS.add(new URL(configuredPortalUrl).origin);
   } catch {
-    TRUSTED_PORTAL_ORIGINS.add('http://localhost:3000');
+    TRUSTED_PORTAL_ORIGINS.add(defaultPortalFallback);
   }
 
   // Also include any extra origins specified in VITE_ALLOWED_ORIGINS (.env)
@@ -207,14 +321,17 @@ function isValidJWT(token: string): boolean {
   const isFastACWeb = TRUSTED_PORTAL_ORIGINS.has(window.location.origin);
 
   if (isFastACWeb) {
-    // 1. Proactively push existing extension session to web dashboard on load with exact targetOrigin
+    // 1. Proactively push existing extension session to web dashboard on load with exact targetOrigin (access_token + user only)
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(['fastac_auth_tokens_v1', 'fastac_user_v1'], (st) => {
         if (st?.fastac_auth_tokens_v1?.access_token) {
           window.postMessage(
             {
               type: 'FASTAC_EXT_AUTH_SYNC',
-              tokens: st.fastac_auth_tokens_v1,
+              tokens: {
+                access_token: st.fastac_auth_tokens_v1.access_token,
+                user: st.fastac_user_v1,
+              },
             },
             window.location.origin
           );
@@ -238,7 +355,7 @@ function isValidJWT(token: string): boolean {
         typeof event.data.tokens?.access_token === 'string'
       ) {
         const tokens = event.data.tokens;
-        // Validate both tokens before writing to storage
+        // Validate both tokens before persisting
         if (tokens?.access_token && !isValidJWT(tokens.access_token)) {
           console.warn('[FastAC] Rejected malformed access token from web sync');
           return;
@@ -247,16 +364,31 @@ function isValidJWT(token: string): boolean {
           console.warn('[FastAC] Rejected malformed refresh token from web sync');
           return;
         }
-        chrome.storage.local.set({
-          fastac_auth_tokens_v1: {
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token || tokens.access_token,
-            user: tokens.user,
+        // Delegate encrypted refresh_token persistence to privileged Service Worker
+        chrome.runtime.sendMessage(
+          {
+            type: 'STORE_AUTH_TOKENS',
+            tokens: {
+              access_token: tokens.access_token,
+              refresh_token: tokens.refresh_token,
+              user: tokens.user,
+            },
           },
-          fastac_user_v1: tokens.user,
-        });
+          () => {
+            if (chrome.runtime.lastError) {
+              chrome.storage.local.set({
+                fastac_auth_tokens_v1: { access_token: tokens.access_token, saved_at: Date.now() },
+                fastac_user_v1: tokens.user,
+              });
+            }
+          }
+        );
       } else if (event.data.type === 'FASTAC_WEB_LOGOUT_SYNC') {
-        chrome.storage.local.remove(['fastac_auth_tokens_v1', 'fastac_user_v1', 'fastac_subscription_v1']);
+        chrome.runtime.sendMessage({ type: 'CLEAR_AUTH_TOKENS' }, () => {
+          if (chrome.runtime.lastError) {
+            chrome.storage.local.remove(['fastac_auth_tokens_v1', 'fastac_user_v1', 'fastac_subscription_v1']);
+          }
+        });
       } else if (event.data.type === 'FASTAC_REQUEST_AUTH_SYNC') {
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
           chrome.storage.local.get(['fastac_auth_tokens_v1', 'fastac_user_v1'], (st) => {
@@ -264,7 +396,10 @@ function isValidJWT(token: string): boolean {
               window.postMessage(
                 {
                   type: 'FASTAC_EXT_AUTH_SYNC',
-                  tokens: st.fastac_auth_tokens_v1,
+                  tokens: {
+                    access_token: st.fastac_auth_tokens_v1.access_token,
+                    user: st.fastac_user_v1,
+                  },
                 },
                 window.location.origin
               );

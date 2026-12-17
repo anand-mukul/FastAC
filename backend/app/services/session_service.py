@@ -5,7 +5,7 @@ Manages rotating refresh tokens, hash verification, concurrent session quotas, a
 
 from datetime import timedelta
 from typing import Optional, Tuple
-from sqlalchemy import select, and_
+from sqlalchemy import select, and_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 
@@ -33,26 +33,34 @@ from app.models.enums import (
 
 class SessionService:
     @classmethod
-    async def get_user_plan_session_limit(cls, db: AsyncSession, user_id: str) -> int:
+    async def get_user_plan_session_limit(
+        cls,
+        db: AsyncSession,
+        user_id: str,
+        user: Optional[User] = None,
+    ) -> int:
         """Determines the concurrent active session limit based on the user's active plan."""
-        # Platform administrators get unlimited concurrent sessions
-        user_res = await db.execute(select(User).where(User.id == user_id))
-        user = user_res.scalars().first()
+        if user is None:
+            user_res = await db.execute(select(User).where(User.id == user_id))
+            user = user_res.scalars().first()
         if user and (user.role or "").upper() == UserRole.ADMIN.value:
             return 999
 
-        sub_query = select(Subscription).where(
-            and_(Subscription.user_id == user_id, Subscription.status == SubscriptionStatus.ACTIVE.value)
-        ).order_by(Subscription.created_at.desc())
-        sub_res = await db.execute(sub_query)
-        sub = sub_res.scalars().first()
+        sub_query = (
+            select(Plan.concurrent_session_limit)
+            .join(Subscription, Subscription.plan_id == Plan.id)
+            .where(and_(Subscription.user_id == user_id, Subscription.status == SubscriptionStatus.ACTIVE.value))
+            .order_by(Subscription.created_at.desc())
+            .limit(1)
+        )
+        limit_val = (await db.execute(sub_query)).scalar_one_or_none()
+        if limit_val is not None:
+            return limit_val
 
-        plan_id = sub.plan_id if sub else PlanTier.FREE.value
-        plan_query = select(Plan).where((Plan.id == plan_id) | (Plan.id == plan_id.upper()) | (Plan.id == plan_id.lower()))
-        plan_res = await db.execute(plan_query)
-        plan = plan_res.scalars().first()
-
-        return plan.concurrent_session_limit if plan else 1
+        free_limit = (
+            await db.execute(select(Plan.concurrent_session_limit).where(Plan.id == PlanTier.FREE.value))
+        ).scalar_one_or_none()
+        return free_limit if free_limit is not None else 1
 
     @classmethod
     async def create_session(
@@ -62,6 +70,7 @@ class SessionService:
         device_id: str,
         ip_hash: Optional[str] = None,
         user_agent: Optional[str] = None,
+        commit: bool = True,
     ) -> Tuple[UserSession, str, str]:
         """
         Creates a new user session with rotating refresh token and short-lived access token.
@@ -70,8 +79,8 @@ class SessionService:
         """
         now = utc_now()
 
-        # Clean expired sessions
-        await cls.clean_expired_sessions(db, user.id)
+        # Clean expired sessions in a single bulk UPDATE without separate SELECT/commit
+        await cls.clean_expired_sessions(db, user.id, commit=False)
 
         # Retrieve active sessions
         active_sessions_query = select(UserSession).where(
@@ -84,7 +93,7 @@ class SessionService:
         active_sessions_res = await db.execute(active_sessions_query)
         active_sessions = active_sessions_res.scalars().all()
 
-        allowed_limit = await cls.get_user_plan_session_limit(db, user.id)
+        allowed_limit = await cls.get_user_plan_session_limit(db, user.id, user=user)
 
         # If user is logging in from a device that already has an active session, reuse/rotate that slot
         existing_device_session = next((s for s in active_sessions if s.device_id == device_id), None)
@@ -102,17 +111,20 @@ class SessionService:
 
         # If at or exceeding allowed limit for this scope, auto-revoke oldest active session
         # This ensures users logging in with correct credentials are never locked out
+        revoked_ids = []
         if not existing_device_session and len(same_scope_sessions) >= allowed_limit:
             sorted_sessions = sorted(same_scope_sessions, key=lambda s: s.last_seen_at or s.created_at)
             sessions_to_revoke = sorted_sessions[: len(same_scope_sessions) - allowed_limit + 1]
             for old_s in sessions_to_revoke:
                 old_s.session_status = SessionStatus.REVOKED.value
                 old_s.revoked_at = now
+                revoked_ids.append(old_s.id)
 
         # If previous session on this device existed, revoke it
         if existing_device_session:
             existing_device_session.session_status = SessionStatus.REVOKED.value
             existing_device_session.revoked_at = now
+            revoked_ids.append(existing_device_session.id)
 
         # Generate tokens
         raw_refresh_token = generate_secure_token(48)
@@ -131,8 +143,15 @@ class SessionService:
             expires_at=expires_at,
         )
         db.add(new_session)
-        await db.commit()
-        await db.refresh(new_session)
+        if commit:
+            await db.commit()
+            await db.refresh(new_session)
+        else:
+            await db.flush()
+
+        from app.services.auth_cache import AuthCache
+        for rid in revoked_ids:
+            await AuthCache.invalidate_session(rid)
 
         # Generate short-lived JWT access token
         access_token = create_access_token(
@@ -201,6 +220,8 @@ class SessionService:
             )
             db.add(log_entry)
             await db.commit()
+            from app.services.auth_cache import AuthCache
+            await AuthCache.invalidate_user(user.id)
 
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -218,6 +239,8 @@ class SessionService:
             session.session_status = SessionStatus.REVOKED.value
             session.revoked_at = now
             await db.commit()
+            from app.services.auth_cache import AuthCache
+            await AuthCache.invalidate_session(session.id)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="This device has been revoked. Re-registration required.",
@@ -244,6 +267,8 @@ class SessionService:
         db.add(new_session)
         await db.commit()
         await db.refresh(new_session)
+        from app.services.auth_cache import AuthCache
+        await AuthCache.invalidate_session(session.id)
 
         # Issue new short-lived access token
         new_access_token = create_access_token(
@@ -254,7 +279,7 @@ class SessionService:
 
     @classmethod
     async def list_active_sessions(cls, db: AsyncSession, user_id: str, current_session_id: Optional[str] = None):
-        """Returns all currently active sessions for the user with device metadata."""
+        """Returns all currently active sessions for the user with device metadata in 2 batched queries."""
         now = utc_now()
         query = select(UserSession).where(
             and_(
@@ -266,14 +291,19 @@ class SessionService:
         result = await db.execute(query)
         sessions = result.scalars().all()
 
+        device_ids = {s.device_id for s in sessions if s.device_id}
+        devices_by_id = {}
+        if device_ids:
+            dev_res = await db.execute(
+                select(UserDevice).where(
+                    and_(UserDevice.user_id == user_id, UserDevice.device_id.in_(device_ids))
+                )
+            )
+            devices_by_id = {d.device_id: d for d in dev_res.scalars().all()}
+
         output = []
         for s in sessions:
-            dev_q = select(UserDevice).where(
-                and_(UserDevice.user_id == user_id, UserDevice.device_id == s.device_id)
-            )
-            dev_res = await db.execute(dev_q)
-            dev = dev_res.scalars().first()
-
+            dev = devices_by_id.get(s.device_id)
             output.append({
                 "id": s.id,
                 "device_id": s.device_id,
@@ -301,6 +331,8 @@ class SessionService:
         session.session_status = SessionStatus.REVOKED.value
         session.revoked_at = utc_now()
         await db.commit()
+        from app.services.auth_cache import AuthCache
+        await AuthCache.invalidate_session(session_id)
 
     @classmethod
     async def terminate_all_sessions(
@@ -321,20 +353,24 @@ class SessionService:
             s.revoked_at = now
 
         await db.commit()
+        from app.services.auth_cache import AuthCache
+        await AuthCache.invalidate_user(user_id)
         return len(sessions)
 
     @classmethod
-    async def clean_expired_sessions(cls, db: AsyncSession, user_id: str) -> None:
-        """Marks expired sessions as expired in the database."""
+    async def clean_expired_sessions(cls, db: AsyncSession, user_id: str, commit: bool = True) -> None:
+        """Marks expired sessions as expired in the database in a single bulk UPDATE."""
         now = utc_now()
-        query = select(UserSession).where(
-            and_(
-                UserSession.user_id == user_id,
-                UserSession.session_status == SessionStatus.ACTIVE.value,
-                UserSession.expires_at <= now,
+        await db.execute(
+            update(UserSession)
+            .where(
+                and_(
+                    UserSession.user_id == user_id,
+                    UserSession.session_status == SessionStatus.ACTIVE.value,
+                    UserSession.expires_at <= now,
+                )
             )
+            .values(session_status=SessionStatus.EXPIRED.value)
         )
-        result = await db.execute(query)
-        for s in result.scalars().all():
-            s.session_status = SessionStatus.EXPIRED.value
-        await db.commit()
+        if commit:
+            await db.commit()

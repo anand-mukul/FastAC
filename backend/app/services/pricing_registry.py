@@ -27,29 +27,57 @@ class PricingTier:
 
 
 OFFICIAL_PRICING_CATALOG: List[PricingTier] = [
-    # Google Gemini 4 Argon (Introductory through 2026-11-30)
+    # Google Gemini 4 Carbon (formerly Gemini 4 Argon, effective 2026-12-15)
     PricingTier(
         provider="gemini",
-        model_id="gemini-4-argon",
-        input_per_million=2.00,
-        output_per_million=10.00,
-        thinking_per_million=10.00,
+        model_id="gemini-4-carbon",
+        input_per_million=4.00,
+        output_per_million=20.00,
+        cached_input_per_million=0.20,
+        thinking_per_million=20.00,
         effective_start="2026-01-01",
-        effective_end="2026-11-30",
+        effective_end=None,
         source_url="https://ai.google.dev/gemini-api/docs/pricing",
-        last_verified="2026-11-08",
+        last_verified="2026-12-16",
     ),
-    # Google Gemini 4 Argon (Standard post 2026-12-01)
+    # Google Gemini 4 Neon
+    PricingTier(
+        provider="gemini",
+        model_id="gemini-4-neon",
+        input_per_million=3.00,
+        output_per_million=15.00,
+        cached_input_per_million=0.15,
+        thinking_per_million=15.00,
+        effective_start="2026-01-01",
+        effective_end=None,
+        source_url="https://ai.google.dev/gemini-api/docs/pricing",
+        last_verified="2026-12-16",
+    ),
+    # Google Gemini 4 Hydrogen
+    PricingTier(
+        provider="gemini",
+        model_id="gemini-4-hydrogen",
+        input_per_million=1.50,
+        output_per_million=7.50,
+        cached_input_per_million=0.075,
+        thinking_per_million=7.50,
+        effective_start="2026-01-01",
+        effective_end=None,
+        source_url="https://ai.google.dev/gemini-api/docs/pricing",
+        last_verified="2026-12-16",
+    ),
+    # Google Gemini 4 Argon legacy alias -> Carbon rates post 2026-12-15
     PricingTier(
         provider="gemini",
         model_id="gemini-4-argon",
         input_per_million=4.00,
         output_per_million=20.00,
+        cached_input_per_million=0.20,
         thinking_per_million=20.00,
-        effective_start="2026-12-01",
+        effective_start="2026-01-01",
         effective_end=None,
         source_url="https://ai.google.dev/gemini-api/docs/pricing",
-        last_verified="2026-11-08",
+        last_verified="2026-12-16",
     ),
     # Google Gemini 3.8 Flash (Active through 2026-12-31)
     PricingTier(
@@ -87,32 +115,33 @@ OFFICIAL_PRICING_CATALOG: List[PricingTier] = [
         source_url="https://ai.google.dev/gemini-api/docs/pricing",
         last_verified="2026-11-08",
     ),
-    # DeepSeek Flash (DeepSeek-V4.1-Flash)
+    # DeepSeek Flash (DeepSeek-V4.1-Flash-1214) — Peak: $0.30 miss / $0.006 hit / $1.20 out; Off-peak: 50% off
     PricingTier(
         provider="deepseek",
         model_id="deepseek-flash",
         input_per_million=0.30,
         output_per_million=1.20,
-        cached_input_per_million=0.15,
+        cached_input_per_million=0.006,
         thinking_per_million=1.20,
-        off_peak_discount=0.50,  # 50% discount UTC 16:30 - 00:30
+        off_peak_discount=0.50,  # Mon-Fri 01:00-04:00 & 06:00-10:00 UTC are peak; all other times/weekends off-peak
         effective_start="2026-01-01",
         effective_end=None,
         source_url="https://api-docs.deepseek.com/quick_start/pricing/",
-        last_verified="2026-11-08",
+        last_verified="2026-12-16",
     ),
-    # DeepSeek V4 Pro
+    # DeepSeek V4 Pro (DeepSeek-V4-Pro-0813) — Peak: $1.32 miss / $0.044 hit / $3.96 out; Off-peak: 50% off
     PricingTier(
         provider="deepseek",
         model_id="deepseek-v4-pro",
-        input_per_million=0.55,
-        output_per_million=2.19,
-        cached_input_per_million=0.14,
+        input_per_million=1.32,
+        output_per_million=3.96,
+        cached_input_per_million=0.044,
+        thinking_per_million=3.96,
         off_peak_discount=0.50,
         effective_start="2026-01-01",
         effective_end=None,
         source_url="https://api-docs.deepseek.com/quick_start/pricing/",
-        last_verified="2026-11-08",
+        last_verified="2026-12-16",
     ),
     # DeepSeek Chat (Standard V3)
     PricingTier(
@@ -143,15 +172,47 @@ OFFICIAL_PRICING_CATALOG: List[PricingTier] = [
         input_per_million=0.00,
         output_per_million=0.00,
         source_url="https://openrouter.ai/pricing",
-        last_verified="2026-11-08",
+        last_verified="2026-12-14",
     ),
     PricingTier(
         provider="openrouter",
-        model_id="cohere/north-mini-code:free",
+        model_id="recursive/flint-v1.1:free",
         input_per_million=0.00,
         output_per_million=0.00,
-        source_url="https://openrouter.ai/pricing",
-        last_verified="2026-11-08",
+        source_url="https://openrouter.ai/models",
+        last_verified="2026-12-17",
+    ),
+    PricingTier(
+        provider="openrouter",
+        model_id="z-ai/glm-5.3:free",
+        input_per_million=0.00,
+        output_per_million=0.00,
+        source_url="https://openrouter.ai/models",
+        last_verified="2026-12-14",
+    ),
+    PricingTier(
+        provider="openrouter",
+        model_id="nvidia/nemotron-3.5-super-vl:free",
+        input_per_million=0.00,
+        output_per_million=0.00,
+        source_url="https://openrouter.ai/models",
+        last_verified="2026-12-14",
+    ),
+    PricingTier(
+        provider="openrouter",
+        model_id="nvidia/nemotron-3-ultra-550b-a55b:free",
+        input_per_million=0.00,
+        output_per_million=0.00,
+        source_url="https://openrouter.ai/models",
+        last_verified="2026-12-14",
+    ),
+    PricingTier(
+        provider="openrouter",
+        model_id="google/gemma-4-31b-it:free",
+        input_per_million=0.00,
+        output_per_million=0.00,
+        source_url="https://openrouter.ai/models",
+        last_verified="2026-12-14",
     ),
     # OpenAI GPT-4o & GPT-4o-mini
     PricingTier(
@@ -172,11 +233,77 @@ OFFICIAL_PRICING_CATALOG: List[PricingTier] = [
         source_url="https://openai.com/api/pricing/",
         last_verified="2026-11-08",
     ),
+    PricingTier(
+        provider="openai",
+        model_id="gpt-5.4-mini",
+        input_per_million=0.25,
+        output_per_million=1.00,
+        cached_input_per_million=0.05,
+        source_url="https://openai.com/api/pricing/",
+        last_verified="2026-12-17",
+    ),
+    PricingTier(
+        provider="openai",
+        model_id="gpt-6.2-sol",
+        input_per_million=1.50,
+        output_per_million=6.00,
+        cached_input_per_million=0.30,
+        source_url="https://openai.com/api/pricing/",
+        last_verified="2026-12-17",
+    ),
+    PricingTier(
+        provider="anthropic",
+        model_id="claude-sonnet-5-5",
+        input_per_million=3.00,
+        output_per_million=15.00,
+        cached_input_per_million=0.30,
+        source_url="https://platform.claude.com/docs/en/about-claude/pricing",
+        last_verified="2026-12-17",
+    ),
+    PricingTier(
+        provider="anthropic",
+        model_id="claude-haiku-5-5",
+        input_per_million=0.80,
+        output_per_million=4.00,
+        cached_input_per_million=0.08,
+        source_url="https://platform.claude.com/docs/en/about-claude/pricing",
+        last_verified="2026-12-17",
+    ),
+    PricingTier(
+        provider="xai",
+        model_id="grok-4-1-fast",
+        input_per_million=0.20,
+        output_per_million=0.50,
+        source_url="https://docs.x.ai/docs/models",
+        last_verified="2026-12-17",
+    ),
+    PricingTier(
+        provider="openrouter",
+        model_id="anthropic/claude-sonnet-5.5",
+        input_per_million=3.00,
+        output_per_million=15.00,
+        source_url="https://openrouter.ai/models",
+        last_verified="2026-12-17",
+    ),
 ]
 
 
 class ModelPricingRegistry:
     """Central registry calculating billed token costs from official pricing rates."""
+
+    @staticmethod
+    def is_deepseek_off_peak(timestamp: Optional[datetime] = None) -> bool:
+        """
+        Official DeepSeek V4 off-peak schedule (50% discount):
+        Peak hours are Mon-Fri 01:00-04:00 UTC and 06:00-10:00 UTC.
+        All other hours (and weekends in full) are off-peak.
+        """
+        dt = (timestamp or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        if dt.weekday() >= 5:
+            return True
+        h = dt.hour
+        in_peak = (1 <= h < 4) or (6 <= h < 10)
+        return not in_peak
 
     @classmethod
     def get_tier(
@@ -203,6 +330,12 @@ class ModelPricingRegistry:
                         continue
                 return tier
 
+        # Any zero-cost OpenRouter ':free' model must resolve to zero-cost even if newly added
+        if p_clean == "openrouter" and (m_clean == "openrouter/free" or ":free" in m_clean):
+            for tier in OFFICIAL_PRICING_CATALOG:
+                if tier.provider == "openrouter" and tier.model_id == "openrouter/free":
+                    return tier
+
         # Provider fallback default
         for tier in OFFICIAL_PRICING_CATALOG:
             if tier.provider == p_clean:
@@ -219,12 +352,19 @@ class ModelPricingRegistry:
         completion_tokens: int,
         cached_tokens: int = 0,
         thinking_tokens: int = 0,
-        is_off_peak: bool = False,
+        is_off_peak: Optional[bool] = None,
         request_timestamp: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         """
         Calculates exact request cost in USD and INR with detailed breakdown.
+        Automatically evaluates DeepSeek's off-peak schedule if is_off_peak is omitted.
         """
+        if is_off_peak is None:
+            is_off_peak = (
+                cls.is_deepseek_off_peak(request_timestamp)
+                if (provider or "").lower().strip() == "deepseek"
+                else False
+            )
         tier = cls.get_tier(provider, model_id, request_timestamp)
         if not tier:
             # Fallback estimation: $0.20 per million average

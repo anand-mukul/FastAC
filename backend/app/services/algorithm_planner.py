@@ -3,14 +3,14 @@ FastAC — Algorithm Planning Engine
 Recommends optimal algorithmic paradigms, suitable data structures, and evaluates trade-offs.
 """
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.services.constraint_analyzer import ConstraintAnalyzer
 
 
 class AlgorithmPlanner:
     """
-    Assists in planning algorithm selection by analyzing problem features,
-    feasible time bounds, and suitable competitive programming data structures.
+    Assists in planning algorithm selection by analyzing problem archetype,
+    feasible bounds, and suitable domain structures.
     """
 
     ALGORITHM_FAMILIES = [
@@ -35,19 +35,49 @@ class AlgorithmPlanner:
         cls,
         problem_statement: str,
         constraints: str,
+        language: str = "cpp",
+        title: str = "",
+        target_filename: Optional[str] = None,
+        workspace_files: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
-        Derives algorithmic suggestions and complexity budget.
+        Derives domain-appropriate algorithmic/architectural suggestions and complexity budget.
         """
-        budget = ConstraintAnalyzer.evaluate_constraints(constraints)
-        text = problem_statement.lower()
+        archetype = ConstraintAnalyzer.classify_problem_archetype(
+            language=language,
+            title=title,
+            statement=problem_statement,
+            constraints=constraints,
+            target_filename=target_filename,
+            workspace_files=workspace_files,
+        )
+        budget = ConstraintAnalyzer.evaluate_constraints(constraints, language=language)
+
+        if archetype == "SQL":
+            return {
+                "archetype": archetype,
+                "complexity_budget": budget["recommended_complexity"],
+                "budget_rationale": budget["rationale"],
+                "candidate_families": ["Relational Joins / Filtering / Aggregation / Window Functions"],
+                "suggested_data_structures": ["Normalized Tables / Indexes / CTEs / Explicit ORDER BY"],
+            }
+        if archetype == "WEB_FRONTEND":
+            return {
+                "archetype": archetype,
+                "complexity_budget": budget["recommended_complexity"],
+                "budget_rationale": budget["rationale"],
+                "candidate_families": ["Semantic DOM Composition / State & Event Binding"],
+                "suggested_data_structures": ["Component Hierarchy / Flexbox & Grid Layouts"],
+            }
+
+        text = (problem_statement or "").lower()
 
         suggested_families = []
         suggested_ds = []
 
         if any(w in text for w in ["sort", "order", "kth smallest", "median"]):
             suggested_families.append("Sorting & Greedy")
-            suggested_ds.append("std::vector / Arrays.sort")
+            suggested_ds.append("std::vector / Arrays.sort / TreeMap")
 
         if any(w in text for w in ["subarray", "substring", "continuous segment"]):
             suggested_families.append("Two Pointers / Sliding Window / Prefix Sums")
@@ -62,10 +92,19 @@ class AlgorithmPlanner:
             suggested_ds.append("Adjacency List / Queue")
 
         if not suggested_families:
-            suggested_families.append("Direct Fast I/O Simulation / Linear Scan")
-            suggested_ds.append("Scalar variables / Fast I/O buffers")
+            suggested_families.append(
+                "Clean OOP / Modular Component Design"
+                if archetype == "BACKEND_OOP"
+                else "Direct Fast I/O Simulation / Linear Scan"
+            )
+            suggested_ds.append(
+                "Encapsulated classes / Collections & Streams"
+                if archetype == "BACKEND_OOP"
+                else "Scalar variables / Fast I/O buffers"
+            )
 
         return {
+            "archetype": archetype,
             "complexity_budget": budget["recommended_complexity"],
             "budget_rationale": budget["rationale"],
             "candidate_families": suggested_families,

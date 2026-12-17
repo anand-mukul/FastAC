@@ -6,6 +6,8 @@ export interface ProblemContext {
   problemTitle: string | null;
   url: string;
   language: string;
+  languageDialect?: string;
+  activeFileName?: string;
   difficulty?: string;
   courseId?: string;
   isContest: boolean;

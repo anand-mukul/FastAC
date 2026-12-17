@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { authApi, UserProfile } from "./api";
+import { authApi, getInMemoryAccessToken, setInMemoryAccessToken, UserProfile } from "./api";
 
 interface AuthContextType {
     user: UserProfile | null;
@@ -24,22 +24,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [isLoading, setIsLoading] = useState(true);
 
     const refreshUser = useCallback(async () => {
-        const savedToken = typeof window !== "undefined"
-            ? localStorage.getItem("fastac_web_token")
-            : null;
-        if (!savedToken) {
-            setUser(null);
-            setToken(null);
-            setIsLoading(false);
-            return;
+        const memToken = getInMemoryAccessToken();
+        if (memToken) {
+            setToken(memToken);
         }
-
-        setToken(savedToken);
         try {
             const profile = await authApi.getMe();
             setUser(profile);
+            if (!memToken) {
+                setToken("cookie_session");
+            }
         } catch {
-            // Attempt silent refresh
+            // Attempt silent refresh via HttpOnly cookie
             const refreshedToken = await authApi.refreshToken();
             if (refreshedToken) {
                 setToken(refreshedToken);
@@ -51,7 +47,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // fall through
                 }
             }
-            // Invalid or expired token
+            setInMemoryAccessToken(null);
             if (typeof window !== "undefined") {
                 localStorage.removeItem("fastac_web_token");
                 localStorage.removeItem("fastac_refresh_token");
@@ -108,11 +104,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 event.data.tokens &&
                 typeof event.data.tokens.access_token === "string"
             ) {
-                const { access_token, refresh_token: rToken, user: extUser } = event.data.tokens;
-                const currentToken = localStorage.getItem("fastac_web_token");
+                const { access_token, user: extUser } = event.data.tokens;
+                const currentToken = getInMemoryAccessToken();
                 if (currentToken !== access_token) {
-                    localStorage.setItem("fastac_web_token", access_token);
-                    if (rToken) localStorage.setItem("fastac_refresh_token", rToken);
+                    setInMemoryAccessToken(access_token);
                     setToken(access_token);
                     if (extUser) setUser(extUser);
                     refreshUser();

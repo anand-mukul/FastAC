@@ -1,13 +1,28 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 /**
  * Hook to persist transient user drafts across popup dismissals and reopens.
- * Uses chrome.storage.session when available (cleared when browser session ends),
- * falling back to localStorage in dev/mock environments.
+ * Updates React state synchronously for zero-latency typing and debounces
+ * storage IPC writes (250ms), flushing cleanly on unmount.
  */
 export function usePersistentDraft(key: string, initialValue: string = '') {
   const [value, setValue] = useState<string>(initialValue);
   const storageKey = `fastac_draft_${key}`;
+  const writeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingWriteRef = useRef<string | null>(null);
+
+  const persistValue = useCallback(
+    (val: string) => {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
+        chrome.storage.session.set({ [storageKey]: val });
+      } else {
+        try {
+          localStorage.setItem(storageKey, val);
+        } catch {}
+      }
+    },
+    [storageKey]
+  );
 
   // Load persisted draft on mount
   useEffect(() => {
@@ -25,25 +40,45 @@ export function usePersistentDraft(key: string, initialValue: string = '') {
         }
       } catch {}
     }
-  }, [storageKey]);
 
-  // Update value and save to session storage
+    return () => {
+      if (writeTimerRef.current) {
+        clearTimeout(writeTimerRef.current);
+        writeTimerRef.current = null;
+        if (pendingWriteRef.current !== null) {
+          persistValue(pendingWriteRef.current);
+          pendingWriteRef.current = null;
+        }
+      }
+    };
+  }, [storageKey, persistValue]);
+
+  // Synchronous UI update + debounced storage IPC write
   const setDraft = useCallback(
     (newValue: string) => {
       setValue(newValue);
-      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
-        chrome.storage.session.set({ [storageKey]: newValue });
-      } else {
-        try {
-          localStorage.setItem(storageKey, newValue);
-        } catch {}
+      pendingWriteRef.current = newValue;
+      if (writeTimerRef.current) {
+        clearTimeout(writeTimerRef.current);
       }
+      writeTimerRef.current = setTimeout(() => {
+        writeTimerRef.current = null;
+        if (pendingWriteRef.current !== null) {
+          persistValue(pendingWriteRef.current);
+          pendingWriteRef.current = null;
+        }
+      }, 250);
     },
-    [storageKey]
+    [persistValue]
   );
 
-  // Clear draft
+  // Clear draft immediately
   const clearDraft = useCallback(() => {
+    if (writeTimerRef.current) {
+      clearTimeout(writeTimerRef.current);
+      writeTimerRef.current = null;
+    }
+    pendingWriteRef.current = null;
     setValue('');
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
       chrome.storage.session.remove([storageKey]);
@@ -56,4 +91,3 @@ export function usePersistentDraft(key: string, initialValue: string = '') {
 
   return [value, setDraft, clearDraft] as const;
 }
-

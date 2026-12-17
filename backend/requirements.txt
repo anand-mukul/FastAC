@@ -29,3 +29,8 @@ gunicorn>=23.0.0
 
 # File Upload & Multi-part (Phase 7)
 python-multipart>=0.0.18
+
+# Universal SQL & Multi-Language AST Verification Harness
+sqlglot>=25.0.0
+tree-sitter>=0.23.0
+tree-sitter-language-pack>=1.0.0

@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional, Type, TypeVar
 import asyncio
 import httpx
 from pydantic import BaseModel
-from app.ai.provider import AIProvider
+from app.ai.provider import AIProvider, acquire_ai_http_client
 from app.ai.parsers.response_parser import parse_structured_response
 from app.core.config import settings
 from app.core.logging import logger
@@ -58,6 +58,32 @@ class OpenAIProvider(AIProvider):
             "Content-Type": "application/json",
         }
 
+    def _is_reasoning_model(self) -> bool:
+        m = (self._model_name or "").lower()
+        return m.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6"))
+
+    async def _post_openai_chat(
+        self,
+        url: str,
+        payload: Dict[str, Any],
+        headers: Dict[str, str],
+    ) -> httpx.Response:
+        async with acquire_ai_http_client() as client:
+            try:
+                response = await client.post(url, json=payload, headers=headers)
+                if response.status_code == 400 and ("temperature" in payload or "reasoning_effort" in payload):
+                    err_low = response.text.lower()
+                    if "temperature" in err_low or "reasoning_effort" in err_low or "unsupported_parameter" in err_low:
+                        fallback_payload = {
+                            k: v for k, v in payload.items() if k not in ("temperature", "reasoning_effort")
+                        }
+                        response = await client.post(url, json=fallback_payload, headers=headers)
+                return response
+            except httpx.TimeoutException as exc:
+                raise TimeoutError(f"OpenAI request timed out after {settings.AI_TIMEOUT_SECONDS}s") from exc
+            except httpx.RequestError as exc:
+                raise ConnectionError(f"OpenAI connection failure: {str(exc)}") from exc
+
     async def generate_text(
         self,
         prompt: str,
@@ -70,22 +96,19 @@ class OpenAIProvider(AIProvider):
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
 
-        payload = {
+        payload: Dict[str, Any] = {
             "model": self._model_name,
             "messages": messages,
-            "temperature": settings.AI_TEMPERATURE,
             "max_tokens": settings.AI_MAX_OUTPUT_TOKENS,
         }
+        if self._is_reasoning_model():
+            payload["reasoning_effort"] = "low"
+        else:
+            payload["temperature"] = settings.AI_TEMPERATURE
 
         url = f"{self._base_url}/chat/completions"
 
-        async with httpx.AsyncClient(timeout=settings.AI_TIMEOUT_SECONDS) as client:
-            try:
-                response = await client.post(url, json=payload, headers=headers)
-            except httpx.TimeoutException as exc:
-                raise TimeoutError(f"OpenAI request timed out after {settings.AI_TIMEOUT_SECONDS}s") from exc
-            except httpx.RequestError as exc:
-                raise ConnectionError(f"OpenAI connection failure: {str(exc)}") from exc
+        response = await self._post_openai_chat(url, payload, headers)
 
         if response.status_code == 429:
             raise RuntimeError("OpenAI rate limit exceeded (HTTP 429).")
@@ -122,23 +145,20 @@ class OpenAIProvider(AIProvider):
             {"role": "user", "content": prompt},
         ]
 
-        payload = {
+        payload: Dict[str, Any] = {
             "model": self._model_name,
             "messages": messages,
-            "temperature": settings.AI_TEMPERATURE,
             "max_tokens": settings.AI_MAX_OUTPUT_TOKENS,
             "response_format": {"type": "json_object"},
         }
+        if self._is_reasoning_model():
+            payload["reasoning_effort"] = "low"
+        else:
+            payload["temperature"] = settings.AI_TEMPERATURE
 
         url = f"{self._base_url}/chat/completions"
 
-        async with httpx.AsyncClient(timeout=settings.AI_TIMEOUT_SECONDS) as client:
-            try:
-                response = await client.post(url, json=payload, headers=headers)
-            except httpx.TimeoutException as exc:
-                raise TimeoutError(f"OpenAI request timed out after {settings.AI_TIMEOUT_SECONDS}s") from exc
-            except httpx.RequestError as exc:
-                raise ConnectionError(f"OpenAI connection failure: {str(exc)}") from exc
+        response = await self._post_openai_chat(url, payload, headers)
 
         if response.status_code == 429:
             raise RuntimeError("OpenAI rate limit exceeded. Please wait a moment.")
@@ -199,6 +219,21 @@ class OpenAIProvider(AIProvider):
                 "model": self.model_name,
                 "is_mock": False,
                 "error": "Connection to OpenAI timed out. Please try again.",
+            }
+        except RuntimeError as exc:
+            msg = str(exc)
+            if "401" in msg or "403" in msg:
+                friendly = f"Invalid {self.provider_name.upper()} API key. Please verify your key in Settings."
+            elif "404" in msg:
+                friendly = f"Model '{self.model_name}' not found on {self.provider_name.upper()}."
+            else:
+                friendly = msg[:180]
+            return {
+                "available": False,
+                "provider": self.provider_name,
+                "model": self.model_name,
+                "is_mock": False,
+                "error": friendly,
             }
         except Exception:
             return {

@@ -88,7 +88,9 @@ async def list_feature_requests(
     if status_filter:
         q = q.where(FeatureRequest.status == status_filter)
     if search:
-        q = q.where(FeatureRequest.title.ilike(f"%{search}%") | FeatureRequest.description.ilike(f"%{search}%"))
+        from app.core.security import escape_like
+        safe_q = escape_like(search)
+        q = q.where(FeatureRequest.title.ilike(f"%{safe_q}%", escape="\\") | FeatureRequest.description.ilike(f"%{safe_q}%", escape="\\"))
 
     if sort_by == "votes":
         q = q.order_by(FeatureRequest.vote_count.desc(), FeatureRequest.created_at.desc())
@@ -168,7 +170,7 @@ async def get_feature_request_details(
         category=req.category,
         status=req.status,
         vote_count=req.vote_count,
-        admin_notes=req.admin_notes if (admin.role or "").upper() == "ADMIN" else None,
+        admin_notes=req.admin_notes if (user.role or "").upper() == "ADMIN" else None,
         has_voted=has_voted,
         created_at=req.created_at,
         updated_at=req.updated_at,

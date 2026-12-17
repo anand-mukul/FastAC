@@ -68,6 +68,26 @@ class ProviderManager:
         model_override: Optional[str] = None,
         api_key_override: Optional[str] = None,
     ) -> AIProvider:
+        clean_api_key = (api_key_override or "").strip() or None
+        provider = cls._instantiate_provider(
+            override=override,
+            model_override=model_override,
+            api_key_override=clean_api_key,
+        )
+        if clean_api_key is not None and provider is not _active_provider:
+            try:
+                setattr(provider, "_is_byok", True)
+            except Exception:
+                pass
+        return provider
+
+    @classmethod
+    def _instantiate_provider(
+        cls,
+        override: Optional[str] = None,
+        model_override: Optional[str] = None,
+        api_key_override: Optional[str] = None,
+    ) -> AIProvider:
         global _active_provider
         
         # Test fixture injection override (when mock is active and no production provider override is requested)
@@ -130,11 +150,13 @@ class ProviderManager:
     @classmethod
     def get_providers_catalog(cls) -> List[Dict[str, Any]]:
         """Returns catalog of all registered AI providers with their current configuration status."""
+        from app.ai.openrouter_provider import ACTIVE_FREE_MODELS
+
         catalog = [
             {
                 "id": "deepseek",
                 "name": "DeepSeek AI (Active Credits)",
-                "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat"],
+                "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"],
                 "default_model": "deepseek-flash",
                 "configured": bool(settings.DEEPSEEK_API_KEY and not settings.DEEPSEEK_API_KEY.startswith("your_")),
                 "status": "ready" if (settings.DEEPSEEK_API_KEY and not settings.DEEPSEEK_API_KEY.startswith("your_")) else "unconfigured",
@@ -142,7 +164,13 @@ class ProviderManager:
             {
                 "id": "gemini",
                 "name": "Google Gemini",
-                "models": ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-argon"],
+                "models": [
+                    "gemini-3.8-flash",
+                    "gemini-4-hydrogen",
+                    "gemini-4-neon",
+                    "gemini-4-carbon",
+                    "gemini-3.5-flash-lite",
+                ],
                 "default_model": "gemini-3.8-flash",
                 "configured": bool(settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("your_")),
                 "status": "ready" if (settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("your_")) else "unconfigured",
@@ -150,32 +178,49 @@ class ProviderManager:
             {
                 "id": "openrouter",
                 "name": "OpenRouter (Multi-Model Hub)",
-                "models": ["meta-llama/llama-3.3-70b-instruct", "deepseek/deepseek-chat", "anthropic/claude-3.5-sonnet"],
-                "default_model": "meta-llama/llama-3.3-70b-instruct",
+                "models": [
+                    "anthropic/claude-sonnet-5.5",
+                    "anthropic/claude-sonnet-4.6",
+                    "openai/gpt-5.4-mini",
+                    "openai/gpt-6.3-astra",
+                    "openai/gpt-4o",
+                    "openai/gpt-4o-mini",
+                    "deepseek/deepseek-v4.1-flash",
+                    "deepseek/deepseek-v4-pro",
+                    "deepseek/deepseek-r1-0528",
+                    "deepseek/deepseek-chat",
+                    "google/gemini-4-hydrogen",
+                    "google/gemini-3.8-flash",
+                    "x-ai/grok-4.7",
+                    "meta-llama/llama-3.3-70b-instruct",
+                    "qwen/qwen-2.5-coder-32b-instruct",
+                    *ACTIVE_FREE_MODELS,
+                ],
+                "default_model": "anthropic/claude-sonnet-5.5",
                 "configured": bool(settings.OPENROUTER_API_KEY and not settings.OPENROUTER_API_KEY.startswith("your_")),
                 "status": "ready" if (settings.OPENROUTER_API_KEY and not settings.OPENROUTER_API_KEY.startswith("your_")) else "unconfigured",
             },
             {
                 "id": "openai",
                 "name": "OpenAI",
-                "models": ["gpt-4o-mini", "gpt-4o"],
-                "default_model": "gpt-4o-mini",
+                "models": ["gpt-5.4-mini", "gpt-6.2-sol", "gpt-4o-mini", "gpt-4o", "o3-mini"],
+                "default_model": "gpt-5.4-mini",
                 "configured": bool(settings.OPENAI_API_KEY and not settings.OPENAI_API_KEY.startswith("your_")),
                 "status": "ready" if (settings.OPENAI_API_KEY and not settings.OPENAI_API_KEY.startswith("your_")) else "unconfigured",
             },
             {
                 "id": "anthropic",
                 "name": "Anthropic Claude",
-                "models": ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022"],
-                "default_model": "claude-3-5-sonnet-20241022",
+                "models": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
+                "default_model": "claude-sonnet-5-5",
                 "configured": bool(settings.ANTHROPIC_API_KEY and not settings.ANTHROPIC_API_KEY.startswith("your_")),
                 "status": "ready" if (settings.ANTHROPIC_API_KEY and not settings.ANTHROPIC_API_KEY.startswith("your_")) else "unconfigured",
             },
             {
                 "id": "xai",
                 "name": "xAI Grok",
-                "models": ["grok-2", "grok-beta"],
-                "default_model": "grok-2",
+                "models": ["grok-4-1-fast", "grok-4.7", "grok-4", "grok-4.20-reasoning-gv2"],
+                "default_model": "grok-4-1-fast",
                 "configured": bool(settings.XAI_API_KEY and not settings.XAI_API_KEY.startswith("your_")),
                 "status": "ready" if (settings.XAI_API_KEY and not settings.XAI_API_KEY.startswith("your_")) else "unconfigured",
             },

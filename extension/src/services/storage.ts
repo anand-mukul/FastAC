@@ -22,6 +22,7 @@ export interface UserSettings {
   selectedModel: string;
   byokVault: Record<string, string>;
   safeWorkflowEnabled: boolean;
+  floatingLauncherEnabled: boolean;
   actionCooldownSeconds: number;
   lastUpdated: number;
 }
@@ -56,17 +57,69 @@ const ENGINE_STATUS_KEY = 'fastac_engine_status_v1';
 const ENCRYPTED_VAULT_KEY = 'fastac_encrypted_vault_v1';
 const SESSION_VAULT_KEY = 'fastac_session_byok_v1';
 
+export const DEFAULT_FREE_MODEL = 'openrouter/free';
+
+const DEPRECATED_FREE_MODEL_REMAPS: Record<string, string> = {
+  'cohere/north-mini-code:free': DEFAULT_FREE_MODEL,
+  'recursive/flint-v1.0:free': 'recursive/flint-v1.1:free',
+  'dots-studio/dots-3-note-preview:free': DEFAULT_FREE_MODEL,
+  'meta/muse-ember-1.1:free': DEFAULT_FREE_MODEL,
+  'meta-llama/llama-3.2-3b-instruct:free': DEFAULT_FREE_MODEL,
+  'meta-llama/llama-3.2-1b-instruct:free': DEFAULT_FREE_MODEL,
+  'anthropic/claude-3.5-sonnet': 'anthropic/claude-sonnet-5.5',
+  'anthropic/claude-3.5-sonnet:beta': 'anthropic/claude-sonnet-5.5',
+  'anthropic/claude-3.7-sonnet': 'anthropic/claude-sonnet-5.5',
+  'deepseek/deepseek-r1': 'deepseek/deepseek-r1-0528',
+  'google/gemini-2.0-flash-001': 'google/gemini-3.8-flash',
+  'claude-3-5-sonnet-20241022': 'claude-sonnet-5-5',
+  'claude-3-7-sonnet-20250219': 'claude-sonnet-5-5',
+  'claude-3-5-haiku-20241022': 'claude-haiku-5-5',
+  'grok-2': 'grok-4-1-fast',
+  'grok-beta': 'grok-4-1-fast',
+};
+
+const runtimeModelRemaps: Record<string, string> = {};
+
+export function registerRemoteModelRemaps(remaps: Record<string, string>): void {
+  for (const [k, v] of Object.entries(remaps)) {
+    if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+      runtimeModelRemaps[k.trim().toLowerCase()] = v.trim();
+    }
+  }
+}
+
+export function normalizeSelectedModel(model: unknown): string {
+  if (typeof model !== 'string' || !model.trim()) return DEFAULT_FREE_MODEL;
+  const trimmed = model.trim();
+  const lower = trimmed.toLowerCase();
+  return runtimeModelRemaps[lower] || DEPRECATED_FREE_MODEL_REMAPS[lower] || trimmed;
+}
+
+export function getDefaultApiBaseUrl(): string {
+  const isProd = typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.PROD);
+  const raw =
+    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL) ||
+    (isProd ? 'https://api.fastac.dev' : 'http://localhost:8000');
+  return String(raw).replace(/\/$/, '');
+}
+
+export function getDefaultWebPortalUrl(): string {
+  const isProd = typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.PROD);
+  const raw =
+    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_WEB_PORTAL_URL) ||
+    (isProd ? 'https://fastac.dev' : 'http://localhost:3000');
+  return String(raw).replace(/\/$/, '');
+}
+
 const DEFAULT_SETTINGS: UserSettings = {
   version: 1,
-  backendUrl: (
-    (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL) ||
-    'http://localhost:8000'
-  ).replace(/\/$/, ''),
+  backendUrl: getDefaultApiBaseUrl(),
   activeProvider: 'openrouter',
   aiMode: 'free',
-  selectedModel: 'cohere/north-mini-code:free',
+  selectedModel: DEFAULT_FREE_MODEL,
   byokVault: {},
   safeWorkflowEnabled: true,
+  floatingLauncherEnabled: true,
   actionCooldownSeconds: 3,
   lastUpdated: Date.now(),
 };
@@ -81,16 +134,22 @@ export class StorageService {
    */
   public static sanitizeBackendUrl(url: string): string {
     const trimmed = (url || '').trim();
-    if (!trimmed) return DEFAULT_SETTINGS.backendUrl;
+    const fallback = getDefaultApiBaseUrl();
+    if (!trimmed) return fallback;
 
     try {
       const parsed = new URL(trimmed);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return DEFAULT_SETTINGS.backendUrl;
+        return fallback;
+      }
+      const isProd = typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.PROD);
+      const isLoopback = ['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname.toLowerCase());
+      if (isProd && isLoopback) {
+        return fallback;
       }
       return `${parsed.protocol}//${parsed.host}`;
     } catch {
-      return DEFAULT_SETTINGS.backendUrl;
+      return fallback;
     }
   }
 
@@ -201,9 +260,10 @@ export class StorageService {
             backendUrl: this.sanitizeBackendUrl(raw.backendUrl),
             activeProvider: typeof raw.activeProvider === 'string' ? raw.activeProvider : 'openrouter',
             aiMode: (['managed', 'byok', 'free'].includes(raw.aiMode) ? raw.aiMode : 'free') as AIMode,
-            selectedModel: typeof raw.selectedModel === 'string' && raw.selectedModel ? raw.selectedModel : 'cohere/north-mini-code:free',
+            selectedModel: normalizeSelectedModel(raw.selectedModel),
             byokVault: vault, // Loaded strictly from decrypted vault
             safeWorkflowEnabled: typeof raw.safeWorkflowEnabled === 'boolean' ? raw.safeWorkflowEnabled : true,
+            floatingLauncherEnabled: typeof raw.floatingLauncherEnabled === 'boolean' ? raw.floatingLauncherEnabled : true,
             actionCooldownSeconds: typeof raw.actionCooldownSeconds === 'number' ? Math.max(1, raw.actionCooldownSeconds) : 3,
             lastUpdated: typeof raw.lastUpdated === 'number' ? raw.lastUpdated : Date.now(),
           };

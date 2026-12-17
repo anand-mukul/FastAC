@@ -5,20 +5,25 @@ Equipped with Idempotency Support, Adaptive Backoff Compliance, and Telemetry Tr
 
 import asyncio
 import base64
+import hashlib
+import hmac
 import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Dict, Tuple
-from fastapi import FastAPI, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.exceptions import RequestValidationError
+from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging, set_request_id, format_exception_detail
+from app.core.metrics import metrics
 from app.api.router import api_router
-from app.db.session import init_db, close_db
+from app.db.session import init_db, close_db, get_db
 
 logger = get_logger("fastac.server")
 
@@ -34,6 +39,12 @@ async def _periodic_analytics_rollup():
     while True:
         try:
             await asyncio.sleep(86400)  # Every 24 hours
+            from app.services.upstash_service import UpstashRedisService
+            worker_lock_id = uuid.uuid4().hex[:12]
+            if not await UpstashRedisService.try_acquire_lock("fa:lock:analytics_rollup", worker_lock_id, ttl_seconds=82800):
+                logger.debug("Skipping analytics rollup on worker %s (lock held by peer)", worker_lock_id)
+                continue
+
             t0 = time.perf_counter()
             async with async_session_factory() as session:
                 today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -100,6 +111,17 @@ async def lifespan(app: FastAPI):
     await init_db()
     await _init_active_ai_provider()
 
+    # Warm shared platform settings and OTA config caches on startup so first requests avoid Redis misses
+    try:
+        from app.db.session import async_session_factory
+        from app.services.platform_settings import seed_platform_settings_cache
+        from app.api.routes.extension_config import seed_ota_cache
+        async with async_session_factory() as session:
+            await seed_platform_settings_cache(session)
+            await seed_ota_cache(session)
+    except Exception as exc:
+        logger.warning("Platform settings cache warmup warning: %s", format_exception_detail(exc))
+
     # Ephemeral Working Memory (Upstash Redis) initialization check
     try:
         from app.services.upstash_service import UpstashRedisService
@@ -116,6 +138,11 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Upstash Redis probe failed on startup: %s", format_exception_detail(exc))
 
+    from app.services.analytics.event_collector import TelemetryQueue
+    from app.services.upstash_service import UpstashRedisService
+    from app.ai.provider import close_ai_http_clients
+
+    TelemetryQueue.start()
     rollup_task = asyncio.create_task(_periodic_analytics_rollup())
     try:
         yield
@@ -126,15 +153,30 @@ async def lifespan(app: FastAPI):
             await asyncio.wait_for(rollup_task, timeout=2.0)
         except (asyncio.CancelledError, asyncio.TimeoutError):
             pass
+        try:
+            await TelemetryQueue.stop_and_drain(timeout=5.0)
+        except Exception:
+            pass
+        try:
+            await close_ai_http_clients()
+        except Exception:
+            pass
+        try:
+            await UpstashRedisService.close()
+        except Exception:
+            pass
         await close_db()
 
+
+_is_prod_runtime = (settings.ENVIRONMENT or "").lower().strip() == "production"
 
 app = FastAPI(
     title=settings.SERVICE_NAME,
     version=settings.SERVICE_VERSION,
     description="Intelligent coding practice assistant backend powering FastAC Chrome Extension.",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url=None if _is_prod_runtime else "/docs",
+    redoc_url=None if _is_prod_runtime else "/redoc",
+    openapi_url=None if _is_prod_runtime else "/openapi.json",
     lifespan=lifespan,
 )
 
@@ -146,10 +188,26 @@ _idempotency_cache: Dict[str, Tuple[float, int, bytes, Dict[str, str]]] = {}
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_origin_regex=r"^chrome-extension://[a-z0-9]+$",
+    allow_origin_regex=settings.extension_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=[
+        "Accept",
+        "Authorization",
+        "Content-Type",
+        "Idempotency-Key",
+        "Origin",
+        "X-Device-ID",
+        "X-Extension-Version",
+        "X-FastAC-API-Key",
+        "X-FastAC-Client",
+        "X-FastAC-Model",
+        "X-FastAC-Provider",
+        "X-Metrics-Token",
+        "X-Razorpay-Signature",
+        "X-Request-ID",
+        "X-Requested-With",
+    ],
     expose_headers=[
         "X-Request-ID",
         "Content-Length",
@@ -161,8 +219,22 @@ app.add_middleware(
         "X-FastAC-Fallback-Used",
         "X-FastAC-Latency",
         "X-FastAC-Error-Category",
+        "X-FastAC-Latest-Extension-Version",
+        "X-FastAC-Min-Extension-Version",
+        "X-FastAC-Upgrade-Recommended",
     ],
 )
+
+
+def _build_idempotency_cache_key(request: Request, raw_key: str) -> str:
+    """Scopes Idempotency-Key strictly by HTTP method, route path, and caller identity."""
+    auth_hdr = request.headers.get("authorization", "")
+    if auth_hdr:
+        caller_scope = hashlib.sha256(auth_hdr.encode("utf-8")).hexdigest()[:16]
+    else:
+        caller_scope = request.client.host if request.client else "anon"
+    raw_scope = f"{request.method}:{request.url.path}:{caller_scope}:{raw_key}"
+    return hashlib.sha256(raw_scope.encode("utf-8")).hexdigest()
 
 
 @app.middleware("http")
@@ -177,13 +249,15 @@ async def security_and_tracing_middleware(request: Request, call_next):
     request.state.request_id = request_id
     set_request_id(request_id)
     idempotency_key = request.headers.get("idempotency-key")
+    scoped_idem_key = _build_idempotency_cache_key(request, idempotency_key) if (idempotency_key and request.method == "POST") else None
 
     from app.services.platform_settings import get_platform_settings, sync_active_ai_provider_from_cache
     from app.services.upstash_service import UpstashRedisService
-
-    await sync_active_ai_provider_from_cache()
+    from app.api.routes.extension_config import get_cached_ota_version_gate, parse_semver, sync_ota_cache_from_redis
 
     start_time = time.time()
+    await sync_active_ai_provider_from_cache()
+    await sync_ota_cache_from_redis()
     path = request.url.path
     method = request.method
 
@@ -217,25 +291,25 @@ async def security_and_tracing_middleware(request: Request, call_next):
             )
 
     # Check idempotency cache for duplicate POST requests (Redis when configured, local fallback otherwise)
-    if idempotency_key and method == "POST":
+    if scoped_idem_key:
         cached_body: bytes | None = None
         cached_status = 200
         cached_headers: Dict[str, str] = {}
 
         if UpstashRedisService._is_redis_configured():
-            remote_idem = await UpstashRedisService.get_json(f"fa:idem:{idempotency_key}")
+            remote_idem = await UpstashRedisService.get_json(f"fa:idem:{scoped_idem_key}")
             if isinstance(remote_idem, dict) and "body_b64" in remote_idem:
                 cached_body = base64.b64decode(remote_idem["body_b64"])
                 cached_status = int(remote_idem.get("status_code", 200))
                 cached_headers = dict(remote_idem.get("headers", {}))
 
         if cached_body is None:
-            cached = _idempotency_cache.get(idempotency_key)
+            cached = _idempotency_cache.get(scoped_idem_key)
             if cached and (time.time() - cached[0]) < 15.0:
                 _, cached_status, cached_body, cached_headers = cached
 
         if cached_body is not None:
-            logger.info("Idempotent request cache hit (key=%s)", idempotency_key)
+            logger.info("Idempotent request cache hit (key=%s)", scoped_idem_key[:12])
             resp_headers = dict(cached_headers)
             resp_headers["X-Request-ID"] = request_id
             resp_headers["X-Idempotent-Replay"] = "true"
@@ -248,7 +322,22 @@ async def security_and_tracing_middleware(request: Request, call_next):
 
     try:
         response = await call_next(request)
-        duration_ms = round((time.time() - start_time) * 1000, 2)
+        duration_sec = time.time() - start_time
+        duration_ms = round(duration_sec * 1000, 2)
+        route_obj = request.scope.get("route")
+        route_label = getattr(route_obj, "path", "__unmatched__")
+        metrics.inc_counter(
+            "fastac_http_requests_total",
+            method=method,
+            route=route_label,
+            status_code=str(response.status_code),
+        )
+        metrics.observe_histogram(
+            "fastac_http_request_duration_seconds",
+            duration_sec,
+            method=method,
+            route=route_label,
+        )
         logger.info("HTTP %s %s -> %d (%.2fms)", method, path, response.status_code, duration_ms)
 
         # Inject standard security headers
@@ -261,8 +350,21 @@ async def security_and_tracing_middleware(request: Request, call_next):
         if settings.ENVIRONMENT == "production":
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
-        # Cache successful idempotent responses and prune stale entries
-        if idempotency_key and method == "POST" and response.status_code < 400:
+        # Non-blocking OTA version signaling for extension clients sending X-Extension-Version
+        ext_ver = (request.headers.get("x-extension-version") or "").strip()
+        if ext_ver:
+            latest_ver, min_ver = get_cached_ota_version_gate()
+            response.headers["X-FastAC-Latest-Extension-Version"] = latest_ver
+            response.headers["X-FastAC-Min-Extension-Version"] = min_ver
+            response.headers["X-FastAC-Upgrade-Recommended"] = (
+                "true" if parse_semver(ext_ver) < parse_semver(latest_ver) else "false"
+            )
+
+        # Never buffer Server-Sent Events streams inside idempotency cache
+        is_sse = "text/event-stream" in (
+            (getattr(response, "media_type", None) or response.headers.get("content-type") or "").lower()
+        )
+        if scoped_idem_key and response.status_code < 400 and not is_sse:
             now_ts = time.time()
             if len(_idempotency_cache) > 500:
                 stale_keys = [k for k, v in _idempotency_cache.items() if (now_ts - v[0]) > 30.0]
@@ -272,22 +374,23 @@ async def security_and_tracing_middleware(request: Request, call_next):
             body_chunks = [chunk async for chunk in response.body_iterator]
             full_body = b"".join(body_chunks)
             headers_dict = dict(response.headers)
-            _idempotency_cache[idempotency_key] = (
-                now_ts,
-                response.status_code,
-                full_body,
-                headers_dict,
-            )
-            if UpstashRedisService._is_redis_configured():
-                await UpstashRedisService.set_json(
-                    f"fa:idem:{idempotency_key}",
-                    {
-                        "status_code": response.status_code,
-                        "body_b64": base64.b64encode(full_body).decode("ascii"),
-                        "headers": headers_dict,
-                    },
-                    ttl_seconds=15,
+            if len(full_body) <= 262_144:
+                _idempotency_cache[scoped_idem_key] = (
+                    now_ts,
+                    response.status_code,
+                    full_body,
+                    headers_dict,
                 )
+                if UpstashRedisService._is_redis_configured():
+                    await UpstashRedisService.set_json(
+                        f"fa:idem:{scoped_idem_key}",
+                        {
+                            "status_code": response.status_code,
+                            "body_b64": base64.b64encode(full_body).decode("ascii"),
+                            "headers": headers_dict,
+                        },
+                        ttl_seconds=15,
+                    )
             return Response(
                 content=full_body,
                 status_code=response.status_code,
@@ -398,6 +501,50 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(api_router)
 
 
+@app.get("/metrics", tags=["Observability"], include_in_schema=False)
+async def prometheus_metrics(request: Request, db: AsyncSession = Depends(get_db)):
+    """
+    Prometheus text exposition endpoint guarded by either METRICS_SCRAPE_TOKEN
+    or an authenticated platform ADMIN bearer token.
+    """
+    scrape_secret = (getattr(settings, "METRICS_SCRAPE_TOKEN", None) or "").strip()
+    auth_header = (request.headers.get("authorization") or "").strip()
+    metrics_token = (request.headers.get("x-metrics-token") or "").strip()
+
+    if scrape_secret:
+        if metrics_token and hmac.compare_digest(metrics_token, scrape_secret):
+            return PlainTextResponse(metrics.render_prometheus(), media_type="text/plain; version=0.0.4; charset=utf-8")
+        if auth_header.lower().startswith("bearer "):
+            bearer_val = auth_header.split(None, 1)[1].strip()
+            if bearer_val and hmac.compare_digest(bearer_val, scrape_secret):
+                return PlainTextResponse(metrics.render_prometheus(), media_type="text/plain; version=0.0.4; charset=utf-8")
+
+    if not auth_header.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required to access /metrics.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    from app.services.entitlement_service import resolve_user_and_session
+    from app.models.enums import UserRole
+
+    token = auth_header.split(None, 1)[1].strip()
+    user, _ = await resolve_user_and_session(
+        credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials=token),
+        db=db,
+        x_device_id=request.headers.get("x-device-id"),
+        request=request,
+    )
+    if (user.role or "").upper() != UserRole.ADMIN.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role or scrape token required to access metrics.",
+        )
+
+    return PlainTextResponse(metrics.render_prometheus(), media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
 @app.get("/", tags=["Root"])
 async def root():
     return {
@@ -405,7 +552,7 @@ async def root():
         "version": settings.SERVICE_VERSION,
         "environment": settings.ENVIRONMENT,
         "status": "operational",
-        "api_docs": "/docs",
+        "api_docs": None if _is_prod_runtime else "/docs",
         "health_check": "/api/health",
         "readiness_check": "/api/ready",
     }

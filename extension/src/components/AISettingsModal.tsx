@@ -14,7 +14,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { AISystemService } from '../services/api';
 import { AIStatusResponseDTO } from '../types/ai';
-import { StorageService, AIMode, UserSettings } from '../services/storage';
+import { StorageService, AIMode, UserSettings, DEFAULT_FREE_MODEL, getDefaultWebPortalUrl } from '../services/storage';
 import { PROVIDER_REGISTRY, ProviderRegistryService } from '../services/provider-registry';
 import { AIProviderId } from '../types/providers';
 import { useTheme, THEME_OPTIONS } from '../context/ThemeContext';
@@ -44,26 +44,30 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
   const isPrivileged = userRole === 'ADMIN';
   const planId = (subscription?.plan_id || '').toUpperCase();
   const isFreeUser = !isPrivileged && (planId === 'FREE' || !planId);
-  const hasByok = isPrivileged || planId === 'PLAN_AUTOPILOT_PASS' || (subscription?.entitlements?.includes('byok') ?? false);
+  const hasByok =
+    isPrivileged ||
+    planId === 'PLAN_AUTOPILOT_PASS' ||
+    (subscription?.entitlements?.includes('byok') ?? false);
 
-  // Settings Top Tab: 'ai' | 'account'
   const [activeSettingsTab, setActiveSettingsTab] = useState<'ai' | 'account'>('ai');
 
-  // Mode: Managed vs BYOK vs Free
   const [aiMode, setAiMode] = useState<AIMode>(isFreeUser ? 'free' : 'managed');
-  const [selectedProvider, setSelectedProvider] = useState<AIProviderId>(isFreeUser ? 'openrouter' : 'deepseek');
-  const [selectedModel, setSelectedModel] = useState<string>(isFreeUser ? 'cohere/north-mini-code:free' : 'deepseek-flash');
+  const [selectedProvider, setSelectedProvider] = useState<AIProviderId>(
+    isFreeUser ? 'openrouter' : 'deepseek'
+  );
+  const [selectedModel, setSelectedModel] = useState<string>(
+    isFreeUser ? DEFAULT_FREE_MODEL : 'deepseek-flash'
+  );
 
-  // BYOK Vault State
   const [keyInput, setKeyInput] = useState<string>('');
   const [showKey, setShowKey] = useState<boolean>(false);
   const [byokVault, setByokVault] = useState<Record<string, string>>({});
 
-  // Connection Diagnostics
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  // Load persisted settings on mount
+  const [floatingLauncherEnabled, setFloatingLauncherEnabled] = useState<boolean>(true);
+
   useEffect(() => {
     StorageService.getSettings().then((s: UserSettings) => {
       let mode = s.aiMode || (isFreeUser ? 'free' : 'managed');
@@ -78,23 +82,21 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
       if (mode === 'free') {
         const freeModels = ProviderRegistryService.getFreeModels();
         if (!model || !freeModels.some((m) => m.id === model)) {
-          model = 'cohere/north-mini-code:free';
+          model = ProviderRegistryService.getDefaultModelForProvider('openrouter', 'free');
         }
       } else if (mode === 'byok') {
-        const byokModels = ProviderRegistryService.getByokModels(prov);
-        if (!model || model.includes(':free') || !byokModels.some((m) => m.id === model)) {
+        if (!model || model.includes(':free')) {
           model = ProviderRegistryService.getDefaultModelForProvider(prov, 'byok');
         }
-      } else {
-        if (!model) {
-          model = ProviderRegistryService.getDefaultModelForProvider(prov, 'managed');
-        }
+      } else if (!model) {
+        model = ProviderRegistryService.getDefaultModelForProvider(prov, 'managed');
       }
 
       setAiMode(mode);
       setSelectedProvider(prov);
       setSelectedModel(model);
       setByokVault(s.byokVault || {});
+      setFloatingLauncherEnabled(s.floatingLauncherEnabled !== false);
       if (s.byokVault && s.byokVault[prov.toLowerCase()]) {
         setKeyInput(s.byokVault[prov.toLowerCase()]);
       }
@@ -106,13 +108,16 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
     setKeyInput(existingKey);
     if (aiMode === 'byok') {
       const byokModels = ProviderRegistryService.getByokModels(selectedProvider);
-      if (byokModels.length > 0 && (!selectedModel || selectedModel.includes(':free') || !byokModels.some((m) => m.id === selectedModel))) {
+      if (
+        byokModels.length > 0 &&
+        (!selectedModel || selectedModel.includes(':free'))
+      ) {
         setSelectedModel(byokModels[0].id);
       }
     } else if (aiMode === 'free') {
       const freeModels = ProviderRegistryService.getFreeModels();
       if (!selectedModel || !freeModels.some((m) => m.id === selectedModel)) {
-        setSelectedModel('cohere/north-mini-code:free');
+        setSelectedModel(ProviderRegistryService.getDefaultModelForProvider('openrouter', 'free'));
       }
     } else {
       const provConfig = PROVIDER_REGISTRY[selectedProvider];
@@ -134,9 +139,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
     setTestResult(null);
 
     if (mode === 'managed') {
-      await StorageService.saveSettings({
-        aiMode: mode,
-      });
+      await StorageService.saveSettings({ aiMode: mode });
       await onRefreshStatus();
       return;
     }
@@ -146,10 +149,13 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
 
     if (mode === 'free') {
       targetProvider = 'openrouter';
-      targetModel = 'cohere/north-mini-code:free';
+      targetModel = ProviderRegistryService.getDefaultModelForProvider('openrouter', 'free');
     } else if (mode === 'byok') {
       const byokModels = ProviderRegistryService.getByokModels(targetProvider);
-      if (byokModels.length > 0 && (!targetModel || targetModel.includes(':free') || !byokModels.some((m) => m.id === targetModel))) {
+      if (
+        byokModels.length > 0 &&
+        (!targetModel || targetModel.includes(':free') || !byokModels.some((m) => m.id === targetModel))
+      ) {
         targetModel = byokModels[0].id;
       }
     }
@@ -174,7 +180,10 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
 
     const byokModels = ProviderRegistryService.getByokModels(providerId);
     let nextModel = selectedModel;
-    if (byokModels.length > 0 && (!nextModel || nextModel.includes(':free') || !byokModels.some((m) => m.id === nextModel))) {
+    if (
+      byokModels.length > 0 &&
+      (!nextModel || nextModel.includes(':free') || !byokModels.some((m) => m.id === nextModel))
+    ) {
       nextModel = byokModels[0].id;
       setSelectedModel(nextModel);
     }
@@ -250,13 +259,16 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
         .replace(/\bport \d+\b/gi, 'service port')
         .replace(/\bbackend\/\.env\b/gi, 'Settings')
         .replace(/Python server/gi, 'backend service');
-      setTestResult({
-        success: false,
-        message: cleanMsg,
-      });
+      setTestResult({ success: false, message: cleanMsg });
     } finally {
       setTesting(false);
     }
+  };
+
+  const handleToggleFloatingLauncher = async () => {
+    const next = !floatingLauncherEnabled;
+    setFloatingLauncherEnabled(next);
+    await StorageService.saveSettings({ floatingLauncherEnabled: next });
   };
 
   const handleSaveAndClose = async () => {
@@ -264,6 +276,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
       aiMode,
       activeProvider: selectedProvider,
       selectedModel,
+      floatingLauncherEnabled,
     });
     if (aiMode !== 'managed' && selectedProvider !== activeProvider) {
       onSelectProvider(selectedProvider);
@@ -274,7 +287,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
   const currentProviderConfig = PROVIDER_REGISTRY[selectedProvider];
   const freeModels = ProviderRegistryService.getFreeModels();
   const byokModels = ProviderRegistryService.getByokModels(selectedProvider);
-  const portalUrl = (import.meta as any).env?.VITE_WEB_PORTAL_URL || 'http://localhost:3000';
+  const portalUrl = getDefaultWebPortalUrl();
 
   const planDisplayName = isPrivileged
     ? 'Admin pass'
@@ -285,149 +298,155 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
     : 'Free tier';
 
   return (
-    <div className="w-full bg-slate-900/90 border border-slate-800/80 rounded-xl p-3.5 flex flex-col gap-3 text-xs font-sans text-slate-200 shadow-xl animate-fade-in">
+    <div className="fa-card w-full p-3.5 flex flex-col gap-3 text-xs font-sans animate-fade-in">
       {/* Header */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-800/80">
+      <div className="flex items-center justify-between pb-2 border-b border-slate-800">
         <div className="flex items-center gap-1.5">
           <button
             onClick={onClose}
-            className="p-1 rounded text-slate-400 hover:text-white transition-colors cursor-pointer mr-0.5"
-            title="Back"
+            className="fa-icon-btn p-1 cursor-pointer"
+            title="Back (Esc)"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <span className="font-semibold text-white text-xs">Settings</span>
+          <span className="font-semibold text-slate-100 text-[13px] tracking-tight">Settings</span>
         </div>
         <button
           onClick={handleSaveAndClose}
-          className="text-xs font-medium px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-750 transition-colors cursor-pointer"
+          className="fa-btn-secondary text-[11px] font-semibold px-3 py-1 cursor-pointer"
         >
           Done
         </button>
       </div>
 
-      {/* Segmented Tabs: Model | Account */}
-      <div className="flex items-center p-0.5 bg-slate-950/80 rounded-lg border border-slate-800/80 text-xs">
+      {/* Apple Segmented Tabs */}
+      <div role="tablist" aria-label="Settings sections" className="fa-segment-track flex items-center text-[11px]">
         <button
+          role="tab"
+          aria-selected={activeSettingsTab === 'ai'}
           onClick={() => setActiveSettingsTab('ai')}
-          className={`flex-1 py-1.5 text-center font-medium rounded-md transition-all ${
+          className={`fa-segment-pill flex-1 py-1.5 text-center font-medium cursor-pointer ${
             activeSettingsTab === 'ai'
-              ? 'bg-slate-800 text-white shadow-xs font-semibold'
+              ? 'fa-segment-pill-active font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Model settings
+          Model & Engine
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeSettingsTab === 'account'}
           onClick={() => setActiveSettingsTab('account')}
-          className={`flex-1 py-1.5 text-center font-medium rounded-md transition-all ${
+          className={`fa-segment-pill flex-1 py-1.5 text-center font-medium cursor-pointer ${
             activeSettingsTab === 'account'
-              ? 'bg-slate-800 text-white shadow-xs font-semibold'
+              ? 'fa-segment-pill-active font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Account & appearance
+          Appearance & Account
         </button>
       </div>
 
       {/* TAB 1: MODEL SETTINGS */}
       {activeSettingsTab === 'ai' && (
         <div className="flex flex-col gap-2.5">
-          {/* 3 Modes */}
-          <div className="grid grid-cols-3 gap-1 p-0.5 bg-slate-950/80 rounded-lg border border-slate-800/80 text-xs">
+          <div role="tablist" aria-label="AI execution mode" className="fa-segment-track grid grid-cols-3 gap-1 text-[11px]">
             <button
+              role="tab"
+              aria-selected={aiMode === 'managed'}
               onClick={() => handleSaveMode('managed')}
-              className={`py-1.5 px-1 rounded-md text-center transition-all flex flex-col items-center gap-0.5 cursor-pointer ${
+              className={`fa-segment-pill py-1.5 px-1 text-center flex flex-col items-center gap-0.5 cursor-pointer ${
                 aiMode === 'managed'
-                  ? 'bg-slate-800 text-white font-semibold shadow-xs'
+                  ? 'fa-segment-pill-active font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <div className="flex items-center gap-1">
-                <span>Included cloud</span>
+                <span>Cloud</span>
                 {isFreeUser && <Lock className="w-2.5 h-2.5 text-amber-400" />}
               </div>
-              <span className="text-[10px] text-slate-500">
-                {isFreeUser ? 'Pass required' : 'Recommended'}
+              <span className="text-[9.5px] text-slate-400 font-normal">
+                {isFreeUser ? 'Pass req.' : 'Managed'}
               </span>
             </button>
 
             <button
+              role="tab"
+              aria-selected={aiMode === 'byok'}
               onClick={() => handleSaveMode('byok')}
-              className={`py-1.5 px-1 rounded-md text-center transition-all flex flex-col items-center gap-0.5 cursor-pointer ${
+              className={`fa-segment-pill py-1.5 px-1 text-center flex flex-col items-center gap-0.5 cursor-pointer ${
                 aiMode === 'byok'
-                  ? 'bg-slate-800 text-white font-semibold shadow-xs'
+                  ? 'fa-segment-pill-active font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <div className="flex items-center gap-1">
-                <span>Personal keys</span>
+                <span>BYOK</span>
                 {!hasByok && <Lock className="w-2.5 h-2.5 text-amber-400" />}
               </div>
-              <span className="text-[10px] text-slate-500">
-                {!hasByok ? 'AutoPilot only' : 'BYOK'}
+              <span className="text-[9.5px] text-slate-400 font-normal">
+                {!hasByok ? 'AutoPilot' : 'Personal key'}
               </span>
             </button>
 
             <button
+              role="tab"
+              aria-selected={aiMode === 'free'}
               onClick={() => handleSaveMode('free')}
-              className={`py-1.5 px-1 rounded-md text-center transition-all flex flex-col items-center gap-0.5 cursor-pointer ${
+              className={`fa-segment-pill py-1.5 px-1 text-center flex flex-col items-center gap-0.5 cursor-pointer ${
                 aiMode === 'free'
-                  ? 'bg-slate-800 text-white font-semibold shadow-xs'
+                  ? 'fa-segment-pill-active font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <span>Free models</span>
-              <span className="text-[10px] text-slate-500">Zero cost</span>
+              <span>Free</span>
+              <span className="text-[9.5px] text-slate-400 font-normal">Zero cost</span>
             </button>
           </div>
 
-          {/* MODE: MANAGED */}
           {aiMode === 'managed' && (
-            <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 flex flex-col gap-2 shadow-xs">
+            <div className="fa-well p-3 flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-white text-xs">Included cloud models</span>
-                <span className="text-[11px] text-slate-400">{planDisplayName}</span>
+                <span className="font-semibold text-slate-100 text-xs">Included Cloud Models</span>
+                <span className="text-[10.5px] text-slate-400">{planDisplayName}</span>
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 {!isFreeUser
-                  ? 'High-performance models included with your pass. Managed and optimized by FastAC for coding.'
-                  : 'Included cloud models require an active Core pass (₹21/day) or AutoPilot pass (₹61/week).'}
+                  ? 'High-speed coding models included with your pass and tuned for problem solving.'
+                  : 'Included cloud models require Core pass (₹21/day) or AutoPilot pass (₹61/week).'}
               </p>
 
               {isFreeUser && (
-                <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] flex items-center justify-between">
-                  <span>Use free models in the Free tab</span>
+                <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-amber-300 text-[11px] flex items-center justify-between">
+                  <span>Use zero-cost models in Free</span>
                   <button
                     onClick={() => handleSaveMode('free')}
-                    className="text-amber-200 font-medium hover:underline text-[11px] cursor-pointer"
+                    className="font-semibold hover:underline cursor-pointer"
                   >
                     Switch →
                   </button>
                 </div>
               )}
 
-              <div className="flex items-center justify-between pt-1 border-t border-slate-850 text-[11px]">
+              <div className="flex items-center justify-between pt-1.5 border-t border-slate-800 text-[11px]">
                 <span className="text-slate-400">Status</span>
-                <div className="flex items-center gap-1.5 text-emerald-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <div className="flex items-center gap-1.5 text-emerald-400 font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   <span>Ready</span>
                 </div>
               </div>
             </div>
           )}
 
-          {/* MODE: BYOK */}
           {aiMode === 'byok' && (
             <div className="flex flex-col gap-2">
               {!hasByok && (
-                <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px]">
-                  Custom API key support requires an active AutoPilot pass.
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-[11px]">
+                  Custom API keys (BYOK) require an active AutoPilot pass.
                 </div>
               )}
 
-              {/* Providers */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 {ProviderRegistryService.getAllProviders().map((p) => {
                   const isSelected = selectedProvider === p.id;
@@ -437,20 +456,20 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
                       key={p.id}
                       disabled={!hasByok || !p.enabled}
                       onClick={() => handleProviderChange(p.id)}
-                      className={`p-2 rounded-lg border text-center transition-all cursor-pointer ${
+                      className={`p-2 rounded-xl border text-center transition-all cursor-pointer ${
                         isSelected
-                          ? 'border-indigo-500 bg-indigo-500/10 text-white shadow-xs'
-                          : 'border-slate-800 bg-slate-950/80 text-slate-400 hover:text-slate-200 hover:bg-slate-900 disabled:opacity-40 disabled:cursor-not-allowed'
+                          ? 'border-indigo-500 bg-indigo-500/12 text-slate-100'
+                          : 'fa-well text-slate-400 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed'
                       }`}
                     >
-                      <div className="font-semibold text-xs truncate">{p.name}</div>
+                      <div className="font-semibold text-[11.5px] truncate">{p.name}</div>
                       <div className="text-[10px] mt-0.5">
                         {!p.enabled ? (
-                          <span className="text-slate-600">Coming soon</span>
+                          <span className="opacity-60">Soon</span>
                         ) : hasKey ? (
-                          <span className="text-emerald-400 font-medium">Configured</span>
+                          <span className="text-emerald-400 font-medium">Saved</span>
                         ) : (
-                          <span className="text-slate-500">No key</span>
+                          <span>No key</span>
                         )}
                       </div>
                     </button>
@@ -458,9 +477,8 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
                 })}
               </div>
 
-              {/* Key Input */}
               {currentProviderConfig && (
-                <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col gap-2.5 shadow-xs">
+                <div className="fa-well p-3 flex flex-col gap-2.5">
                   <div className="flex items-center gap-1.5">
                     <div className="relative flex-1">
                       <input
@@ -468,14 +486,14 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
                         disabled={!hasByok}
                         value={keyInput}
                         onChange={(e) => setKeyInput(e.target.value)}
-                        placeholder={`Paste ${currentProviderConfig.name} key...`}
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono text-[11px] text-slate-200 outline-none focus:border-indigo-500 pr-7 disabled:cursor-not-allowed"
+                        placeholder={`Paste ${currentProviderConfig.name} API key...`}
+                        className="fa-input w-full px-2.5 py-1.5 font-mono text-[11px] pr-7 disabled:cursor-not-allowed"
                       />
                       <button
                         type="button"
                         disabled={!hasByok}
                         onClick={() => setShowKey(!showKey)}
-                        className="absolute right-2 top-2 text-slate-500 hover:text-slate-300 disabled:opacity-40"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 disabled:opacity-40 cursor-pointer"
                       >
                         {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
@@ -483,53 +501,75 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
                     <button
                       disabled={!hasByok}
                       onClick={handleSaveByokKey}
-                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer shadow-xs"
+                      className="fa-btn-primary px-3 py-1.5 disabled:opacity-40 text-[11.5px] font-semibold shrink-0 cursor-pointer"
                     >
                       Save
                     </button>
                   </div>
 
                   <div className="flex flex-col gap-1 text-[11px]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400 font-medium">Model Selection</span>
-                      <span className="text-[10px] text-slate-500">Active provider model</span>
-                    </div>
+                    <span className="text-slate-400 font-medium">Model</span>
                     <select
+                      aria-label="Select AI model"
                       disabled={!hasByok}
-                      value={selectedModel}
-                      onChange={(e) => handleSelectModel(e.target.value, selectedProvider)}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500 disabled:cursor-not-allowed cursor-pointer"
+                      value={byokModels.some((m) => m.id === selectedModel) ? selectedModel : '__custom__'}
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
+                          handleSelectModel(e.target.value, selectedProvider);
+                        }
+                      }}
+                      className="fa-input w-full px-2.5 py-1.5 text-xs disabled:cursor-not-allowed cursor-pointer"
                     >
                       {byokModels.map((m) => (
-                        <option key={m.id} value={m.id} className="bg-slate-900 text-slate-200">
+                        <option
+                          key={m.id}
+                          value={m.id}
+                          style={{ backgroundColor: 'var(--fa-surface)', color: 'var(--fa-text)' }}
+                        >
                           {m.name}
                         </option>
                       ))}
+                      <option
+                        value="__custom__"
+                        style={{ backgroundColor: 'var(--fa-surface)', color: 'var(--fa-text)' }}
+                      >
+                        Custom model ID...
+                      </option>
                     </select>
+                    <input
+                      type="text"
+                      aria-label="Custom model identifier"
+                      disabled={!hasByok}
+                      value={selectedModel}
+                      onChange={(e) => handleSelectModel(e.target.value.trim(), selectedProvider)}
+                      placeholder="e.g. anthropic/claude-sonnet-5.5"
+                      className="fa-input w-full px-2.5 py-1 font-mono text-[10.5px] text-slate-300 mt-1 disabled:cursor-not-allowed"
+                    />
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* MODE: FREE */}
           {aiMode === 'free' && (
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-0.5">
               {freeModels.map((m) => {
                 const isSelected = selectedModel === m.id;
                 return (
                   <button
                     key={m.id}
                     onClick={() => handleSelectModel(m.id, m.provider)}
-                    className={`p-2.5 rounded-xl border text-left flex items-start justify-between transition-all cursor-pointer shadow-xs ${
+                    className={`p-2.5 rounded-xl border text-left flex items-start justify-between gap-2 transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-slate-850 border-indigo-500 text-white'
-                        : 'bg-slate-950/80 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
+                        ? 'bg-indigo-500/12 border-indigo-500/50 text-slate-100'
+                        : 'fa-well text-slate-300 hover:text-slate-100'
                     }`}
                   >
-                    <div>
-                      <div className="font-semibold text-xs text-white">{m.name}</div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">{m.description}</div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[11.5px] text-slate-100">{m.name}</div>
+                      <div className="text-[10.5px] text-slate-400 mt-0.5 leading-snug">
+                        {m.description}
+                      </div>
                     </div>
                     {isSelected && <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />}
                   </button>
@@ -538,13 +578,12 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
             </div>
           )}
 
-          {/* Connection Test */}
           {aiMode !== 'managed' && (
             <div className="pt-1 flex items-center justify-between">
               <button
                 onClick={handleTestConnection}
                 disabled={testing}
-                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-750 rounded-lg text-xs font-medium transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer shadow-xs"
+                className="fa-btn-secondary px-3 py-1.5 text-[11.5px] font-medium disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
               >
                 <RefreshCw className={`w-3 h-3 ${testing ? 'animate-spin' : ''}`} />
                 <span>{testing ? 'Testing...' : 'Test connection'}</span>
@@ -554,10 +593,10 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
 
           {testResult && (
             <div
-              className={`p-2.5 rounded-xl text-xs font-medium leading-tight shadow-xs ${
+              className={`p-2.5 rounded-xl text-[11px] font-medium leading-snug border animate-fade-in ${
                 testResult.success
-                  ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/25'
-                  : 'bg-rose-500/10 text-rose-300 border border-rose-500/25'
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                  : 'bg-rose-500/10 text-rose-300 border-rose-500/25'
               }`}
             >
               {testResult.message}
@@ -566,31 +605,42 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
         </div>
       )}
 
-      {/* TAB 2: ACCOUNT & APPEARANCE */}
+      {/* TAB 2: APPEARANCE & ACCOUNT */}
       {activeSettingsTab === 'account' && (
         <div className="flex flex-col gap-3">
-          {/* User info */}
-          <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="font-semibold text-white text-xs">{user?.display_name || user?.email?.split('@')[0] || 'Developer'}</div>
-                <div className="text-[11px] text-slate-400">{user?.email || 'Not signed in'}</div>
+          {/* User Summary */}
+          <div className="fa-well p-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-100 text-xs truncate">
+                  {user?.display_name || user?.email?.split('@')[0] || 'Developer'}
+                </div>
+                <div className="text-[11px] text-slate-400 truncate">
+                  {user?.email || 'Not signed in'}
+                </div>
               </div>
-              <span className="text-[11px] text-slate-400 font-medium">
+              <span className="text-[10.5px] px-2 py-0.5 rounded-full fa-card text-slate-200 font-medium shrink-0">
                 {planDisplayName}
               </span>
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-850 text-[11px] text-slate-400">
-              <span>Role: <span className="text-slate-200">{userRole === 'ADMIN' ? 'Admin' : 'Developer'}</span></span>
-              <span>Email: <span className="text-emerald-400">{user?.email_verified ? 'Verified' : 'Unverified'}</span></span>
+            <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-[11px] text-slate-400">
+              <span>
+                Role: <span className="text-slate-200 font-medium">{userRole === 'ADMIN' ? 'Admin' : 'Developer'}</span>
+              </span>
+              <span>
+                Email:{' '}
+                <span className={user?.email_verified ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+                  {user?.email_verified ? 'Verified' : 'Unverified'}
+                </span>
+              </span>
             </div>
           </div>
 
-          {/* Theme selector */}
-          <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 flex flex-col gap-2">
+          {/* macOS-Inspired Theme Selector */}
+          <div className="fa-well p-3 flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-white">Theme</span>
+              <span className="font-semibold text-slate-100">Appearance</span>
               <span className="text-[11px] text-slate-400">
                 {THEME_OPTIONS.find((t) => t.id === theme)?.name}
               </span>
@@ -604,42 +654,47 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
                     key={t.id}
                     type="button"
                     onClick={() => setTheme(t.id)}
-                    className={`flex flex-col items-start p-2 rounded-lg border text-left transition-all cursor-pointer relative ${
+                    className={`flex flex-col items-start p-2 rounded-xl border text-left transition-all cursor-pointer ${
                       isSelected
-                        ? 'border-indigo-500 bg-slate-800/90 shadow-sm'
-                        : 'border-slate-800 bg-slate-900/60 hover:bg-slate-900 hover:border-slate-700'
+                        ? 'border-indigo-500 bg-indigo-500/12'
+                        : 'border-slate-800 bg-slate-900/50 hover:border-slate-700'
                     }`}
                   >
-                    {/* Visual mini-window theme preview */}
                     <div
-                      className="w-full h-8 rounded-md mb-2 flex flex-col overflow-hidden border shadow-inner transition-colors"
+                      className="w-full h-8 rounded-lg mb-1.5 flex flex-col overflow-hidden border"
                       style={{
                         backgroundColor: t.previewBg,
-                        borderColor: isSelected ? t.previewAccent : 'rgba(255,255,255,0.12)',
+                        borderColor: isSelected ? t.previewAccent : 'rgba(128,128,128,0.22)',
                       }}
                     >
-                      {/* Window header dots */}
-                      <div className="h-2.5 w-full flex items-center px-1.5 gap-1 border-b border-white/5" style={{ backgroundColor: 'rgba(0,0,0,0.25)' }}>
-                        <span className="w-1 h-1 rounded-full opacity-60" style={{ backgroundColor: t.isDark ? '#64748b' : '#94a3b8' }} />
-                        <span className="w-1 h-1 rounded-full opacity-60" style={{ backgroundColor: t.isDark ? '#64748b' : '#94a3b8' }} />
+                      <div
+                        className="h-2.5 w-full flex items-center px-1.5 gap-0.5 border-b"
+                        style={{
+                          borderColor: t.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
+                          backgroundColor: t.isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)',
+                        }}
+                      >
+                        <span className="w-1 h-1 rounded-full bg-rose-400/70" />
+                        <span className="w-1 h-1 rounded-full bg-amber-400/70" />
+                        <span className="w-1 h-1 rounded-full bg-emerald-400/70" />
                       </div>
-                      {/* Content representation */}
                       <div className="flex-1 w-full px-1.5 flex items-center justify-between">
-                        <div className="w-5 h-1.5 rounded-xs opacity-50" style={{ backgroundColor: t.isDark ? '#94a3b8' : '#64748b' }} />
+                        <div
+                          className="w-5 h-1.5 rounded-full opacity-45"
+                          style={{ backgroundColor: t.isDark ? '#94a3b8' : '#64748b' }}
+                        />
                         <span
-                          className="w-2.5 h-2.5 rounded-full shadow-sm"
+                          className="w-2.5 h-2.5 rounded-full"
                           style={{ backgroundColor: t.previewAccent }}
                         />
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between w-full">
-                      <span className={`text-[11px] font-medium leading-tight truncate ${isSelected ? 'text-white' : 'text-slate-300'}`}>
+                      <span className="text-[11px] font-medium text-slate-200 truncate">
                         {t.name}
                       </span>
-                      {isSelected && (
-                        <Check className="w-3 h-3 text-indigo-400 shrink-0 ml-1" />
-                      )}
+                      {isSelected && <Check className="w-3 h-3 text-indigo-400 shrink-0 ml-0.5" />}
                     </div>
                   </button>
                 );
@@ -647,19 +702,45 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Quick Links */}
-          <div className="flex flex-col gap-1.5 pt-1">
+          {/* Apple-Style Toggle Switch */}
+          <div className="fa-well p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-100 text-xs">Floating launcher</div>
+              <div className="text-[10.5px] text-slate-400 leading-snug mt-0.5">
+                Quick-solve pill on CodeChef problem pages
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={floatingLauncherEnabled}
+              aria-label="Toggle floating launcher on CodeChef pages"
+              onClick={handleToggleFloatingLauncher}
+              className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                floatingLauncherEnabled ? 'bg-emerald-500' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform ${
+                  floatingLauncherEnabled ? 'translate-x-[18px]' : 'translate-x-[2px]'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Navigation Links */}
+          <div className="flex flex-col gap-1.5">
             <a
               href={`${portalUrl}/dashboard`}
               target="_blank"
               rel="noopener noreferrer"
-              className="p-2.5 rounded-lg bg-slate-950 hover:bg-slate-850 border border-slate-800 text-slate-300 hover:text-white transition-colors flex items-center justify-between text-xs cursor-pointer"
+              className="fa-btn-secondary p-2.5 flex items-center justify-between text-xs cursor-pointer"
             >
               <div className="flex items-center gap-2">
                 <CreditCard className="w-3.5 h-3.5 text-slate-400" />
-                <span>Web dashboard & billing</span>
+                <span className="font-medium">Web dashboard & billing</span>
               </div>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
             </a>
 
             {onOpenFullAccount && (
@@ -668,13 +749,13 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
                   onClose();
                   onOpenFullAccount();
                 }}
-                className="p-2.5 rounded-lg bg-slate-950 hover:bg-slate-850 border border-slate-800 text-slate-300 hover:text-white transition-colors flex items-center justify-between text-xs cursor-pointer text-left"
+                className="fa-btn-secondary p-2.5 flex items-center justify-between text-xs cursor-pointer text-left"
               >
                 <div className="flex items-center gap-2">
                   <Settings2 className="w-3.5 h-3.5 text-slate-400" />
-                  <span>More settings</span>
+                  <span className="font-medium">Devices, logs & support</span>
                 </div>
-                <ArrowLeft className="w-3.5 h-3.5 rotate-180 text-slate-500" />
+                <ArrowLeft className="w-3.5 h-3.5 rotate-180 text-slate-400" />
               </button>
             )}
 
@@ -683,7 +764,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
                 await logout();
                 onClose();
               }}
-              className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 border border-slate-800/80 transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer mt-1"
+              className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 border border-slate-800 transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer mt-0.5"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Sign out</span>

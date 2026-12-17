@@ -7,7 +7,8 @@ and full administrative CRUD coupon governance.
 from datetime import timedelta
 from typing import List, Optional
 from fastapi import HTTPException, status
-from sqlalchemy import select, and_, func, or_
+from sqlalchemy import select, and_, func, or_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utc_now, ensure_utc
@@ -153,6 +154,34 @@ class PromoService:
         duration_days = validation["free_duration_days"]
         now = utc_now()
 
+        # Atomically claim a redemption slot before mutating subscription state
+        if promo_model:
+            claim_stmt = (
+                update(PromoCode)
+                .where(
+                    and_(
+                        PromoCode.id == promo_model.id,
+                        PromoCode.active.is_(True),
+                        or_(
+                            PromoCode.expires_at.is_(None),
+                            PromoCode.expires_at > now,
+                        ),
+                        or_(
+                            PromoCode.max_redemptions.is_(None),
+                            PromoCode.times_redeemed < PromoCode.max_redemptions,
+                        ),
+                    )
+                )
+                .values(times_redeemed=PromoCode.times_redeemed + 1)
+            )
+            claim_res = await db.execute(claim_stmt)
+            if (claim_res.rowcount or 0) != 1:
+                await db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Promo code '{clean}' is no longer active or has reached its maximum redemption limit.",
+                )
+
         # Check existing subscription
         sub, _ = await SubscriptionService.get_or_create_user_subscription(db, user.id)
 
@@ -172,9 +201,8 @@ class PromoService:
         sub.cancel_at_period_end = False
         sub.updated_at = now
 
-        # Record redemption
+        # Record redemption (times_redeemed already atomically incremented above)
         if promo_model:
-            promo_model.times_redeemed += 1
             redemption = PromoRedemption(
                 promo_code_id=promo_model.id,
                 user_id=user.id,
@@ -194,7 +222,17 @@ class PromoService:
             details_json=f"User redeemed promo code '{validation['code']}' ({validation['description']}) for {duration_days} day(s) of '{plan.name}'.",
         )
         db.add(audit)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"You have already redeemed promo code '{clean}'. Each account is limited to 1 redemption per promo.",
+            )
+
+        from app.services.auth_cache import AuthCache
+        await AuthCache.invalidate_subscription(user.id)
 
         summary = await SubscriptionService.get_subscription_summary(db, user.id)
         return {
@@ -264,6 +302,9 @@ class PromoService:
         )
         db.add(audit)
         await db.commit()
+
+        from app.services.auth_cache import AuthCache
+        await AuthCache.invalidate_subscription(target_user.id)
 
         summary = await SubscriptionService.get_subscription_summary(db, target_user.id)
         return {

@@ -4,7 +4,7 @@ Enables users to submit ratings, bug reports, and suggestions, and staff to revi
 """
 
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +15,7 @@ from app.models.feedback import UserFeedback
 from app.models.user import User
 from app.schemas.feedback import UserFeedbackCreateRequest, UserFeedbackResponse
 from app.services.entitlement_service import get_current_user
-from app.services.rbac_service import AdminPermission, require_admin_permission
+from app.services.rbac_service import AdminPermission, AuditService, require_admin_permission
 
 
 router = APIRouter(prefix="/feedback", tags=["User Feedback"])
@@ -80,21 +80,34 @@ async def admin_list_feedback(
 async def admin_update_feedback(
     feedback_id: str,
     payload: FeedbackAdminStatusUpdate,
-    admin: User = Depends(require_admin_permission(AdminPermission.VIEW_USERS)),
+    request: Request,
+    admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_SUPPORT_TICKETS)),
     db: AsyncSession = Depends(get_db),
 ):
-    """Admin update feedback status and internal review notes."""
+    """Admin update feedback status and internal review notes. Audited."""
     q = select(UserFeedback).where(UserFeedback.id == feedback_id)
     res = await db.execute(q)
     feedback = res.scalars().first()
     if not feedback:
         raise HTTPException(status_code=404, detail="Feedback entry not found.")
 
+    prev_status = feedback.status
     feedback.status = (payload.status or FeedbackStatus.NEW.value).upper()
     if payload.admin_notes is not None:
         feedback.admin_notes = payload.admin_notes
 
     await db.commit()
     await db.refresh(feedback)
+
+    await AuditService.log_admin_action(
+        db=db,
+        admin_user=admin,
+        action="FEEDBACK_STATUS_UPDATED",
+        resource_type="feedback",
+        resource_id=feedback.id,
+        target_user_id=feedback.user_id,
+        details={"old_status": prev_status, "new_status": feedback.status},
+        request=request,
+    )
     return feedback
 

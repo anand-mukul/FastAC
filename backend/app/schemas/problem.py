@@ -14,7 +14,11 @@ class SupportedLanguage(str, Enum):
     JAVA = "java"
     C = "c"
     JAVASCRIPT = "javascript"
+    TYPESCRIPT = "typescript"
     GO = "go"
+    SQL = "sql"
+    HTML = "html"
+    CSS = "css"
 
 
 LANGUAGE_ALIASES = {
@@ -45,16 +49,29 @@ LANGUAGE_ALIASES = {
     "c (gcc)": SupportedLanguage.C,
     "javascript": SupportedLanguage.JAVASCRIPT,
     "js": SupportedLanguage.JAVASCRIPT,
+    "jsx": SupportedLanguage.JAVASCRIPT,
     "node": SupportedLanguage.JAVASCRIPT,
     "nodejs": SupportedLanguage.JAVASCRIPT,
+    "typescript": SupportedLanguage.TYPESCRIPT,
+    "ts": SupportedLanguage.TYPESCRIPT,
+    "tsx": SupportedLanguage.TYPESCRIPT,
     "go": SupportedLanguage.GO,
     "golang": SupportedLanguage.GO,
+    "sql": SupportedLanguage.SQL,
+    "mysql": SupportedLanguage.SQL,
+    "postgresql": SupportedLanguage.SQL,
+    "postgres": SupportedLanguage.SQL,
+    "sqlite": SupportedLanguage.SQL,
+    "html": SupportedLanguage.HTML,
+    "css": SupportedLanguage.CSS,
+    "scss": SupportedLanguage.CSS,
 }
 
 
 def normalize_language_str(lang: str) -> SupportedLanguage:
     clean = lang.strip().lower()
-    # Normalize common symbols
+    if clean in LANGUAGE_ALIASES:
+        return LANGUAGE_ALIASES[clean]
     if (
         clean.startswith("c++")
         or clean.startswith("cpp")
@@ -66,15 +83,24 @@ def normalize_language_str(lang: str) -> SupportedLanguage:
         return SupportedLanguage.PYTHON
     if clean.startswith("java") and not clean.startswith("javascript"):
         return SupportedLanguage.JAVA
+    if clean.startswith("ts") or "typescript" in clean:
+        return SupportedLanguage.TYPESCRIPT
     if clean.startswith("js") or clean.startswith("node") or "javascript" in clean:
         return SupportedLanguage.JAVASCRIPT
+    if "sql" in clean:
+        return SupportedLanguage.SQL
+    if "html" in clean:
+        return SupportedLanguage.HTML
+    if "css" in clean or "scss" in clean:
+        return SupportedLanguage.CSS
     if clean == "c" or clean.startswith("c "):
         return SupportedLanguage.C
     if clean.startswith("go"):
         return SupportedLanguage.GO
-    if clean in LANGUAGE_ALIASES:
-        return LANGUAGE_ALIASES[clean]
-    raise ValueError(f"Unsupported programming language: '{lang}'. Supported: cpp, python, java, c, javascript, go")
+    raise ValueError(
+        f"Unsupported programming language: '{lang}'. "
+        "Supported: cpp, python, java, c, javascript, typescript, go, sql, html, css"
+    )
 
 
 class ExampleCase(BaseModel):
@@ -117,7 +143,17 @@ class ProblemRequest(BaseModel):
     )
     selected_language: str = Field(
         default="cpp",
-        description="Target programming language (cpp, python, java, c, javascript, go)",
+        description="Target programming language (cpp, python, java, c, javascript, typescript, go, sql, html, css)",
+    )
+    target_filename: Optional[str] = Field(
+        default=None,
+        max_length=260,
+        description="Active workspace/editor filename when known (e.g. 'Codechef.java', 'queries.sql')",
+    )
+    language_dialect: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Optional dialect or runtime flavor hint (e.g. 'postgresql', 'sqlite', 'mysql')",
     )
     starter_code: Optional[str] = Field(
         default=None,

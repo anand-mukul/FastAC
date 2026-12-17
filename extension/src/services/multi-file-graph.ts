@@ -163,11 +163,24 @@ export class MultiFileProjectOrchestrator {
 
         // Direct fallback if step API failed or no task_id
         if (!stepCode) {
+          const lf = targetFile.toLowerCase();
+          const fallbackLang =
+            lf.endsWith(".java") ? "java"
+            : lf.endsWith(".py") ? "python"
+            : lf.endsWith(".tsx") || lf.endsWith(".ts") ? "typescript"
+            : lf.endsWith(".jsx") || lf.endsWith(".js") ? "javascript"
+            : lf.endsWith(".sql") ? "sql"
+            : lf.endsWith(".html") || lf.endsWith(".htm") ? "html"
+            : lf.endsWith(".css") || lf.endsWith(".scss") ? "css"
+            : lf.endsWith(".go") ? "go"
+            : lf.endsWith(".c") ? "c"
+            : "cpp";
           const genRes = await FastACApiClient.generateSolution({
             title: `${problemTitle} - ${targetFile}`,
             problem_statement: `${problemStatement}\n\nTarget File to implement: ${targetFile}\nExisting Starter Code:\n${files[targetFile] || ""}`,
             starter_code: files[targetFile] || undefined,
-            selected_language: targetFile.endsWith(".java") ? "java" : targetFile.endsWith(".py") ? "python" : "cpp",
+            selected_language: fallbackLang,
+            target_filename: targetFile,
           }, providerOverride);
           stepCode = genRes.code;
         }

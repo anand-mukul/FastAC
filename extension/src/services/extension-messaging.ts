@@ -96,7 +96,15 @@ export class ExtensionMessagingService {
     return this.sendMessageToActiveTab({ type: 'TRIGGER_NEXT' });
   }
 
-  public static async getRunStatus(): Promise<MessageResponse<{ status: string; details?: string }>> {
+  public static async getRunStatus(): Promise<
+    MessageResponse<{
+      status: string;
+      details?: string;
+      rawError?: string;
+      actualOutput?: string;
+      expectedOutput?: string;
+    }>
+  > {
     return this.sendMessageToActiveTab({ type: 'GET_RUN_STATUS' });
   }
 

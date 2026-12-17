@@ -1,6 +1,7 @@
 import { EditorAdapter, EditorStatus, InsertionMode, InsertionResult } from '../types/editor';
 import { VsCodeWebAdapter } from './adapters/vscode-web-adapter';
 import { AceEditorAdapter } from './adapters/ace-adapter';
+import { CodeMirrorEditorAdapter } from './adapters/codemirror-adapter';
 import { TextareaEditorAdapter } from './adapters/textarea-adapter';
 
 export class EditorManager {
@@ -12,6 +13,7 @@ export class EditorManager {
     this.candidateAdapters = [
       new AceEditorAdapter('#submit-ide-v2'),
       new VsCodeWebAdapter('.monaco-workbench'),
+      new CodeMirrorEditorAdapter(),
       new TextareaEditorAdapter(),
     ];
   }
@@ -65,7 +67,9 @@ export class EditorManager {
       document.querySelector('#codechef-code-editor') ||
       document.querySelector('.monaco-editor') ||
       document.querySelector('#submit-ide-v2') ||
-      document.querySelector('.ace_editor');
+      document.querySelector('.ace_editor') ||
+      document.querySelector('.cm-editor') ||
+      document.querySelector('.CodeMirror');
     return {
       detected: false,
       framework: 'UNKNOWN',

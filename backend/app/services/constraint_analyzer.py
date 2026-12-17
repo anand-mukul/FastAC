@@ -4,20 +4,88 @@ Evaluates mathematical constraints and derives feasible computational complexity
 """
 
 import re
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 
 class ConstraintAnalyzer:
     """
-    Analyzes input size limits and provides complexity guidance based on the
-    standard competitive programming CPU budget of ~10^8 operations per second.
+    Analyzes input size limits and problem archetype to derive feasible execution
+    and complexity guidance across CP, SQL, Web, and OOP/Backend domains.
     """
 
+    SQL_LANGUAGES = {"sql", "mysql", "postgresql", "postgres", "sqlite", "sqlite3", "mssql", "oracle", "plsql"}
+    WEB_LANGUAGES = {"html", "css"}
+
     @classmethod
-    def evaluate_constraints(cls, constraints_str: str) -> Dict[str, Any]:
+    def classify_problem_archetype(
+        cls,
+        language: str = "cpp",
+        title: str = "",
+        statement: str = "",
+        constraints: str = "",
+        target_filename: Optional[str] = None,
+        workspace_files: Optional[Dict[str, str]] = None,
+    ) -> str:
         """
-        Extracts numbers from constraints text and recommends feasible Big-O bounds.
+        Determines high-level problem domain (`SQL`, `WEB_FRONTEND`, `BACKEND_OOP`, `ALGORITHMIC_CP`)
+        without problem-specific hardcoding.
         """
+        lang = (language or "cpp").lower().strip()
+        fname = (target_filename or "").lower().strip()
+
+        if lang in cls.SQL_LANGUAGES or fname.endswith(".sql"):
+            return "SQL"
+
+        if lang in cls.WEB_LANGUAGES or fname.endswith((".html", ".htm", ".css", ".scss", ".jsx", ".tsx", ".vue")):
+            return "WEB_FRONTEND"
+
+        if workspace_files:
+            ws_names = [k.lower() for k in workspace_files.keys()]
+            if ws_names and all(n.endswith((".html", ".htm", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".svg")) for n in ws_names):
+                if any(n.endswith((".html", ".css", ".jsx", ".tsx")) for n in ws_names):
+                    return "WEB_FRONTEND"
+            if len(ws_names) > 1 or any("@" in v for v in workspace_files.values()):
+                return "BACKEND_OOP"
+
+        text = f"{title or ''} {statement or ''}".lower()
+        if any(
+            cue in text
+            for cue in (
+                "@restcontroller",
+                "@service",
+                "@repository",
+                "@entity",
+                "spring boot",
+                "fastapi",
+                "collector.of",
+                "object-oriented",
+                "design class",
+                "rest api",
+            )
+        ):
+            return "BACKEND_OOP"
+
+        return "ALGORITHMIC_CP"
+
+    @classmethod
+    def evaluate_constraints(cls, constraints_str: str, language: str = "cpp") -> Dict[str, Any]:
+        """
+        Extracts numbers from constraints text and recommends feasible Big-O / execution bounds.
+        """
+        lang = (language or "cpp").lower().strip()
+        if lang in cls.SQL_LANGUAGES:
+            return {
+                "detected_max_n": None,
+                "recommended_complexity": "Set-based Relational Query",
+                "rationale": "Declarative SQL execution; match exact column projections, join semantics, and deterministic ORDER BY.",
+            }
+        if lang in cls.WEB_LANGUAGES:
+            return {
+                "detected_max_n": None,
+                "recommended_complexity": "Declarative Markup / Styling",
+                "rationale": "Web frontend declarative/layout task; prioritize semantic DOM structure, selectors, and responsiveness.",
+            }
+
         if not constraints_str:
             return {
                 "detected_max_n": None,

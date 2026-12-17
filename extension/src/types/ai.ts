@@ -16,6 +16,8 @@ export interface ProblemRequestDTO {
   constraints?: string;
   examples?: ExampleCaseDTO[];
   selected_language?: string;
+  target_filename?: string;
+  language_dialect?: string;
   starter_code?: string;
   workspace_files?: Record<string, string>;
   platform?: string;

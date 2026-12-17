@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.config import settings
 from app.core.logging import get_logger, get_sanitized_db_info
+from app.core.metrics import metrics
 from app.db.base import Base, utc_now
 import app.models  # Ensure all models are registered on Base.metadata
 from app.models.subscription import Plan
@@ -91,6 +92,26 @@ else:
     })
 
 engine = create_async_engine(resolved_database_url, **engine_kwargs)
+
+
+def _db_checkedout_gauge() -> float:
+    try:
+        pool = engine.sync_engine.pool
+        return float(pool.checkedout()) if hasattr(pool, "checkedout") else 0.0
+    except Exception:
+        return 0.0
+
+
+def _db_overflow_gauge() -> float:
+    try:
+        pool = engine.sync_engine.pool
+        return float(pool.overflow()) if hasattr(pool, "overflow") else 0.0
+    except Exception:
+        return 0.0
+
+
+metrics.register_gauge_callback("fastac_db_pool_checkedout", "Active checked-out DB pool connections", _db_checkedout_gauge)
+metrics.register_gauge_callback("fastac_db_pool_overflow", "Current DB pool overflow connections", _db_overflow_gauge)
 
 # For SQLite, enforce Write-Ahead Logging (WAL) and foreign keys on every connection
 if is_sqlite:
@@ -180,6 +201,13 @@ async def init_db() -> None:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
+    # Coordinate baseline plan sync across multi-worker startups via short distributed lock
+    from app.services.upstash_service import UpstashRedisService
+    if not is_sqlite and settings.ENVIRONMENT == "production":
+        acquired = await UpstashRedisService.try_acquire_lock("fa:lock:init_db_plans", "init", ttl_seconds=30)
+        if not acquired:
+            return
+
     # Seed or synchronize default plans: ONLY Free Tier and the TWO official paid plans (PLAN_CORE_PASS, PLAN_AUTOPILOT_PASS)
     async with async_session_factory() as session:
         default_plans = [
@@ -240,17 +268,8 @@ async def init_db() -> None:
             if not existing:
                 session.add(plan)
                 seeded_count += 1
-            else:
-                existing.name = plan.name
-                existing.description = plan.description
-                existing.price = plan.price
-                existing.currency = plan.currency
-                existing.billing_interval = plan.billing_interval
-                existing.device_limit = plan.device_limit
-                existing.concurrent_session_limit = plan.concurrent_session_limit
-                existing.ai_usage_limit = plan.ai_usage_limit
+            elif not existing.feature_entitlements:
                 existing.feature_entitlements = plan.feature_entitlements
-                existing.active = plan.active
 
         # Ensure the 3 canonical tiers are active without destructive deletes
         canonical_plan_ids = ["FREE", "PLAN_CORE_PASS", "PLAN_AUTOPILOT_PASS"]
@@ -262,3 +281,5 @@ async def init_db() -> None:
         await session.commit()
         if seeded_count > 0:
             logger.info("Synchronized %d billing plan(s) successfully", seeded_count)
+        from app.services.auth_cache import AuthCache
+        await AuthCache.invalidate_plans()

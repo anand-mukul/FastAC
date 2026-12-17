@@ -19,8 +19,8 @@ from app.services.entitlement_service import (
     require_verified_email,
 )
 from app.ai.provider import AIProvider
-from app.core.security import check_rate_limit_async, verify_request_size
-from app.core.logging import logger
+from app.core.security import check_rate_limit_async, resolve_rate_limit_client_id, verify_request_size
+from app.core.logging import logger, format_exception_detail
 
 router = APIRouter(prefix="/problem", tags=["Problem Analysis"])
 
@@ -48,8 +48,8 @@ async def analyze_problem(
     Analyzes a programming problem, derives constraints feasibility,
     evaluates algorithmic trade-offs, and recommends optimal data structures.
     """
-    client_ip = request.client.host if request.client else "unknown"
-    await check_rate_limit_async(client_ip)
+    client_ip = resolve_rate_limit_client_id(request)
+    await check_rate_limit_async(client_ip, user_id=user.id)
 
     try:
         analysis = await ProblemAnalyzerService.analyze_problem(
@@ -64,6 +64,6 @@ async def analyze_problem(
         response.headers["X-FastAC-Error-Category"] = cat
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Analysis error: {str(err)}",
+            detail=f"Analysis error: {format_exception_detail(err)}",
         )
 

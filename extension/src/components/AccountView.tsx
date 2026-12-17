@@ -1,6 +1,6 @@
 /**
  * FastAC — Account, Devices, Sessions, Subscriptions, Feedback & Support (AccountView.tsx)
- * Streamlined SaaS management view with elevated modern UI, responsive tabs, and live quota tracking.
+ * Apple-inspired grouped settings & diagnostics panel with non-blocking confirmations.
  */
 
 import React, { useState, useEffect } from 'react';
@@ -20,8 +20,6 @@ import {
   Send,
   ShieldCheck,
   PlusCircle,
-  ToggleLeft,
-  ToggleRight,
   CreditCard,
   ChevronRight,
   Clock,
@@ -49,6 +47,7 @@ import {
   SupportTicketDTO,
 } from '../services/feedback-support-service';
 import { PaymentRecord, SubscriptionPlan } from '../types/auth';
+import { ConfirmationModal } from './ConfirmationModal';
 
 interface AccountViewProps {
   onNotify?: (message: string, isError?: boolean) => void;
@@ -71,10 +70,8 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     refreshSessions,
   } = useAuth();
 
-  // 5 Streamlined primary tabs: overview, usage, plans, security, support
   const [activeTab, setActiveTab] = useState<'overview' | 'usage' | 'plans' | 'security' | 'support'>('overview');
-  
-  // Activity and Reliability Metrics State
+
   const [activityLogs, setActivityLogs] = useState<ActivityEntry[]>([]);
   const [reliabilityMetrics, setReliabilityMetrics] = useState<ReliabilityMetrics | null>(null);
 
@@ -96,10 +93,8 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     });
     return unsub;
   }, []);
-  
-  // Sub-views for Support & Feedback
-  const [supportSubTab, setSupportSubTab] = useState<'feedback' | 'tickets'>('feedback');
 
+  const [supportSubTab, setSupportSubTab] = useState<'feedback' | 'tickets'>('feedback');
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [checkoutLoading, setCheckoutLoading] = useState<string | null>(null);
   const [editingDevice, setEditingDevice] = useState<{ id: string; device_id: string; name: string } | null>(null);
@@ -107,7 +102,15 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
   const [copiedEmail, setCopiedEmail] = useState<boolean>(false);
   const [currentDeviceId, setCurrentDeviceId] = useState<string | null>(null);
 
-  // Promo Code & Discount Engine State
+  // In-app confirmation state (never use blocking window.confirm inside Chrome extension popup)
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+
+  // Promo Code & Discount State
   const [promoInput, setPromoInput] = useState<string>('');
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
   const [couponDiscountPercent, setCouponDiscountPercent] = useState<number>(0);
@@ -117,16 +120,20 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
   const [optOutAnalytics, setOptOutAnalytics] = useState<boolean>(AnalyticsService.isUserOptedOut());
 
   // Feedback & Feature Requests State
-  const [feedbackCategory, setFeedbackCategory] = useState<'general' | 'bug_report' | 'usability' | 'ai_quality' | 'suggestion'>('suggestion');
+  const [feedbackCategory, setFeedbackCategory] = useState<
+    'general' | 'bug_report' | 'usability' | 'ai_quality' | 'suggestion'
+  >('suggestion');
   const [feedbackTitle, setFeedbackTitle] = useState<string>('');
   const [feedbackDesc, setFeedbackDesc] = useState<string>('');
   const [feedbackScore, setFeedbackScore] = useState<number>(5);
   const [hoverScore, setHoverScore] = useState<number | null>(null);
+  const [submittingFeedback, setSubmittingFeedback] = useState<boolean>(false);
   const [featureRequests, setFeatureRequests] = useState<FeatureRequestDTO[]>([]);
   const [newFrTitle, setNewFrTitle] = useState<string>('');
   const [newFrDesc, setNewFrDesc] = useState<string>('');
   const [newFrCategory, setNewFrCategory] = useState<string>('ai_features');
   const [showNewFrForm, setShowNewFrForm] = useState<boolean>(false);
+  const [submittingFr, setSubmittingFr] = useState<boolean>(false);
 
   // Support Tickets State
   const [tickets, setTickets] = useState<SupportTicketDTO[]>([]);
@@ -137,13 +144,15 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
   const [ticketMessage, setTicketMessage] = useState<string>('');
   const [userReplyText, setUserReplyText] = useState<string>('');
   const [showNewTicketForm, setShowNewTicketForm] = useState<boolean>(false);
+  const [submittingTicket, setSubmittingTicket] = useState<boolean>(false);
+  const [sendingReply, setSendingReply] = useState<boolean>(false);
 
   const SCORE_LABELS: Record<number, string> = {
     1: 'Needs improvement',
     2: 'Fair experience',
     3: 'Good & helpful',
     4: 'Great tool',
-    5: 'Outstanding!',
+    5: 'Outstanding',
   };
 
   useEffect(() => {
@@ -164,19 +173,19 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
 
   if (!user) {
     return (
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center flex flex-col items-center gap-3 animate-fade-in font-sans">
-        <div className="w-12 h-12 rounded-2xl bg-indigo-600/20 text-indigo-400 flex items-center justify-center border border-indigo-500/30">
-          <Shield className="w-6 h-6" />
+      <div className="fa-card p-6 text-center flex flex-col items-center gap-3 animate-fade-in font-sans">
+        <div className="w-11 h-11 rounded-[12px] bg-indigo-500/15 text-indigo-400 flex items-center justify-center border border-indigo-500/25">
+          <Shield className="w-5 h-5" />
         </div>
         <div>
           <h3 className="text-sm font-semibold text-slate-100">Sign in to FastAC</h3>
           <p className="text-xs text-slate-400 mt-1 max-w-xs">
-            Authenticate to sync devices, track concurrent sessions, access daily quotas, and upgrade to Pro.
+            Authenticate to sync devices, track quotas, and manage passes.
           </p>
         </div>
         <button
           onClick={onOpenAuthModal}
-          className="mt-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition-colors shadow-lg shadow-indigo-600/20 cursor-pointer"
+          className="fa-btn-primary mt-1 px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
         >
           <User className="w-3.5 h-3.5" />
           <span>Sign In / Create Account</span>
@@ -188,30 +197,37 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
   const handleCopyEmail = () => {
     navigator.clipboard.writeText(user.email);
     setCopiedEmail(true);
+    onNotify?.('Email copied to clipboard', false);
     setTimeout(() => setCopiedEmail(false), 2000);
   };
 
-  const handleRevokeDevice = async (deviceId: string) => {
+  const handleRevokeDevice = (deviceId: string) => {
     const isCurrent = deviceId === currentDeviceId;
-    const confirmMsg = isCurrent
-      ? 'Warning: This is your current device. Revoking it will immediately de-authorize and sign you out of this browser. Continue?'
-      : 'Are you sure you want to revoke this device? It will free up an active device slot.';
-    if (!confirm(confirmMsg)) return;
-    setActionLoading(true);
-    try {
-      await AuthService.revokeDevice(deviceId);
-      await refreshDevices();
-      if (isCurrent) {
-        onNotify?.('Current device revoked. Signing out...', false);
-        await logout();
-      } else {
-        onNotify?.('Device revoked and device slot freed.', false);
-      }
-    } catch (err: any) {
-      onNotify?.(err.message || 'Failed to revoke device', true);
-    } finally {
-      setActionLoading(false);
-    }
+    setPendingConfirm({
+      title: isCurrent ? 'Revoke Current Device?' : 'Revoke Device?',
+      message: isCurrent
+        ? 'Revoking this browser will immediately sign you out and free up this device slot.'
+        : 'This will de-authorize the selected device and immediately free up an active slot.',
+      confirmLabel: isCurrent ? 'Revoke & Sign Out' : 'Revoke Device',
+      onConfirm: async () => {
+        setActionLoading(true);
+        try {
+          await AuthService.revokeDevice(deviceId);
+          await refreshDevices();
+          if (isCurrent) {
+            onNotify?.('Current device revoked — signing out', false);
+            await logout();
+          } else {
+            onNotify?.('Device revoked and slot freed', false);
+          }
+        } catch (err: any) {
+          onNotify?.(err.message || 'Failed to revoke device', true);
+        } finally {
+          setActionLoading(false);
+          setPendingConfirm(null);
+        }
+      },
+    });
   };
 
   const handleSaveDeviceName = async () => {
@@ -221,7 +237,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
       await AuthService.updateDevice(editingDevice.device_id, editingDevice.name);
       await refreshDevices();
       setEditingDevice(null);
-      onNotify?.('Device renamed.', false);
+      onNotify?.('Device renamed', false);
     } catch (err: any) {
       onNotify?.(err.message || 'Failed to rename device', true);
     } finally {
@@ -234,7 +250,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     try {
       await AuthService.terminateSession(sessionId);
       await refreshSessions();
-      onNotify?.('Session terminated.', false);
+      onNotify?.('Session terminated', false);
     } catch (err: any) {
       onNotify?.(err.message || 'Failed to terminate session', true);
     } finally {
@@ -242,18 +258,25 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     }
   };
 
-  const handleTerminateOtherSessions = async () => {
-    if (!confirm('Terminate all sessions on other devices?')) return;
-    setActionLoading(true);
-    try {
-      await AuthService.terminateOtherSessions();
-      await refreshSessions();
-      onNotify?.('All other active sessions revoked.', false);
-    } catch (err: any) {
-      onNotify?.(err.message || 'Failed to terminate other sessions', true);
-    } finally {
-      setActionLoading(false);
-    }
+  const handleTerminateOtherSessions = () => {
+    setPendingConfirm({
+      title: 'Terminate Other Sessions?',
+      message: 'All active browser sessions on other devices will be signed out immediately.',
+      confirmLabel: 'Terminate Sessions',
+      onConfirm: async () => {
+        setActionLoading(true);
+        try {
+          await AuthService.terminateOtherSessions();
+          await refreshSessions();
+          onNotify?.('All other sessions terminated', false);
+        } catch (err: any) {
+          onNotify?.(err.message || 'Failed to terminate other sessions', true);
+        } finally {
+          setActionLoading(false);
+          setPendingConfirm(null);
+        }
+      },
+    });
   };
 
   const handleRedeemPromo = async () => {
@@ -262,23 +285,29 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     setIsRedeemingPromo(true);
     try {
       if (code === 'CAMPUS100' || code === 'FREEPASS' || code === 'AMBASSADOR' || code === 'HACKATHON') {
-        const res = await FastACApiClient.request<{ success: boolean; message: string; duration_days: number }>('/api/subscription/redeem-promo', {
-          method: 'POST',
-          body: JSON.stringify({ code: code, plan_id: 'PLAN_AUTOPILOT_PASS' }),
-        });
+        const res = await FastACApiClient.request<{ success: boolean; message: string; duration_days: number }>(
+          '/api/subscription/redeem-promo',
+          {
+            method: 'POST',
+            body: JSON.stringify({ code, plan_id: 'PLAN_AUTOPILOT_PASS' }),
+          }
+        );
         await refreshSubscription();
-        onNotify?.(res.message || 'Free promotional pass redeemed!', false);
+        onNotify?.(res.message || 'Promotional pass redeemed', false);
         setPromoInput('');
         setAppliedCoupon(null);
         setCouponDiscountPercent(0);
       } else {
-        const res = await FastACApiClient.request<{ valid: boolean; discount_percent: number; message: string }>('/api/subscription/validate-promo', {
-          method: 'POST',
-          body: JSON.stringify({ code: code, plan_id: 'PLAN_CORE_PASS' }),
-        });
+        const res = await FastACApiClient.request<{ valid: boolean; discount_percent: number; message: string }>(
+          '/api/subscription/validate-promo',
+          {
+            method: 'POST',
+            body: JSON.stringify({ code, plan_id: 'PLAN_CORE_PASS' }),
+          }
+        );
         setAppliedCoupon(code);
         setCouponDiscountPercent(res.discount_percent);
-        onNotify?.(`Promo code ${code} applied (${res.discount_percent}% OFF). Discount will be applied at Razorpay checkout!`, false);
+        onNotify?.(`Coupon ${code} applied (${res.discount_percent}% off)`, false);
       }
     } catch (err: any) {
       onNotify?.(err.message || 'Invalid or expired promo code', true);
@@ -303,7 +332,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         window.open(checkoutUrl, '_blank');
       }
 
-      onNotify?.(`Launched secure Razorpay checkout for ${plan.name} in a new tab. Complete payment to activate.`, false);
+      onNotify?.(`Opened checkout for ${plan.name} in a new tab`, false);
     } catch (err: any) {
       onNotify?.(err.message || 'Checkout failed', true);
     } finally {
@@ -319,7 +348,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
     const id = (planId || '').toUpperCase();
     if (id.includes('AUTOPILOT')) return 2;
     if (id.includes('CORE')) return 1;
-    return 0; // FREE or baseline
+    return 0;
   };
 
   const userTier = getPlanTier(subscription?.plan_id);
@@ -331,36 +360,37 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
   return (
     <div className="flex flex-col gap-2.5 font-sans animate-fade-in text-xs w-full">
       {/* Top Profile Card */}
-      <div className="p-3 bg-slate-900/90 border border-slate-800/80 rounded-xl shadow-xs flex items-center justify-between">
+      <div className="fa-card p-3 flex items-center justify-between">
         <div className="flex items-center gap-2.5 min-w-0">
-          {/* Avatar with clean surface */}
-          <div className="w-8 h-8 rounded-lg bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 font-bold flex items-center justify-center text-xs shrink-0">
+          <div className="w-8 h-8 rounded-[10px] bg-indigo-500/15 border border-indigo-500/25 text-indigo-300 font-semibold flex items-center justify-center text-xs shrink-0">
             {user.display_name ? user.display_name.charAt(0).toUpperCase() : 'U'}
           </div>
 
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="font-semibold text-slate-100 text-xs tracking-tight truncate max-w-[130px]">{user.display_name}</span>
-              <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-800 text-slate-300 border border-slate-700/60 shrink-0">
+              <span className="font-semibold text-slate-100 text-xs tracking-tight truncate max-w-[130px]">
+                {user.display_name}
+              </span>
+              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium fa-well text-slate-300 shrink-0">
                 {isAdmin ? 'Admin' : (subscription?.plan_name || 'Free tier')}
               </span>
               {user.email_verified ? (
-                <span className="text-emerald-400 text-[10px] flex items-center" title="Email Verified">
+                <span className="text-emerald-400 flex items-center" title="Email verified">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 </span>
               ) : (
-                <span className="px-1.5 py-0.2 rounded text-[9px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                <span className="px-1.5 py-0.5 rounded-md text-[9.5px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/25 shrink-0">
                   Unverified
                 </span>
               )}
             </div>
 
             <div className="flex items-center gap-1 text-[11px] text-slate-400 mt-0.5 min-w-0">
-              <span className="truncate max-w-[170px] text-slate-400">{user.email}</span>
+              <span className="truncate max-w-[170px]">{user.email}</span>
               <button
                 onClick={handleCopyEmail}
-                className="text-slate-500 hover:text-slate-300 transition-colors p-0.5 cursor-pointer shrink-0"
-                title="Copy Email"
+                className="fa-icon-btn p-0.5 cursor-pointer shrink-0"
+                title="Copy email"
               >
                 {copiedEmail ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
               </button>
@@ -368,79 +398,76 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
           </div>
         </div>
 
-        {/* Quick Actions: Refresh & Sign Out */}
         <div className="flex items-center gap-0.5 shrink-0 ml-2">
           <button
             onClick={() => refreshAuth()}
             disabled={isLoading}
-            className="p-1.5 text-slate-400 hover:text-slate-200 rounded-md hover:bg-slate-800 transition-colors cursor-pointer"
-            title="Refresh Account Data"
+            className="fa-icon-btn p-1.5 cursor-pointer"
+            title="Refresh account data"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
           <button
             onClick={logout}
-            className="p-1.5 text-slate-400 hover:text-rose-400 rounded-md hover:bg-rose-500/10 transition-colors cursor-pointer"
-            title="Sign Out"
+            className="fa-icon-btn p-1.5 hover:text-rose-400 cursor-pointer"
+            title="Sign out"
           >
             <LogOut className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Streamlined Primary Sub-Tabs */}
-      <div className="flex items-center p-0.5 bg-slate-900/80 border border-slate-800/80 rounded-lg gap-1 text-[11px] overflow-x-auto no-scrollbar">
+      {/* Apple Segmented Sub-Tabs */}
+      <div role="tablist" aria-label="Account sections" className="fa-segment-track flex items-center gap-0.5 text-[10.5px] overflow-x-auto no-scrollbar">
         <button
-          onClick={() => {
-            setActiveTab('overview');
-          }}
-          className={`flex-1 py-1.5 px-2 rounded-md font-medium text-center transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'overview'
-              ? 'bg-slate-800 text-white shadow-xs font-semibold'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          onClick={() => setActiveTab('overview')}
+          className={`fa-segment-pill flex-1 py-1.5 px-2 font-medium text-center cursor-pointer whitespace-nowrap ${
+            activeTab === 'overview' ? 'fa-segment-pill-active font-semibold' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           Overview
         </button>
         <button
+          role="tab"
+          aria-selected={activeTab === 'usage'}
           onClick={() => {
             loadActivityLogs();
             setActiveTab('usage');
           }}
-          className={`flex-1 py-1.5 px-2 rounded-md font-medium text-center transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'usage'
-              ? 'bg-slate-800 text-white shadow-xs font-semibold'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          className={`fa-segment-pill flex-1 py-1.5 px-2 font-medium text-center cursor-pointer whitespace-nowrap ${
+            activeTab === 'usage' ? 'fa-segment-pill-active font-semibold' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Usage & Logs
+          Usage
         </button>
         <button
+          role="tab"
+          aria-selected={activeTab === 'plans'}
           onClick={() => setActiveTab('plans')}
-          className={`flex-1 py-1.5 px-2 rounded-md font-medium text-center transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'plans'
-              ? 'bg-slate-800 text-white shadow-xs font-semibold'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          className={`fa-segment-pill flex-1 py-1.5 px-2 font-medium text-center cursor-pointer whitespace-nowrap ${
+            activeTab === 'plans' ? 'fa-segment-pill-active font-semibold' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           Plans
         </button>
         <button
+          role="tab"
+          aria-selected={activeTab === 'security'}
           onClick={() => setActiveTab('security')}
-          className={`flex-1 py-1.5 px-2 rounded-md font-medium text-center transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'security'
-              ? 'bg-slate-800 text-white shadow-xs font-semibold'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          className={`fa-segment-pill flex-1 py-1.5 px-2 font-medium text-center cursor-pointer whitespace-nowrap ${
+            activeTab === 'security' ? 'fa-segment-pill-active font-semibold' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           Devices ({devices.length})
         </button>
         <button
+          role="tab"
+          aria-selected={activeTab === 'support'}
           onClick={() => setActiveTab('support')}
-          className={`flex-1 py-1.5 px-2 rounded-md font-medium text-center transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'support'
-              ? 'bg-slate-800 text-white shadow-xs font-semibold'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          className={`fa-segment-pill flex-1 py-1.5 px-2 font-medium text-center cursor-pointer whitespace-nowrap ${
+            activeTab === 'support' ? 'fa-segment-pill-active font-semibold' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           Support
@@ -450,30 +477,29 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="flex flex-col gap-2.5 pb-4">
-          {/* Email Verification Alert Banner */}
           {!user.email_verified && (
-            <div className="p-2.5 bg-amber-950/20 border border-amber-500/30 rounded-xl flex items-center justify-between text-amber-200 text-xs">
+            <div className="p-2.5 bg-amber-500/10 border border-amber-500/25 rounded-xl flex items-center justify-between text-amber-300 text-xs">
               <div className="flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span className="text-[11px]">Email unverified. Check your inbox.</span>
               </div>
               <button
                 onClick={async () => {
                   await AuthService.resendVerification(user.email);
-                  onNotify?.('Verification email sent to ' + user.email, false);
+                  onNotify?.(`Verification email sent to ${user.email}`, false);
                 }}
-                className="text-[10px] font-medium px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 transition-colors cursor-pointer"
+                className="text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer"
               >
-                Resend Link
+                Resend
               </button>
             </div>
           )}
 
-          {/* Unified Plan & Quota Card (Hero) */}
-          <div className="p-3 bg-slate-900/80 border border-slate-800/80 rounded-xl flex flex-col gap-2.5 shadow-xs">
+          {/* Plan & Quota Hero Card */}
+          <div className="fa-card p-3 flex flex-col gap-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-400 border border-indigo-500/20">
+                <div className="w-7 h-7 rounded-[9px] bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
                   <Zap className="w-3.5 h-3.5" />
                 </div>
                 <div>
@@ -481,34 +507,36 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                     <span className="font-semibold text-slate-100 text-xs">
                       {isAdmin ? 'Admin Pass' : (subscription?.plan_name || 'Free tier')}
                     </span>
-                    <span className="text-[9px] px-1.5 py-0.2 rounded font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
+                    <span className="text-[9.5px] px-1.5 py-0.5 rounded-full font-medium bg-emerald-500/12 text-emerald-400 border border-emerald-500/25">
                       Active
                     </span>
                   </div>
-                  <span className="text-[10px] text-slate-400 block mt-0.5">
+                  <span className="text-[10.5px] text-slate-400 block mt-0.5">
                     {isAdmin
-                      ? 'Full platform access • Multi-model coding'
-                      : `${subscription?.ai_usage_limit || 10} req/day • ${subscription?.device_limit || 1} device sync`}
+                      ? 'Unlimited platform access'
+                      : `${subscription?.ai_usage_limit || 10} req/day • ${subscription?.device_limit || 1} device`}
                   </span>
                 </div>
               </div>
 
-              <div className="text-right">
-                <span className="text-[11px] font-semibold text-slate-200 block">
+              <div className="text-right tabular-nums">
+                <span className="text-[11.5px] font-semibold text-slate-100 block">
                   {isAdmin ? (
                     <span className="text-emerald-400">Unlimited</span>
                   ) : (
-                    <>{quotaUsed} <span className="text-slate-500 font-normal">/ {quotaLimit}</span></>
+                    <>
+                      {quotaUsed} <span className="text-slate-400 font-normal">/ {quotaLimit}</span>
+                    </>
                   )}
                 </span>
-                <span className="text-[9px] text-slate-500">
-                  {isAdmin ? 'No quota caps' : 'Requests today'}
+                <span className="text-[9.5px] text-slate-400">
+                  {isAdmin ? 'No caps' : 'Today'}
                 </span>
               </div>
             </div>
 
             {!isAdmin && (
-              <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
+              <div className="w-full fa-well h-1.5 overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${
                     quotaPercent > 80 ? 'bg-amber-500' : 'bg-indigo-500'
@@ -518,18 +546,18 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
               </div>
             )}
 
-            <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800/60">
-              <span className="flex items-center gap-1 text-slate-400">
-                <Clock className="w-2.5 h-2.5" />
+            <div className="flex items-center justify-between text-[10.5px] text-slate-400 pt-1.5 border-t border-slate-800">
+              <span className="flex items-center gap-1 tabular-nums">
+                <Clock className="w-3 h-3" />
                 {isAdmin ? 'Continuous 24/7 access' : `${quotaRemaining} left • Resets 00:00 UTC`}
               </span>
 
               {!isAdmin ? (
                 <button
                   onClick={() => setActiveTab('plans')}
-                  className="text-indigo-400 hover:text-indigo-300 font-medium text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                  className="text-indigo-400 hover:text-indigo-300 font-medium text-[11px] flex items-center gap-0.5 cursor-pointer"
                 >
-                  <span>{(subscription?.plan_id || '').toUpperCase() === 'FREE' ? 'Upgrade pass' : 'Manage pass'}</span>
+                  <span>{(subscription?.plan_id || '').toUpperCase() === 'FREE' ? 'Upgrade' : 'Manage'}</span>
                   <ChevronRight className="w-3 h-3" />
                 </button>
               ) : (
@@ -547,9 +575,9 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                       window.open(url, '_blank');
                     }
                   }}
-                  className="text-indigo-400 hover:text-indigo-300 font-medium text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                  className="text-indigo-400 hover:text-indigo-300 font-medium text-[11px] flex items-center gap-1 cursor-pointer"
                 >
-                  <span>Web Dashboard</span>
+                  <span>Dashboard</span>
                   <ExternalLink className="w-3 h-3" />
                 </button>
               )}
@@ -557,49 +585,49 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
           </div>
 
           {/* Connected Devices Row */}
-          <div className="p-3 bg-slate-900/80 border border-slate-800/80 rounded-xl flex items-center justify-between shadow-xs">
+          <div className="fa-card p-3 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="p-1.5 rounded-lg bg-slate-800 text-slate-300">
+              <div className="w-7 h-7 rounded-[9px] fa-well flex items-center justify-center">
                 <Smartphone className="w-3.5 h-3.5 text-indigo-400" />
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className="font-semibold text-slate-200 text-xs">Device & Session Sync</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded font-medium bg-slate-800 text-slate-300 border border-slate-700/50">
+                  <span className="font-semibold text-slate-100 text-xs">Devices & Sessions</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-md font-medium fa-well text-slate-300 tabular-nums">
                     {devices.length} / {isAdmin ? '∞' : (subscription?.device_limit || 1)}
                   </span>
                 </div>
-                <span className="text-[10px] text-slate-400 block mt-0.5">
-                  {sessions.length} active browser session connected
+                <span className="text-[10.5px] text-slate-400 block mt-0.5 tabular-nums">
+                  {sessions.length} active browser session{sessions.length === 1 ? '' : 's'}
                 </span>
               </div>
             </div>
 
             <button
               onClick={() => setActiveTab('security')}
-              className="text-slate-400 hover:text-white text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors px-2 py-1 rounded-md hover:bg-slate-800 shrink-0"
+              className="fa-btn-secondary text-[11px] font-medium flex items-center gap-1 cursor-pointer px-2.5 py-1 shrink-0"
             >
               <span>Manage</span>
               <ArrowRight className="w-3 h-3" />
             </button>
           </div>
 
-          {/* Quick Shortcuts: Support & Admin */}
+          {/* Quick Shortcuts */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               onClick={() => setActiveTab('support')}
-              className="p-2.5 bg-slate-900/80 hover:bg-slate-850/80 border border-slate-800/80 rounded-xl flex items-center justify-between text-left transition-all cursor-pointer shadow-xs group"
+              className="fa-card p-2.5 flex items-center justify-between text-left transition-colors hover:border-slate-700 cursor-pointer group"
             >
               <div className="flex items-center gap-2">
-                <div className="p-1 rounded-md bg-indigo-500/10 text-indigo-400">
+                <div className="w-7 h-7 rounded-[9px] bg-indigo-500/12 text-indigo-400 flex items-center justify-center">
                   <LifeBuoy className="w-3.5 h-3.5" />
                 </div>
                 <div>
-                  <span className="font-medium text-slate-200 text-xs block group-hover:text-white">Help & Support</span>
-                  <span className="text-[10px] text-slate-400">Feedback & tickets</span>
+                  <span className="font-semibold text-slate-100 text-xs block">Help & Support</span>
+                  <span className="text-[10.5px] text-slate-400">Feedback & tickets</span>
                 </div>
               </div>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-300 transition-transform group-hover:translate-x-0.5" />
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
             </button>
 
             {isAdmin ? (
@@ -617,73 +645,82 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                     window.open(url, '_blank');
                   }
                 }}
-                className="p-2.5 bg-slate-900/80 hover:bg-slate-850/80 border border-slate-800/80 rounded-xl flex items-center justify-between text-left transition-all cursor-pointer shadow-xs group"
+                className="fa-card p-2.5 flex items-center justify-between text-left transition-colors hover:border-slate-700 cursor-pointer group"
               >
                 <div className="flex items-center gap-2">
-                  <div className="p-1 rounded-md bg-slate-800 text-slate-300">
+                  <div className="w-7 h-7 rounded-[9px] fa-well text-slate-300 flex items-center justify-center">
                     <ShieldCheck className="w-3.5 h-3.5" />
                   </div>
                   <div>
-                    <span className="font-medium text-slate-200 text-xs block group-hover:text-white">Admin Console</span>
-                    <span className="text-[10px] text-slate-400">System controls</span>
+                    <span className="font-semibold text-slate-100 text-xs block">Admin Console</span>
+                    <span className="text-[10.5px] text-slate-400">System controls</span>
                   </div>
                 </div>
-                <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-300" />
+                <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
               </button>
             ) : (
               <button
                 onClick={() => setActiveTab('plans')}
-                className="p-2.5 bg-slate-900/80 hover:bg-slate-850/80 border border-slate-800/80 rounded-xl flex items-center justify-between text-left transition-all cursor-pointer shadow-xs group"
+                className="fa-card p-2.5 flex items-center justify-between text-left transition-colors hover:border-slate-700 cursor-pointer group"
               >
                 <div className="flex items-center gap-2">
-                  <div className="p-1 rounded-md bg-indigo-500/10 text-indigo-400">
+                  <div className="w-7 h-7 rounded-[9px] bg-indigo-500/12 text-indigo-400 flex items-center justify-center">
                     <CreditCard className="w-3.5 h-3.5" />
                   </div>
                   <div>
-                    <span className="font-medium text-slate-200 text-xs block group-hover:text-white">Passes & Billing</span>
-                    <span className="text-[10px] text-slate-400">Plans & receipts</span>
+                    <span className="font-semibold text-slate-100 text-xs block">Passes & Billing</span>
+                    <span className="text-[10.5px] text-slate-400">Plans & receipts</span>
                   </div>
                 </div>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-300 transition-transform group-hover:translate-x-0.5" />
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
               </button>
             )}
           </div>
 
-          {/* Privacy & Telemetry Preference */}
-          <div className="p-3 bg-slate-900/80 border border-slate-800/80 rounded-xl flex items-center justify-between shadow-xs">
-            <div className="max-w-[210px]">
+          {/* Privacy & Telemetry Switch */}
+          <div className="fa-card p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
-                <span className="font-semibold text-slate-200 text-xs">Privacy & Telemetry</span>
+                <span className="font-semibold text-slate-100 text-xs">Diagnostics</span>
               </div>
-              <span className="text-[10px] text-slate-400 block mt-0.5 leading-tight">
+              <span className="text-[10.5px] text-slate-400 block mt-0.5 leading-snug">
                 {optOutAnalytics
-                  ? 'Telemetry disabled. Zero usage metrics shared.'
-                  : 'Anonymous latency & crash diagnostics enabled.'}
+                  ? 'Telemetry disabled — zero metrics shared.'
+                  : 'Anonymous latency & reliability diagnostics active.'}
               </span>
             </div>
 
             <button
+              type="button"
+              role="switch"
+              aria-checked={!optOutAnalytics}
+              aria-label="Toggle anonymous diagnostics and telemetry"
               onClick={async () => {
                 const nextVal = !optOutAnalytics;
                 setOptOutAnalytics(nextVal);
                 await AnalyticsService.setOptOut(nextVal);
-                onNotify?.(nextVal ? 'Opted out of performance metrics.' : 'Opted into anonymous diagnostics.', false);
+                onNotify?.(
+                  nextVal ? 'Telemetry disabled' : 'Anonymous diagnostics enabled',
+                  false
+                );
               }}
-              className={`px-2 py-1 rounded-md flex items-center gap-1 font-medium text-xs transition-colors cursor-pointer border ${
-                !optOutAnalytics
-                  ? 'bg-slate-850 text-slate-200 border-slate-700 hover:bg-slate-800'
-                  : 'bg-slate-900 text-slate-400 border-slate-800 hover:bg-slate-850'
+              className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                !optOutAnalytics ? 'bg-emerald-500' : 'bg-slate-700'
               }`}
             >
-              {!optOutAnalytics ? <ToggleRight className="w-4 h-4 text-emerald-400" /> : <ToggleLeft className="w-4 h-4 text-slate-500" />}
-              <span>{!optOutAnalytics ? 'Active' : 'Off'}</span>
+              <span
+                className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform ${
+                  !optOutAnalytics ? 'translate-x-[18px]' : 'translate-x-[2px]'
+                }`}
+              />
             </button>
           </div>
 
-          {/* Account Security Action */}
-          <div className="pt-1 flex items-center justify-between text-[11px] text-slate-500">
-            <span>Session ID: {user.id ? user.id.slice(0, 8) + '...' : 'local'}</span>
+          <div className="pt-1 flex items-center justify-between text-[11px] text-slate-400 px-0.5">
+            <span className="font-mono text-[10px]">
+              ID: {user.id ? `${user.id.slice(0, 8)}...` : 'local'}
+            </span>
             <button
               onClick={logoutAll}
               className="text-slate-400 hover:text-rose-400 flex items-center gap-1 transition-colors cursor-pointer"
@@ -695,35 +732,34 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       )}
 
-      {/* TAB: USAGE, DIAGNOSTICS & ACTIVITY LOG */}
+      {/* TAB 2: USAGE & LOGS */}
       {activeTab === 'usage' && (
         <div className="flex flex-col gap-2.5 pb-4">
-          {/* Engine & Quota Status Card */}
-          <div className="p-3 bg-slate-900/80 border border-slate-800/80 rounded-xl flex flex-col gap-2.5 shadow-xs">
+          <div className="fa-card p-3 flex flex-col gap-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-400 border border-indigo-500/20">
+                <div className="w-7 h-7 rounded-[9px] bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
                   <Zap className="w-3.5 h-3.5" />
                 </div>
                 <div>
-                  <span className="font-semibold text-slate-100 text-xs block">Engine & Quota Health</span>
-                  <span className="text-[10px] text-slate-400">
-                    {isAdmin ? 'Admin Unlimited Access' : `${quotaUsed} of ${quotaLimit} solves used today`}
+                  <span className="font-semibold text-slate-100 text-xs block">Engine & Quota</span>
+                  <span className="text-[10.5px] text-slate-400 tabular-nums">
+                    {isAdmin ? 'Admin Unlimited' : `${quotaUsed} of ${quotaLimit} solves today`}
                   </span>
                 </div>
               </div>
-              <div className="text-right font-mono text-[11px]">
+              <div className="text-right font-mono text-[11px] tabular-nums">
                 {isAdmin ? (
                   <span className="text-emerald-400 font-semibold">Unlimited</span>
                 ) : (
-                  <span className="text-indigo-400 font-semibold">{quotaRemaining} solves left</span>
+                  <span className="text-indigo-400 font-semibold">{quotaRemaining} left</span>
                 )}
-                <span className="text-[9px] text-slate-500 block font-sans">Resets 00:00 UTC</span>
+                <span className="text-[9.5px] text-slate-400 block font-sans">Resets 00:00 UTC</span>
               </div>
             </div>
 
             {!isAdmin && (
-              <div className="w-full bg-slate-800/70 h-1.5 rounded-full overflow-hidden">
+              <div className="w-full fa-well h-1.5 overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${
                     quotaPercent > 80 ? 'bg-amber-500' : 'bg-indigo-500'
@@ -733,81 +769,75 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
               </div>
             )}
 
-            {/* Live Model & Connectivity Badges */}
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/60 text-[10px]">
-              <div className="p-2 rounded-lg bg-slate-950/60 border border-slate-800/60 flex flex-col gap-0.5">
-                <span className="text-slate-500 text-[9px] uppercase font-semibold">Active Model</span>
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-[10.5px]">
+              <div className="p-2 fa-well flex flex-col gap-0.5">
+                <span className="text-slate-400 text-[9.5px] uppercase font-semibold">Active Model</span>
                 <span className="font-mono text-slate-200 truncate">
-                  {reliabilityMetrics?.lastModelUsed || 'deepseek-chat'}
+                  {reliabilityMetrics?.lastModelUsed || 'openrouter/free'}
                 </span>
               </div>
-              <div className="p-2 rounded-lg bg-slate-950/60 border border-slate-800/60 flex flex-col gap-0.5">
-                <span className="text-slate-500 text-[9px] uppercase font-semibold">Last AI Latency</span>
-                <span className="font-mono text-emerald-400 font-medium">
+              <div className="p-2 fa-well flex flex-col gap-0.5">
+                <span className="text-slate-400 text-[9.5px] uppercase font-semibold">Last Latency</span>
+                <span className="font-mono text-emerald-400 font-semibold tabular-nums">
                   {reliabilityMetrics?.lastLatencyMs
                     ? `${(reliabilityMetrics.lastLatencyMs / 1000).toFixed(1)}s`
-                    : '1.2s avg'}
+                    : '—'}
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
+            <div className="flex items-center justify-between text-[10.5px] text-slate-400 pt-1">
               <span className="flex items-center gap-1.5">
                 <span
-                  className={`w-2 h-2 rounded-full ${
+                  className={`w-1.5 h-1.5 rounded-full ${
                     reliabilityMetrics?.backendOnline !== false ? 'bg-emerald-400' : 'bg-rose-400'
                   }`}
                 />
                 <span>
-                  {reliabilityMetrics?.backendOnline !== false ? 'FastAC Backend Online' : 'Backend Reconnecting'}
+                  {reliabilityMetrics?.backendOnline !== false ? 'Backend Online' : 'Reconnecting'}
                 </span>
               </span>
-              <span>
+              <span className="tabular-nums">
                 {reliabilityMetrics?.rateLimitHits ? (
-                  <span className="text-amber-400">{reliabilityMetrics.rateLimitHits} quota pauses</span>
+                  <span className="text-amber-400">{reliabilityMetrics.rateLimitHits} throttles</span>
                 ) : (
-                  <span className="text-slate-500">0 throttles</span>
+                  <span>0 throttles</span>
                 )}
               </span>
             </div>
           </div>
 
-          {/* Actionable Error Diagnostics Banner (if recent errors occurred) */}
           {reliabilityMetrics?.recentErrors && reliabilityMetrics.recentErrors.length > 0 && (
-            <div className="p-3 bg-rose-950/20 border border-rose-500/25 rounded-xl flex flex-col gap-1.5 text-xs">
+            <div className="p-3 bg-rose-500/10 border border-rose-500/25 rounded-xl flex flex-col gap-1.5 text-xs">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 font-semibold text-rose-300">
-                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-                  <span>Recent Incident Diagnostic</span>
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Recent Incident</span>
                 </div>
-                <span className="text-[10px] text-slate-400">
+                <span className="text-[10px] text-slate-400 tabular-nums">
                   {new Date(reliabilityMetrics.recentErrors[0].timestamp).toLocaleTimeString()}
                 </span>
               </div>
-              <p className="text-[11px] text-rose-200/90 font-mono bg-rose-950/40 p-1.5 rounded border border-rose-500/20">
+              <p className="text-[11px] text-slate-200 font-mono fa-well p-2">
                 {reliabilityMetrics.recentErrors[0].message}
-              </p>
-              <p className="text-[10px] text-rose-300/80 leading-relaxed">
-                💡 <strong>Remediation:</strong> FastAC automatic multi-model fallback is active. If upstream models return blank or rate-limited responses, requests auto-cascade to healthy backup models.
               </p>
             </div>
           )}
 
-          {/* Recent Operations & Activity History */}
-          <div className="p-3 bg-slate-900/80 border border-slate-800/80 rounded-xl flex flex-col gap-2.5 shadow-xs">
+          {/* Activity History */}
+          <div className="fa-card p-3 flex flex-col gap-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <Activity className="w-3.5 h-3.5 text-indigo-400" />
-                <span className="font-semibold text-slate-200 text-xs">Recent Solves & Optimizations</span>
-                <span className="text-[9px] px-1.5 py-0.2 rounded font-mono bg-slate-800 text-slate-400 border border-slate-700/50">
+                <span className="font-semibold text-slate-100 text-xs">Recent Operations</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md font-mono fa-well text-slate-400 tabular-nums">
                   {activityLogs.length}
                 </span>
               </div>
               {activityLogs.length > 0 && (
                 <button
                   onClick={handleClearActivityLogs}
-                  className="text-[10px] text-slate-400 hover:text-rose-300 flex items-center gap-1 transition-colors cursor-pointer"
-                  title="Clear local activity history"
+                  className="text-[10.5px] text-slate-400 hover:text-rose-400 flex items-center gap-1 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Clear</span>
@@ -816,28 +846,28 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
             </div>
 
             {activityLogs.length === 0 ? (
-              <div className="py-6 flex flex-col items-center justify-center text-slate-500 text-center gap-1">
+              <div className="py-6 flex flex-col items-center justify-center text-slate-400 text-center gap-1">
                 <Clock className="w-5 h-5 opacity-40 mb-1" />
-                <span className="text-[11px] font-medium text-slate-400">No activity logged yet</span>
-                <span className="text-[10px] text-slate-500">
-                  Generate solutions or optimize code to track operations in real-time.
+                <span className="text-[11.5px] font-medium text-slate-300">No operations logged yet</span>
+                <span className="text-[10.5px]">
+                  Generate or optimize code to inspect model latency and status here.
                 </span>
               </div>
             ) : (
-              <div className="flex flex-col gap-1.5 max-h-72 overflow-y-auto pr-1">
+              <div className="flex flex-col gap-1.5 max-h-72 overflow-y-auto pr-0.5">
                 {activityLogs.map((entry) => (
                   <div
                     key={entry.id}
-                    className="p-2 rounded-lg bg-slate-950/60 border border-slate-800/60 flex items-center justify-between text-[11px]"
+                    className="p-2 fa-well flex items-center justify-between text-[11px]"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold shrink-0 ${
+                        className={`text-[9.5px] px-1.5 py-0.5 rounded font-mono font-semibold shrink-0 ${
                           entry.action === 'GENERATE'
-                            ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/25'
+                            ? 'bg-indigo-500/15 text-indigo-300'
                             : entry.action === 'OPTIMIZE'
-                            ? 'bg-amber-500/15 text-amber-300 border border-amber-500/25'
-                            : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/25'
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-cyan-500/15 text-cyan-300'
                         }`}
                       >
                         {entry.action}
@@ -846,9 +876,9 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                         <span className="font-medium text-slate-200 truncate text-[11px]">
                           {entry.problemTitle}
                         </span>
-                        <div className="flex items-center gap-1.5 text-[9px] text-slate-400 font-mono">
+                        <div className="flex items-center gap-1.5 text-[9.5px] text-slate-400 font-mono tabular-nums">
                           <span>{entry.language}</span>
-                          {entry.modelUsed && <span>• {entry.modelUsed}</span>}
+                          {entry.modelUsed && <span className="truncate">• {entry.modelUsed}</span>}
                           {entry.latencyMs && <span>• {(entry.latencyMs / 1000).toFixed(1)}s</span>}
                         </div>
                       </div>
@@ -856,20 +886,15 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
 
                     <div className="flex items-center gap-1.5 shrink-0 ml-2">
                       {entry.fallbackTriggered && (
-                        <span className="text-[8px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 font-sans">
-                          ⚡ fallback
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-sans">
+                          Fallback
                         </span>
                       )}
                       {entry.status === 'SUCCESS' ? (
-                        <span className="text-emerald-400 font-medium text-[10px] flex items-center gap-0.5">
-                          <CheckCircle2 className="w-3 h-3" />
-                        </span>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                       ) : (
-                        <span
-                          className="text-rose-400 font-medium text-[10px] flex items-center gap-0.5"
-                          title={entry.errorMessage || entry.errorCategory}
-                        >
-                          <XCircle className="w-3 h-3" />
+                        <span title={entry.errorMessage || entry.errorCategory}>
+                          <XCircle className="w-3.5 h-3.5 text-rose-400" />
                         </span>
                       )}
                     </div>
@@ -881,93 +906,101 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       )}
 
-      {/* TAB 2: PLANS & BILLING */}
+      {/* TAB 3: PLANS & BILLING */}
       {activeTab === 'plans' && (
         <div className="flex flex-col gap-2.5 pb-4">
-          <div className="flex items-center justify-between text-slate-300">
-            <span className="font-semibold text-xs">Available Passes & Plans</span>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => { refreshSubscription(); onNotify?.('Subscription status refreshed', false); }}
-                className="text-[10px] text-indigo-400 hover:text-indigo-300 font-semibold cursor-pointer flex items-center gap-1"
-                title="Refresh subscription status after payment"
-              >
-                <RefreshCw className="w-2.5 h-2.5" />
-                <span>Sync Status</span>
-              </button>
-              <span className="text-[10px] text-slate-500">• Secure Razorpay</span>
-            </div>
+          <div className="flex items-center justify-between text-slate-300 px-0.5">
+            <span className="font-semibold text-xs">Passes & Plans</span>
+            <button
+              onClick={() => {
+                refreshSubscription();
+                onNotify?.('Subscription status synced', false);
+              }}
+              className="text-[10.5px] text-indigo-400 hover:text-indigo-300 font-semibold cursor-pointer flex items-center gap-1"
+            >
+              <RefreshCw className="w-2.5 h-2.5" />
+              <span>Sync</span>
+            </button>
           </div>
 
-          {/* Dynamic Policy Callout Banner */}
-          <div className="p-2.5 bg-slate-900/80 border border-slate-800/80 rounded-xl text-[10px] text-slate-300 flex items-start gap-2 shadow-xs">
+          <div className="fa-card p-2.5 text-[10.5px] text-slate-300 flex items-start gap-2">
             {isAdmin ? (
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
             ) : (
               <Shield className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
             )}
-            <div className="leading-tight">
-              <strong className="text-white block font-medium">
+            <div className="leading-snug">
+              <strong className="text-slate-100 block font-semibold">
                 {isAdmin
-                  ? 'Executive Multi-Device Clearance'
+                  ? 'Administrator Multi-Device Clearance'
                   : userTier >= 2
                   ? 'AutoPilot Multi-Device License'
-                  : 'Single-Device Security Policy'}
+                  : 'Single-Device License'}
               </strong>
               <span className="text-slate-400">
                 {isAdmin
-                  ? 'Unlimited registered machines and concurrent sessions active for this administrator account.'
+                  ? 'Unlimited registered machines and sessions.'
                   : userTier >= 2
-                  ? 'AutoPilot pass includes up to 3 simultaneous registered machines with active session sync.'
-                  : 'Passes are bound to 1 registered machine. Upgrade to AutoPilot for up to 3 devices.'}
+                  ? 'Includes up to 3 simultaneous registered machines.'
+                  : 'Bound to 1 machine. Upgrade to AutoPilot for 3 devices.'}
               </span>
             </div>
           </div>
 
-          {/* Promo Code & Coupon Bar */}
-          <div className="p-2 bg-slate-900/80 border border-slate-800/80 rounded-xl flex items-center gap-2 shadow-xs">
+          {/* Promo Bar */}
+          <div className="fa-card p-2 flex items-center gap-2">
             <input
               type="text"
               value={promoInput}
               onChange={(e) => setPromoInput(e.target.value)}
               placeholder="Promo or coupon code..."
-              className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-[11px] text-slate-200 font-mono outline-none focus:border-indigo-500"
+              className="fa-input flex-1 px-2.5 py-1.5 text-[11px] font-mono"
             />
             <button
               onClick={handleRedeemPromo}
               disabled={isRedeemingPromo || !promoInput.trim()}
-              className="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-[11px] font-medium transition cursor-pointer shrink-0"
+              className="fa-btn-primary px-3 py-1.5 disabled:opacity-40 text-[11px] font-semibold cursor-pointer shrink-0"
             >
               {isRedeemingPromo ? 'Applying...' : 'Apply'}
             </button>
           </div>
+
           {appliedCoupon && (
-            <div className="p-2 bg-emerald-950/30 border border-emerald-500/30 rounded-xl text-[10px] text-emerald-300 flex items-center justify-between">
+            <div className="p-2 bg-emerald-500/10 border border-emerald-500/25 rounded-xl text-[10.5px] text-emerald-300 flex items-center justify-between">
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Coupon <strong>{appliedCoupon}</strong> active ({couponDiscountPercent}% OFF)</span>
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>
+                  Coupon <strong>{appliedCoupon}</strong> ({couponDiscountPercent}% off)
+                </span>
               </span>
-              <button onClick={() => { setAppliedCoupon(null); setCouponDiscountPercent(0); }} className="text-slate-400 hover:text-white underline">Remove</button>
+              <button
+                onClick={() => {
+                  setAppliedCoupon(null);
+                  setCouponDiscountPercent(0);
+                }}
+                className="underline cursor-pointer"
+              >
+                Remove
+              </button>
             </div>
           )}
 
-          {/* Pricing Tier Cards */}
+          {/* Plan Cards */}
           <div className="flex flex-col gap-2">
             {plans.map((p) => {
               const isCurrent = subscription?.plan_id === p.id;
               const planTier = getPlanTier(p.id);
               const basePrice = p.price / 100;
-              const discountedPrice = couponDiscountPercent > 0 && p.price > 0
-                ? Math.round(basePrice * (1 - couponDiscountPercent / 100))
-                : basePrice;
+              const discountedPrice =
+                couponDiscountPercent > 0 && p.price > 0
+                  ? Math.round(basePrice * (1 - couponDiscountPercent / 100))
+                  : basePrice;
 
               return (
                 <div
                   key={p.id}
-                  className={`p-3 rounded-xl border flex flex-col gap-2 transition-all shadow-xs ${
-                    isCurrent
-                      ? 'bg-slate-900/90 border-indigo-500/50'
-                      : 'bg-slate-900/80 border-slate-800/80 hover:border-slate-700'
+                  className={`fa-card p-3 flex flex-col gap-2 ${
+                    isCurrent ? 'border-indigo-500/50' : ''
                   }`}
                 >
                   <div className="flex items-start justify-between">
@@ -975,63 +1008,63 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                       <div className="flex items-center gap-1.5">
                         <span className="font-semibold text-slate-100 text-xs">{p.name}</span>
                         {isCurrent && (
-                          <span className="px-1.5 py-0.2 rounded text-[9px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
+                          <span className="px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold bg-indigo-500/15 text-indigo-300">
                             Current
                           </span>
                         )}
                       </div>
-                      <span className="text-[10px] text-slate-400 block mt-0.5 leading-snug">{p.description}</span>
+                      <span className="text-[10.5px] text-slate-400 block mt-0.5 leading-snug">
+                        {p.description}
+                      </span>
                     </div>
 
-                    <div className="text-right shrink-0 ml-2">
+                    <div className="text-right shrink-0 ml-2 tabular-nums">
                       <span className="text-sm font-semibold text-slate-100">
                         {p.price === 0 ? 'Free' : `₹${discountedPrice}`}
                       </span>
                       {p.price > 0 && (
-                        <span className="text-[9px] text-slate-400 block">
+                        <span className="text-[9.5px] text-slate-400 block">
                           /{p.billing_interval || 'day'}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  {/* Feature Checklist */}
-                  <div className="flex items-center gap-3 text-[10px] text-slate-400 pt-1.5 border-t border-slate-800/60">
-                    <span className="flex items-center gap-1">✓ {p.ai_usage_limit} req/day</span>
-                    <span className="flex items-center gap-1">✓ {p.device_limit} device</span>
-                    <span className="flex items-center gap-1">✓ {p.concurrent_session_limit} session</span>
+                  <div className="flex items-center gap-3 text-[10.5px] text-slate-400 pt-1.5 border-t border-slate-800 tabular-nums">
+                    <span>✓ {p.ai_usage_limit} req/day</span>
+                    <span>✓ {p.device_limit} device</span>
+                    <span>✓ {p.concurrent_session_limit} session</span>
                   </div>
 
-                  {/* Action CTA with Tier Hierarchy */}
-                  <div className="pt-0.5">
+                  <div>
                     {isAdmin ? (
-                      <div className="w-full py-1.5 bg-emerald-950/30 border border-emerald-500/30 text-emerald-300 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      <div className="w-full py-1.5 bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5" />
                         <span>Included with Admin Pass</span>
                       </div>
                     ) : isCurrent ? (
-                      <div className="w-full py-1.5 bg-indigo-950/40 border border-indigo-500/30 text-indigo-200 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5">
+                      <div className="w-full py-1.5 bg-indigo-500/12 border border-indigo-500/25 text-indigo-300 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5">
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                         <span>Active plan</span>
                       </div>
                     ) : p.price === 0 || p.id === 'FREE' || planTier === 0 ? (
-                      <div className="w-full py-1.5 bg-slate-800/50 border border-slate-700/40 text-slate-400 rounded-lg text-xs font-medium flex items-center justify-center">
+                      <div className="w-full py-1.5 fa-well text-slate-400 text-xs font-medium flex items-center justify-center">
                         <span>{userTier > 0 ? 'Included Baseline' : 'Current Plan'}</span>
                       </div>
                     ) : userTier >= planTier ? (
-                      <div className="w-full py-1.5 bg-slate-800/50 border border-slate-700/40 text-slate-400 rounded-lg text-xs font-medium flex items-center justify-center">
+                      <div className="w-full py-1.5 fa-well text-slate-400 text-xs font-medium flex items-center justify-center">
                         <span>Included with your Plan</span>
                       </div>
                     ) : (
                       <button
                         onClick={() => handleUpgradePlan(p)}
                         disabled={checkoutLoading === p.id}
-                        className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                        className="fa-btn-primary w-full py-1.5 disabled:opacity-45 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         {checkoutLoading === p.id ? (
                           <>
                             <RefreshCw className="w-3 h-3 animate-spin" />
-                            <span>Processing...</span>
+                            <span>Opening checkout...</span>
                           </>
                         ) : (
                           <>
@@ -1047,34 +1080,33 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
             })}
           </div>
 
-          {/* Payment & Billing History Section */}
-          <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-2">
-            <div className="flex items-center gap-1.5 text-slate-300 font-semibold text-xs">
+          {/* Billing History */}
+          <div className="pt-2 border-t border-slate-800 flex flex-col gap-2">
+            <div className="flex items-center gap-1.5 text-slate-200 font-semibold text-xs">
               <CreditCard className="w-3.5 h-3.5 text-indigo-400" />
               <span>Billing History</span>
             </div>
 
             {payments.length === 0 ? (
-              <div className="p-3 bg-slate-900/60 border border-slate-800/60 rounded-xl text-center text-slate-500 text-xs">
-                No past transactions found.
+              <div className="fa-well p-3 text-center text-slate-400 text-xs">
+                No past transactions.
               </div>
             ) : (
               payments.map((p) => (
-                <div
-                  key={p.id}
-                  className="p-2.5 bg-slate-900/80 border border-slate-800/80 rounded-xl flex items-center justify-between shadow-xs"
-                >
+                <div key={p.id} className="fa-card p-2.5 flex items-center justify-between">
                   <div>
-                    <span className="font-semibold text-slate-200 block text-xs">
+                    <span className="font-semibold text-slate-100 block text-xs tabular-nums">
                       ₹{p.amount / 100} ({p.currency})
                     </span>
-                    <span className="text-[10px] text-slate-500 block truncate max-w-[150px]">{p.provider_order_id}</span>
+                    <span className="text-[10px] text-slate-400 block truncate max-w-[150px] font-mono">
+                      {p.provider_order_id}
+                    </span>
                   </div>
                   <div className="text-right">
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300">
                       {p.payment_status}
                     </span>
-                    <span className="text-[10px] text-slate-500 block mt-0.5">
+                    <span className="text-[10px] text-slate-400 block mt-0.5 tabular-nums">
                       {new Date(p.created_at).toLocaleDateString()}
                     </span>
                   </div>
@@ -1085,26 +1117,24 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       )}
 
-      {/* TAB 3: DEVICES & SECURITY */}
+      {/* TAB 4: DEVICES & SECURITY */}
       {activeTab === 'security' && (
         <div className="flex flex-col gap-2.5 pb-4">
-          {/* Informational Subtext */}
-          <div className="p-2.5 bg-slate-900/80 border border-slate-800/80 rounded-xl text-[10px] text-slate-400 flex items-start gap-2 shadow-xs">
+          <div className="fa-card p-2.5 text-[10.5px] text-slate-400 flex items-start gap-2">
             <Info className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
-            <span className="leading-tight">
-              Devices are tied to your active pass. Clicking <strong>Revoke</strong> removes a device and immediately frees up its slot for another machine.
+            <span className="leading-snug">
+              Devices are bound to your pass. Revoking a device frees up its slot immediately.
             </span>
           </div>
 
-          {/* Devices Section */}
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between text-slate-300">
+            <div className="flex items-center justify-between text-slate-200 px-0.5">
               <span className="font-semibold text-xs flex items-center gap-1.5">
                 <Smartphone className="w-3.5 h-3.5 text-indigo-400" />
                 <span>Registered Devices</span>
               </span>
-              <span className="text-[10px] text-slate-500">
-                {devices.length} / {isAdmin ? '∞' : (subscription?.device_limit || 1)} allowed
+              <span className="text-[10.5px] text-slate-400 tabular-nums">
+                {devices.length} / {isAdmin ? '∞' : (subscription?.device_limit || 1)}
               </span>
             </div>
 
@@ -1114,15 +1144,19 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
               return (
                 <div
                   key={d.id}
-                  className={`p-2.5 rounded-xl border flex flex-col gap-1.5 transition-all shadow-xs ${
-                    isCurrentDevice
-                      ? 'bg-slate-900/90 border-emerald-500/40'
-                      : 'bg-slate-900/80 border-slate-800/80'
+                  className={`fa-card p-2.5 flex flex-col gap-1.5 ${
+                    isCurrentDevice ? 'border-emerald-500/35' : ''
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 min-w-0">
-                      <div className={`p-1.5 rounded-lg shrink-0 ${isCurrentDevice ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-800 text-slate-300'}`}>
+                      <div
+                        className={`w-7 h-7 rounded-[9px] flex items-center justify-center shrink-0 ${
+                          isCurrentDevice
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'fa-well text-slate-300'
+                        }`}
+                      >
                         <Smartphone className="w-3.5 h-3.5" />
                       </div>
 
@@ -1132,36 +1166,43 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                             type="text"
                             value={editingDevice.name}
                             onChange={(e) => setEditingDevice({ ...editingDevice, name: e.target.value })}
-                            className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-slate-200"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSaveDeviceName();
+                              if (e.key === 'Escape') setEditingDevice(null);
+                            }}
+                            className="fa-input px-2 py-0.5 text-xs"
                             autoFocus
                           />
                           <button
                             onClick={handleSaveDeviceName}
                             disabled={actionLoading}
-                            className="text-indigo-400 text-[10px] hover:underline cursor-pointer"
+                            className="text-indigo-400 text-[10.5px] font-medium hover:underline cursor-pointer"
                           >
                             Save
                           </button>
                           <button
                             onClick={() => setEditingDevice(null)}
-                            className="text-slate-500 text-[10px] hover:underline cursor-pointer"
+                            className="text-slate-400 text-[10.5px] hover:underline cursor-pointer"
                           >
                             Cancel
                           </button>
                         </div>
                       ) : (
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-semibold text-slate-200 text-xs truncate">{d.device_name}</span>
+                          <span className="font-semibold text-slate-100 text-xs truncate">
+                            {d.device_name}
+                          </span>
                           {isCurrentDevice && (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 flex items-center gap-1 shrink-0">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                              This Device
+                            <span className="px-1.5 py-0.5 rounded-md text-[9.5px] font-medium bg-emerald-500/15 text-emerald-300 shrink-0">
+                              This device
                             </span>
                           )}
                           <button
-                            onClick={() => setEditingDevice({ id: d.id, device_id: d.device_id, name: d.device_name })}
-                            className="text-slate-500 hover:text-slate-300 cursor-pointer shrink-0"
-                            title="Rename Device"
+                            onClick={() =>
+                              setEditingDevice({ id: d.id, device_id: d.device_id, name: d.device_name })
+                            }
+                            className="fa-icon-btn p-1 cursor-pointer shrink-0"
+                            title="Rename device"
                           >
                             <Edit2 className="w-2.5 h-2.5" />
                           </button>
@@ -1172,15 +1213,14 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                     <button
                       onClick={() => handleRevokeDevice(d.device_id)}
                       disabled={actionLoading}
-                      className="px-2 py-0.5 text-[10px] font-medium text-slate-400 hover:text-rose-300 bg-slate-800/80 hover:bg-rose-950/40 border border-slate-750 hover:border-rose-800/50 rounded-md transition-colors cursor-pointer flex items-center gap-1 shrink-0 ml-2"
-                      title={isCurrentDevice ? 'De-authorizes this device and signs you out' : 'Revoke device authorization & free up 1 slot'}
+                      className="fa-btn-secondary px-2 py-1 text-[10.5px] font-medium hover:text-rose-400 cursor-pointer flex items-center gap-1 shrink-0 ml-2"
                     >
-                      <Trash2 className="w-2.5 h-2.5 text-slate-400 hover:text-rose-300" />
+                      <Trash2 className="w-2.5 h-2.5" />
                       <span>Revoke</span>
                     </button>
                   </div>
 
-                  <div className="text-[10px] text-slate-500 pl-8">
+                  <div className="text-[10px] text-slate-400 pl-9 tabular-nums">
                     {d.browser_name} • Last seen {new Date(d.last_seen_at).toLocaleDateString()}
                   </div>
                 </div>
@@ -1188,44 +1228,40 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
             })}
           </div>
 
-          {/* Active Sessions Section */}
-          <div className="flex flex-col gap-2 pt-2 border-t border-slate-800/80">
-            <div className="flex items-center justify-between text-slate-300">
+          <div className="flex flex-col gap-2 pt-2 border-t border-slate-800">
+            <div className="flex items-center justify-between text-slate-200 px-0.5">
               <span className="font-semibold text-xs flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Active Browser Sessions</span>
+                <span>Active Sessions</span>
               </span>
               {sessions.length > 1 && (
                 <button
                   onClick={handleTerminateOtherSessions}
-                  className="text-rose-400 hover:text-rose-300 text-[10px] font-medium hover:underline cursor-pointer"
+                  className="text-rose-400 hover:text-rose-300 text-[10.5px] font-medium hover:underline cursor-pointer"
                 >
-                  Terminate other sessions
+                  Terminate others
                 </button>
               )}
             </div>
 
             {sessions.map((s) => (
-              <div
-                key={s.id}
-                className="p-2.5 bg-slate-900/80 border border-slate-800/80 rounded-xl flex items-center justify-between shadow-xs"
-              >
+              <div key={s.id} className="fa-card p-2.5 flex items-center justify-between">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="p-1.5 rounded-lg bg-slate-800 text-slate-300 shrink-0">
-                    <Layers className="w-3.5 h-3.5" />
+                  <div className="w-7 h-7 rounded-[9px] fa-well flex items-center justify-center shrink-0">
+                    <Layers className="w-3.5 h-3.5 text-slate-300" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-slate-200 text-xs truncate">
+                      <span className="font-semibold text-slate-100 text-xs truncate">
                         {s.device_name || 'Chrome Browser'}
                       </span>
                       {s.is_current && (
-                        <span className="px-1.5 py-0.2 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded text-[9px] font-bold shrink-0">
+                        <span className="px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 rounded text-[9.5px] font-semibold shrink-0">
                           Current
                         </span>
                       )}
                     </div>
-                    <span className="text-[10px] text-slate-500 block">
+                    <span className="text-[10px] text-slate-400 block tabular-nums">
                       Active: {new Date(s.last_seen_at).toLocaleTimeString()}
                     </span>
                   </div>
@@ -1235,7 +1271,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                   <button
                     onClick={() => handleTerminateSession(s.id)}
                     disabled={actionLoading}
-                    className="px-2 py-1 bg-rose-950/40 text-rose-400 hover:bg-rose-950 border border-rose-800/50 rounded-lg text-[10px] font-medium transition-colors cursor-pointer shrink-0 ml-2"
+                    className="px-2 py-1 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 border border-rose-500/25 rounded-lg text-[10.5px] font-medium transition-colors cursor-pointer shrink-0 ml-2"
                   >
                     Terminate
                   </button>
@@ -1246,43 +1282,44 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       )}
 
-      {/* TAB 4: SUPPORT & FEEDBACK */}
+      {/* TAB 5: SUPPORT & FEEDBACK */}
       {activeTab === 'support' && (
-        <div className="p-3.5 flex flex-col gap-3 max-h-[75vh] overflow-y-auto">
-          {/* Sub-Tabs: Feedback vs Support Tickets (Zero raw emojis!) */}
-          <div className="flex items-center gap-1 p-1 bg-slate-950 border border-slate-850 rounded-xl text-xs">
+        <div className="fa-card p-3 flex flex-col gap-3 pb-4">
+          <div role="tablist" aria-label="Support options" className="fa-segment-track flex items-center gap-1 text-xs">
             <button
+              role="tab"
+              aria-selected={supportSubTab === 'feedback'}
               onClick={() => setSupportSubTab('feedback')}
-              className={`flex-1 py-1.5 px-2 rounded-lg font-medium text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`fa-segment-pill flex-1 py-1.5 px-2 font-medium text-[11px] cursor-pointer flex items-center justify-center gap-1.5 ${
                 supportSubTab === 'feedback'
-                  ? 'bg-slate-800 text-white shadow-sm'
+                  ? 'fa-segment-pill-active font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <MessageSquare className="w-3.5 h-3.5" />
-              <span>Feedback & Proposals</span>
+              <span>Feedback</span>
             </button>
             <button
+              role="tab"
+              aria-selected={supportSubTab === 'tickets'}
               onClick={() => setSupportSubTab('tickets')}
-              className={`flex-1 py-1.5 px-2 rounded-lg font-medium text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`fa-segment-pill flex-1 py-1.5 px-2 font-medium text-[11px] cursor-pointer flex items-center justify-center gap-1.5 ${
                 supportSubTab === 'tickets'
-                  ? 'bg-slate-800 text-white shadow-sm'
+                  ? 'fa-segment-pill-active font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <LifeBuoy className="w-3.5 h-3.5" />
-              <span>Helpdesk ({tickets.length})</span>
+              <span>Tickets ({tickets.length})</span>
             </button>
           </div>
 
-          {/* SUB-TAB A: FEEDBACK & FEATURE REQUESTS */}
           {supportSubTab === 'feedback' && (
             <div className="flex flex-col gap-3">
-              {/* Submit Feedback Box with Interactive 5-Star Rating */}
-              <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex flex-col gap-2.5">
+              <div className="fa-well p-3 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-200 text-xs">Share Your Feedback</span>
-                  <span className="text-[10px] text-amber-400 font-medium">
+                  <span className="font-semibold text-slate-100 text-xs">Share Feedback</span>
+                  <span className="text-[10.5px] text-amber-400 font-medium">
                     {SCORE_LABELS[hoverScore || feedbackScore] || 'Good'}
                   </span>
                 </div>
@@ -1291,7 +1328,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                   <select
                     value={feedbackCategory}
                     onChange={(e: any) => setFeedbackCategory(e.target.value)}
-                    className="bg-slate-900 border border-slate-800 rounded-lg p-1.5 text-slate-200 text-xs outline-none focus:border-indigo-500"
+                    className="fa-input p-1.5 text-xs cursor-pointer"
                   >
                     <option value="suggestion">Suggestion</option>
                     <option value="bug_report">Bug Report</option>
@@ -1300,7 +1337,6 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                     <option value="general">General</option>
                   </select>
 
-                  {/* 5-Star Rating Component */}
                   <div
                     className="flex items-center gap-1 cursor-pointer"
                     onMouseLeave={() => setHoverScore(null)}
@@ -1313,14 +1349,12 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                           type="button"
                           onClick={() => setFeedbackScore(star)}
                           onMouseEnter={() => setHoverScore(star)}
-                          className="p-0.5 text-slate-600 hover:scale-110 transition-transform cursor-pointer"
+                          className="p-0.5 hover:scale-110 transition-transform cursor-pointer"
                           title={`Rate ${star} / 5`}
                         >
                           <Star
                             className={`w-4 h-4 transition-colors ${
-                              active
-                                ? 'text-amber-400 fill-amber-400'
-                                : 'text-slate-600 hover:text-amber-400/60'
+                              active ? 'text-amber-400 fill-amber-400' : 'text-slate-500 hover:text-amber-400/60'
                             }`}
                           />
                         </button>
@@ -1331,24 +1365,26 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
 
                 <input
                   type="text"
-                  placeholder="Summary of your feedback..."
+                  placeholder="Summary..."
                   value={feedbackTitle}
                   onChange={(e) => setFeedbackTitle(e.target.value)}
-                  className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                  className="fa-input px-2.5 py-1.5 text-xs"
                 />
                 <textarea
-                  placeholder="How can we make FastAC better for you?"
+                  placeholder="How can we make FastAC better?"
                   value={feedbackDesc}
                   onChange={(e) => setFeedbackDesc(e.target.value)}
                   rows={2}
-                  className="bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 resize-none outline-none focus:border-indigo-500"
+                  className="fa-input p-2 text-xs resize-none"
                 />
                 <button
+                  disabled={submittingFeedback}
                   onClick={async () => {
                     if (feedbackTitle.length < 3 || feedbackDesc.length < 10) {
-                      onNotify?.('Title must be at least 3 chars and description 10 chars.', true);
+                      onNotify?.('Title min 3 chars, description min 10 chars', true);
                       return;
                     }
+                    setSubmittingFeedback(true);
                     try {
                       await FeedbackSupportService.submitFeedback({
                         category: feedbackCategory,
@@ -1356,21 +1392,22 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                         description: feedbackDesc,
                         satisfaction_score: feedbackScore,
                       });
-                      onNotify?.('Thank you! Feedback received.', false);
+                      onNotify?.('Feedback submitted — thank you!', false);
                       setFeedbackTitle('');
                       setFeedbackDesc('');
                     } catch (err: any) {
                       onNotify?.(err.message || 'Failed to submit feedback', true);
+                    } finally {
+                      setSubmittingFeedback(false);
                     }
                   }}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg py-1.5 text-xs font-semibold cursor-pointer transition-colors shadow-sm shadow-indigo-600/20 flex items-center justify-center gap-1.5"
+                  className="fa-btn-primary py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
                 >
-                  <Send className="w-3 h-3" />
-                  <span>Submit Feedback</span>
+                  {submittingFeedback ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                  <span>{submittingFeedback ? 'Sending...' : 'Submit Feedback'}</span>
                 </button>
               </div>
 
-              {/* Community Feature Requests */}
               <div className="flex items-center justify-between pt-1">
                 <span className="font-semibold text-slate-200 text-xs">Community Proposals</span>
                 <button
@@ -1383,74 +1420,74 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
               </div>
 
               {showNewFrForm && (
-                <div className="p-3 bg-indigo-950/20 border border-indigo-900/40 rounded-xl flex flex-col gap-2">
+                <div className="p-3 bg-indigo-500/10 border border-indigo-500/25 rounded-xl flex flex-col gap-2">
                   <input
                     type="text"
                     placeholder="Feature title..."
                     value={newFrTitle}
                     onChange={(e) => setNewFrTitle(e.target.value)}
-                    className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                    className="fa-input px-2.5 py-1.5 text-xs"
                   />
                   <select
                     value={newFrCategory}
                     onChange={(e) => setNewFrCategory(e.target.value)}
-                    className="bg-slate-900 border border-slate-800 rounded-lg p-1.5 text-slate-200 text-xs outline-none focus:border-indigo-500"
+                    className="fa-input p-1.5 text-xs cursor-pointer"
                   >
                     <option value="ai_features">AI Autopilot & Code Generation</option>
                     <option value="editor_integration">Editor Integration & Clipboard</option>
-                    <option value="project_intelligence">Multi-File Project Architecture</option>
+                    <option value="project_intelligence">Multi-File Architecture</option>
                     <option value="ui_ux">UI & Themes</option>
                     <option value="performance">Speed & Latency</option>
                     <option value="other">Other</option>
                   </select>
                   <textarea
-                    placeholder="Describe how this feature would streamline your workflow..."
+                    placeholder="Describe how this streamlines your workflow..."
                     value={newFrDesc}
                     onChange={(e) => setNewFrDesc(e.target.value)}
                     rows={2}
-                    className="bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 resize-none outline-none focus:border-indigo-500"
+                    className="fa-input p-2 text-xs resize-none"
                   />
                   <button
+                    disabled={submittingFr}
                     onClick={async () => {
                       if (newFrTitle.length < 5 || newFrDesc.length < 15) {
-                        onNotify?.('Title min 5 chars, description min 15 chars.', true);
+                        onNotify?.('Title min 5 chars, description min 15 chars', true);
                         return;
                       }
+                      setSubmittingFr(true);
                       try {
                         await FeedbackSupportService.createFeatureRequest({
                           title: newFrTitle,
                           description: newFrDesc,
                           category: newFrCategory,
                         });
-                        onNotify?.('Feature request published!', false);
+                        onNotify?.('Feature proposal published', false);
                         setNewFrTitle('');
                         setNewFrDesc('');
                         setShowNewFrForm(false);
                         const updated = await FeedbackSupportService.listFeatureRequests();
                         setFeatureRequests(updated);
                       } catch (err: any) {
-                        onNotify?.(err.message || 'Failed to publish feature request', true);
+                        onNotify?.(err.message || 'Failed to publish proposal', true);
+                      } finally {
+                        setSubmittingFr(false);
                       }
                     }}
-                    className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg py-1.5 text-xs font-semibold cursor-pointer flex items-center justify-center gap-1.5"
+                    className="fa-btn-primary py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Publish Proposal</span>
+                    <span>{submittingFr ? 'Publishing...' : 'Publish Proposal'}</span>
                   </button>
                 </div>
               )}
 
-              {/* List of Feature Requests */}
               <div className="flex flex-col gap-2">
                 {featureRequests.map((fr) => (
-                  <div
-                    key={fr.id}
-                    className="p-2.5 bg-slate-950 border border-slate-800 rounded-xl flex items-start justify-between gap-2"
-                  >
-                    <div className="flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-slate-200 text-xs">{fr.title}</span>
-                        <span className="px-1.5 py-0.2 bg-slate-850 text-slate-400 rounded text-[9px] font-semibold">
+                  <div key={fr.id} className="fa-well p-2.5 flex items-start justify-between gap-2">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-slate-100 text-xs">{fr.title}</span>
+                        <span className="px-1.5 py-0.5 bg-slate-800/80 text-slate-400 rounded text-[9.5px] font-medium">
                           {fr.status}
                         </span>
                       </div>
@@ -1471,10 +1508,8 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                           onNotify?.(err.message || 'Vote update failed', true);
                         }
                       }}
-                      className={`px-2 py-1.5 rounded-lg flex items-center gap-1 font-semibold text-xs transition-colors cursor-pointer ${
-                        fr.has_voted
-                          ? 'bg-indigo-600 text-white shadow-sm'
-                          : 'bg-slate-850 text-slate-300 hover:bg-slate-800'
+                      className={`px-2 py-1.5 rounded-lg flex items-center gap-1 font-semibold text-xs transition-colors cursor-pointer shrink-0 tabular-nums ${
+                        fr.has_voted ? 'fa-btn-primary' : 'fa-btn-secondary'
                       }`}
                     >
                       <ThumbsUp className="w-3 h-3" />
@@ -1486,7 +1521,6 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
             </div>
           )}
 
-          {/* SUB-TAB B: CUSTOMER SUPPORT TICKETS */}
           {supportSubTab === 'tickets' && (
             <div className="flex flex-col gap-2.5">
               {!selectedUserTicket ? (
@@ -1503,23 +1537,23 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                   </div>
 
                   {showNewTicketForm && (
-                    <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex flex-col gap-2">
+                    <div className="fa-well p-3 flex flex-col gap-2">
                       <input
                         type="text"
                         placeholder="Subject..."
                         value={ticketSubject}
                         onChange={(e) => setTicketSubject(e.target.value)}
-                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                        className="fa-input px-2.5 py-1.5 text-xs"
                       />
                       <div className="grid grid-cols-2 gap-2">
                         <select
                           value={ticketCategory}
                           onChange={(e) => setTicketCategory(e.target.value)}
-                          className="bg-slate-900 border border-slate-800 rounded-lg p-1.5 text-slate-200 text-xs outline-none focus:border-indigo-500"
+                          className="fa-input p-1.5 text-xs cursor-pointer"
                         >
                           <option value="account_access">Account Access</option>
                           <option value="billing_payment">Billing & Payment</option>
-                          <option value="ai_functionality">AI Autopilot & Generation</option>
+                          <option value="ai_functionality">AI Generation</option>
                           <option value="editor_integration">Editor Integration</option>
                           <option value="bug_report">Bug Report</option>
                           <option value="general_support">General Support</option>
@@ -1527,27 +1561,29 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                         <select
                           value={ticketPriority}
                           onChange={(e: any) => setTicketPriority(e.target.value)}
-                          className="bg-slate-900 border border-slate-800 rounded-lg p-1.5 text-slate-200 text-xs outline-none focus:border-indigo-500"
+                          className="fa-input p-1.5 text-xs cursor-pointer"
                         >
-                          <option value="LOW">LOW</option>
-                          <option value="NORMAL">NORMAL</option>
-                          <option value="HIGH">HIGH</option>
-                          <option value="URGENT">URGENT</option>
+                          <option value="LOW">Low</option>
+                          <option value="NORMAL">Normal</option>
+                          <option value="HIGH">High</option>
+                          <option value="URGENT">Urgent</option>
                         </select>
                       </div>
                       <textarea
-                        placeholder="Describe the issue you encountered..."
+                        placeholder="Describe the issue..."
                         value={ticketMessage}
                         onChange={(e) => setTicketMessage(e.target.value)}
                         rows={2}
-                        className="bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 resize-none outline-none focus:border-indigo-500"
+                        className="fa-input p-2 text-xs resize-none"
                       />
                       <button
+                        disabled={submittingTicket}
                         onClick={async () => {
                           if (ticketSubject.length < 5 || ticketMessage.length < 10) {
-                            onNotify?.('Subject min 5 chars, message min 10 chars.', true);
+                            onNotify?.('Subject min 5 chars, message min 10 chars', true);
                             return;
                           }
+                          setSubmittingTicket(true);
                           try {
                             const newT = await FeedbackSupportService.createTicket({
                               subject: ticketSubject,
@@ -1555,7 +1591,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                               priority: ticketPriority,
                               initial_message: ticketMessage,
                             });
-                            onNotify?.('Support ticket created successfully.', false);
+                            onNotify?.('Support ticket created', false);
                             setTicketSubject('');
                             setTicketMessage('');
                             setShowNewTicketForm(false);
@@ -1563,21 +1599,24 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                             setTickets(updated);
                             setSelectedUserTicket(newT);
                           } catch (err: any) {
-                            onNotify?.(err.message || 'Failed to create support ticket', true);
+                            onNotify?.(err.message || 'Failed to create ticket', true);
+                          } finally {
+                            setSubmittingTicket(false);
                           }
                         }}
-                        className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg py-1.5 text-xs font-semibold cursor-pointer shadow-sm shadow-indigo-600/20 flex items-center justify-center gap-1.5"
+                        className="fa-btn-primary py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
                       >
                         <Send className="w-3 h-3" />
-                        <span>Submit Ticket</span>
+                        <span>{submittingTicket ? 'Submitting...' : 'Submit Ticket'}</span>
                       </button>
                     </div>
                   )}
 
-                  {/* Tickets List */}
                   <div className="flex flex-col gap-2">
                     {tickets.length === 0 ? (
-                      <div className="p-4 text-center text-slate-500 text-xs">You have no active support tickets.</div>
+                      <div className="p-4 text-center text-slate-400 text-xs">
+                        You have no active support tickets.
+                      </div>
                     ) : (
                       tickets.map((t) => (
                         <div
@@ -1586,19 +1625,19 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                             const full = await FeedbackSupportService.getTicketDetails(t.id);
                             setSelectedUserTicket(full);
                           }}
-                          className="p-2.5 bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-xl cursor-pointer flex items-center justify-between transition-colors"
+                          className="fa-well p-2.5 hover:border-slate-700 cursor-pointer flex items-center justify-between transition-colors"
                         >
                           <div>
-                            <span className="font-semibold text-slate-200 block text-xs">{t.subject}</span>
-                            <span className="text-[10px] text-slate-500 block">
-                              Priority: {t.priority} • {new Date(t.created_at).toLocaleDateString()}
+                            <span className="font-semibold text-slate-100 block text-xs">{t.subject}</span>
+                            <span className="text-[10px] text-slate-400 block tabular-nums">
+                              {t.priority} • {new Date(t.created_at).toLocaleDateString()}
                             </span>
                           </div>
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-medium ${
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-medium ${
                               t.status === 'OPEN'
                                 ? 'bg-amber-500/15 text-amber-300'
-                                : 'bg-slate-800 text-slate-400'
+                                : 'bg-slate-800 text-slate-300'
                             }`}
                           >
                             {t.status.charAt(0).toUpperCase() + t.status.slice(1).toLowerCase()}
@@ -1609,54 +1648,60 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                   </div>
                 </>
               ) : (
-                /* Ticket Thread View */
                 <div className="flex flex-col gap-2.5">
                   <button
                     onClick={() => setSelectedUserTicket(null)}
                     className="text-indigo-400 hover:text-indigo-300 text-xs flex items-center gap-1 self-start font-medium cursor-pointer"
                   >
-                    ← Back to Tickets
+                    ← Back to tickets
                   </button>
 
-                  <div className="p-2.5 bg-slate-950 border border-slate-800 rounded-xl">
-                    <span className="font-semibold text-slate-200 text-xs block">{selectedUserTicket.subject}</span>
-                    <span className="text-[10px] text-slate-500 block mt-0.5">
-                      Status: <strong className="text-slate-300">{selectedUserTicket.status}</strong> • Priority: {selectedUserTicket.priority}
+                  <div className="fa-well p-2.5">
+                    <span className="font-semibold text-slate-100 text-xs block">
+                      {selectedUserTicket.subject}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      Status: <strong className="text-slate-200">{selectedUserTicket.status}</strong> •{' '}
+                      {selectedUserTicket.priority}
                     </span>
                   </div>
 
-                  {/* Messages Thread */}
                   <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
                     {selectedUserTicket.messages?.map((m) => (
                       <div
                         key={m.id}
                         className={`p-2.5 rounded-xl border ${
                           (m.sender_role || '').toUpperCase() === 'USER'
-                            ? 'bg-slate-950 border-slate-800 text-slate-200 self-end ml-4'
-                            : 'bg-indigo-950/30 border-indigo-800/60 text-indigo-100 self-start mr-4'
+                            ? 'fa-well text-slate-200 self-end ml-4'
+                            : 'bg-indigo-500/10 border-indigo-500/25 text-slate-100 self-start mr-4'
                         }`}
                       >
                         <div className="flex items-center justify-between text-[10px] mb-1">
-                          <span className="font-semibold">{(m.sender_role || '').toUpperCase() === 'USER' ? 'You' : 'FastAC Support'}</span>
-                          <span className="text-slate-500">{new Date(m.created_at).toLocaleTimeString()}</span>
+                          <span className="font-semibold">
+                            {(m.sender_role || '').toUpperCase() === 'USER' ? 'You' : 'FastAC Support'}
+                          </span>
+                          <span className="text-slate-400 tabular-nums">
+                            {new Date(m.created_at).toLocaleTimeString()}
+                          </span>
                         </div>
                         <p className="text-xs whitespace-pre-wrap">{m.message_text}</p>
                       </div>
                     ))}
                   </div>
 
-                  {/* Reply Box */}
                   <div className="flex gap-1.5 pt-2 border-t border-slate-800">
                     <input
                       type="text"
-                      placeholder="Type a response to support..."
+                      placeholder="Reply to support..."
                       value={userReplyText}
                       onChange={(e) => setUserReplyText(e.target.value)}
-                      className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                      className="fa-input flex-1 px-3 py-1.5 text-xs"
                     />
                     <button
+                      disabled={sendingReply || !userReplyText.trim()}
                       onClick={async () => {
                         if (!userReplyText.trim()) return;
+                        setSendingReply(true);
                         try {
                           await FeedbackSupportService.replyToTicket(selectedUserTicket.id, userReplyText);
                           setUserReplyText('');
@@ -1664,9 +1709,11 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                           setSelectedUserTicket(updated);
                         } catch (err: any) {
                           onNotify?.(err.message || 'Failed to send reply', true);
+                        } finally {
+                          setSendingReply(false);
                         }
                       }}
-                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-semibold cursor-pointer shadow-sm shadow-indigo-600/20"
+                      className="fa-btn-primary px-3 py-1.5 font-semibold cursor-pointer disabled:opacity-45"
                     >
                       <Send className="w-3.5 h-3.5" />
                     </button>
@@ -1677,6 +1724,18 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
           )}
         </div>
       )}
+
+      {/* Non-Blocking In-App Confirmation Modal */}
+      <ConfirmationModal
+        isOpen={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || ''}
+        message={pendingConfirm?.message || ''}
+        confirmLabel={pendingConfirm?.confirmLabel || 'Confirm'}
+        onConfirm={() => {
+          pendingConfirm?.onConfirm();
+        }}
+        onCancel={() => setPendingConfirm(null)}
+      />
     </div>
   );
 };

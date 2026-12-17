@@ -6,6 +6,7 @@ Provides project import, multi-file indexing, architecture intelligence, plannin
 import hashlib
 import os
 import re
+import secrets
 from typing import List
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import select
@@ -33,8 +34,17 @@ from app.schemas.project import (
     ProjectFileResponse,
     ProjectResponse,
 )
-from app.ai.provider_manager import ProviderManager
-from app.core.security import sanitize_untrusted_text
+from app.ai.provider import AIProvider
+from app.ai.openrouter_provider import is_free_openrouter_model
+from app.core.security import (
+    check_rate_limit_async,
+    read_upload_bounded,
+    resolve_rate_limit_client_id,
+    sanitize_untrusted_text,
+    verify_request_size,
+    with_prompt_security_boundary,
+    wrap_untrusted_prompt_data,
+)
 from app.core.logging import get_logger
 
 logger = get_logger("fastac.projects")
@@ -43,6 +53,7 @@ from app.services.solution_generator import SolutionGeneratorService
 from app.services.starter_fidelity import StarterFidelityEngine
 from app.services.entitlement_service import (
     get_current_user,
+    get_authorized_provider,
     require_feature_entitlement,
     enforce_daily_quota,
     verify_byok_entitlement,
@@ -53,7 +64,11 @@ from app.services.project_agent.code_generator import CodeGenerator
 from app.services.project_agent.patch_engine import PatchEngine, PatchValidationError
 from app.services.project_agent.repair_workflow import RepairWorkflow
 from app.services.project_agent.task_planner import TaskPlanner
-from app.services.project_indexer.archive_importer import ArchiveImporter, ArchiveImportError
+from app.services.project_indexer.archive_importer import (
+    ArchiveImporter,
+    ArchiveImportError,
+    MAX_COMPRESSED_BYTES,
+)
 from app.services.project_indexer.index_manager import IndexManager
 from app.services.project_indexer.project_graph import ProjectGraph
 from app.services.project_indexer.spring_boot_analyzer import SpringBootAnalyzer
@@ -93,7 +108,7 @@ async def import_project_zip(
     else:
         max_files = 10
 
-    zip_bytes = await file.read()
+    zip_bytes = await read_upload_bounded(file, MAX_COMPRESSED_BYTES)
     try:
         files_data, meta = ArchiveImporter.import_zip_buffer(zip_bytes)
     except ArchiveImportError as e:
@@ -255,16 +270,27 @@ async def plan_task(
     return plan
 
 
-@router.post("/{project_id}/patches", response_model=PatchResponse)
+@router.post(
+    "/{project_id}/patches",
+    response_model=PatchResponse,
+    dependencies=[
+        Depends(verify_request_size),
+        Depends(require_feature_entitlement("project_intelligence")),
+        Depends(enforce_daily_quota("project_intelligence")),
+        Depends(verify_byok_entitlement),
+    ],
+)
 async def generate_patches(
     project_id: str,
     payload: GeneratePatchRequest,
     request: Request,
     response: Response,
+    provider: AIProvider = Depends(get_authorized_provider),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Synthesizes coordinated multi-file patch diffs based on the task description."""
+    await check_rate_limit_async(resolve_rate_limit_client_id(request), user_id=user.id)
     project = await _get_user_project(db, project_id, user.id)
 
     files_res = await db.execute(select(ProjectFile).where(ProjectFile.project_id == project.id))
@@ -288,6 +314,7 @@ async def generate_patches(
         task_description=payload.task_description,
         plan=plan,
         files_by_path=files_by_path,
+        provider=provider,
         db=db,
         user_id=user.id,
         request=request,
@@ -437,18 +464,29 @@ async def rollback_patch(
     return {"status": "success", "reverted_files_count": reverted_count, "patch_id": patch.id}
 
 
-@router.post("/{project_id}/diagnose", response_model=DiagnoseResponse)
+@router.post(
+    "/{project_id}/diagnose",
+    response_model=DiagnoseResponse,
+    dependencies=[
+        Depends(verify_request_size),
+        Depends(require_feature_entitlement("project_intelligence")),
+        Depends(enforce_daily_quota("project_intelligence")),
+        Depends(verify_byok_entitlement),
+    ],
+)
 async def diagnose_and_fix(
     project_id: str,
     payload: DiagnoseRequest,
     request: Request,
     response: Response,
+    provider: AIProvider = Depends(get_authorized_provider),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Parses build/compiler errors, locates relevant files, and synthesizes a minimal targeted fix.
     """
+    await check_rate_limit_async(resolve_rate_limit_client_id(request), user_id=user.id)
     project = await _get_user_project(db, project_id, user.id)
 
     diagnostics = RepairWorkflow.parse_error_output(payload.error_output)
@@ -473,6 +511,7 @@ async def diagnose_and_fix(
             diagnostic=first_diag,
             file_content=target_file.content,
             attempt_number=payload.attempt_number or 1,
+            provider=provider,
             db=db,
             user_id=user.id,
             request=request,
@@ -506,7 +545,8 @@ async def clear_ephemeral_context(
     "/ephemeral/blueprint",
     response_model=EphemeralBlueprintResponse,
     dependencies=[
-        Depends(require_feature_entitlement("generate")),
+        Depends(verify_request_size),
+        Depends(require_feature_entitlement("project_intelligence")),
         Depends(verify_byok_entitlement),
     ],
 )
@@ -546,22 +586,35 @@ async def generate_ephemeral_blueprint(
         return 6
 
     sorted_files = sorted(files.keys(), key=file_order_key)
+    norm_all_files = [p.replace("\\", "/").lower() for p in files.keys()]
+    has_spa_bundler = any(
+        p.endswith((".tsx", ".jsx", "vite.config.ts", "vite.config.js"))
+        or "/src/main." in p
+        or "/src/index." in p
+        for p in norm_all_files
+    )
 
     plan_steps: List[EphemeralPlanStep] = []
     for idx, fname in enumerate(sorted_files, 1):
         fn_lower = fname.lower()
-        fn_base = fn_lower.split(".")[0]
+        fn_base = os.path.splitext(os.path.basename(fn_lower))[0]
         fcontent = files[fname]
 
         # Universal Architectural Role Detection
         role = "SERVICE"
-        if "test" in fn_lower:
+        if fn_lower.endswith(".sql"):
+            role = "SCHEMA" if any(k in fn_lower for k in ("schema", "ddl", "init", "seed")) else "SQL_QUERY"
+        elif fn_lower.endswith((".html", ".htm")):
+            role = "MARKUP"
+        elif fn_lower.endswith((".css", ".scss")):
+            role = "STYLESHEET"
+        elif "test" in fn_lower:
             role = "TEST"
         elif "model" in fn_lower or "entity" in fn_lower or "type" in fn_lower or "schema" in fn_lower or "dto" in fn_lower:
             role = "MODEL"
         elif any(
             s.lower() != fn_lower
-            and s.lower().startswith(fn_base)
+            and os.path.splitext(os.path.basename(s.lower()))[0].startswith(fn_base)
             and ("repo" in s.lower() or "controller" in s.lower() or "service" in s.lower())
             for s in files.keys()
         ):
@@ -577,7 +630,7 @@ async def generate_ephemeral_blueprint(
 
         # Comprehensive Stub, Blank, & Method Deficiency Detection
         has_todo_markers = bool(re.search(
-            r"//\s*(?:TODO|FIXME|XXX|Write|Complete|Fill|Implement|Add|Replace)\b|/\*\s*(?:TODO|FIXME|Write|Complete|Fill)",
+            r"(?://|--|#)\s*(?:TODO|FIXME|XXX|Write|Complete|Fill|Implement|Add|Replace)\b|/\*\s*(?:TODO|FIXME|Write|Complete|Fill)",
             fcontent,
             re.IGNORECASE,
         ))
@@ -588,10 +641,18 @@ async def generate_ephemeral_blueprint(
             or "return null; // todo" in fcontent.lower()
             or bool(re.search(r"return\s+null\s*;", fcontent) and not ("optional.empty()" in fcontent.lower()))
         )
-        is_infra_config = fn_lower in (
-            "index.html", "vite.config.ts", "package.json", "pom.xml",
-            "tsconfig.json", "build.gradle", ".gitignore", "settings.gradle"
+        fn_clean_lower = os.path.basename(fn_lower)
+        is_spa_shell_html = (
+            fn_clean_lower == "index.html"
+            and framework != "html-css-js"
+            and has_spa_bundler
+            and not has_todo_markers
+            and not has_blank_stubs
         )
+        is_infra_config = fn_clean_lower in (
+            "vite.config.ts", "vite.config.js", "package.json", "pom.xml",
+            "tsconfig.json", "build.gradle", "build.gradle.kts", ".gitignore", "settings.gradle"
+        ) or is_spa_shell_html
         is_java_bootstrap = (
             "@springbootapplication" in fcontent.lower()
             or (
@@ -675,17 +736,26 @@ async def generate_ephemeral_blueprint(
         feature_name="autopilot",
     )
 
+    domain_risks = (
+        [
+            "Preserve constructor parameters and method signatures across callers.",
+            "Do not put test framework annotations inside src/main application classes.",
+            "Ensure null safety on lookups and filter streams.",
+        ]
+        if primary_lang == "java"
+        else [
+            "Match target schema column names, deterministic ORDER BY clauses, and query contracts.",
+            "Keep cross-file imports, DOM selectors, and exported API symbols consistent across modules.",
+        ]
+    )
+
     return EphemeralBlueprintResponse(
         project_id=f"ephemeral_{project_hash}",
         framework=framework,
         primary_language=primary_lang,
         summary=f"{framework.capitalize()} application blueprint for '{payload.problem_title}' with {len(files)} files.",
         execution_plan=plan_steps,
-        risks_and_constraints=[
-            "Preserve constructor parameters and method signatures across callers.",
-            "Do not put test framework annotations inside src/main application classes.",
-            "Ensure null safety on lookups and filter streams.",
-        ],
+        risks_and_constraints=domain_risks,
     )
 
 
@@ -693,7 +763,8 @@ async def generate_ephemeral_blueprint(
     "/ephemeral/complete-file",
     response_model=EphemeralCompleteFileResponse,
     dependencies=[
-        Depends(require_feature_entitlement("generate")),
+        Depends(verify_request_size),
+        Depends(require_feature_entitlement("project_intelligence")),
         Depends(enforce_daily_quota("generate")),
         Depends(verify_byok_entitlement),
     ],
@@ -702,6 +773,7 @@ async def complete_ephemeral_file(
     payload: EphemeralCompleteFileRequest,
     request: Request,
     response: Response,
+    provider: AIProvider = Depends(get_authorized_provider),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -711,27 +783,22 @@ async def complete_ephemeral_file(
     and completed files context. Guarantees zero token truncation, sub-2s generation,
     and 100% compile accuracy.
     """
-    provider_override = request.headers.get("x-fastac-provider")
-    model_override = request.headers.get("x-fastac-model")
-    api_key_override = request.headers.get("x-fastac-api-key")
-    provider = ProviderManager.get_provider(
-        override=provider_override,
-        model_override=model_override,
-        api_key_override=api_key_override,
-    )
 
     fname = payload.filename
     orig_code = payload.file_content
-    file_lang = payload.selected_language or LanguageDetector.detect_language(fname)
+    ext_lang = LanguageDetector.detect_language(fname)
+    file_lang = ext_lang if ext_lang not in ("text", "generic") else (payload.selected_language or "text")
     if file_lang == "text":
-        file_lang = "java"
+        file_lang = payload.selected_language or "java"
 
     # Build memory context from already completed files
     memory_context = ""
     if payload.completed_files_context:
         for done_name, done_code in payload.completed_files_context.items():
             if done_name != fname:
-                memory_context += f"FILE: {done_name}\n```{file_lang}\n{done_code[:1200]}\n```\n\n"
+                done_lang = LanguageDetector.detect_language(done_name)
+                fence_lang = done_lang if done_lang not in ("text", "generic") else file_lang
+                memory_context += f"FILE: {done_name}\n```{fence_lang}\n{done_code[:1200]}\n```\n\n"
 
     safe_statement = sanitize_untrusted_text(payload.problem_statement, max_chars=10000)
     safe_title = sanitize_untrusted_text(payload.problem_title or "Project", max_chars=200)
@@ -795,21 +862,22 @@ async def complete_ephemeral_file(
     if not canonical_pkg:
         canonical_pkg = declared_pkg if orig_pkg_match else ""
 
-    # Detect platform starter corruption (e.g. CodeChef putting Service inside Model or Test inside Entrypoint)
+    # Detect platform starter corruption (only applies to Java compilation units per JLS §7.6)
     test_class_match = re.search(r"\b(?:public\s+)?class\s+([A-Za-z0-9_]*Test[A-Za-z0-9_]*)\b", orig_code)
     mismatch_directive = ""
-    if is_test_file and test_class_match:
-        expected_type_name = test_class_match.group(1)
-    else:
-        declared_public_types = re.findall(r"\bpublic\s+(?:class|interface|record|enum)\s+([A-Za-z0-9_]+)\b", orig_code)
-        mismatched_types = [t for t in declared_public_types if t != expected_type_name]
-        if mismatched_types:
-            mismatch_directive = (
-                f"   - PLATFORM STARTER CODE RECOVERY: The existing file mistakenly declares '{', '.join(mismatched_types)}'.\n"
-                f"     By strict language specification (JLS §7.6), '{fname_clean}' MUST declare 'public class {expected_type_name}'.\n"
-                f"     You MUST completely overwrite and discard the misplaced '{', '.join(mismatched_types)}' stubs.\n"
-                f"     Implement ONLY the canonical '{expected_type_name}' fulfilling its architectural role.\n"
-            )
+    if file_lang == "java":
+        if is_test_file and test_class_match:
+            expected_type_name = test_class_match.group(1)
+        else:
+            declared_public_types = re.findall(r"\bpublic\s+(?:class|interface|record|enum)\s+([A-Za-z0-9_]+)\b", orig_code)
+            mismatched_types = [t for t in declared_public_types if t != expected_type_name]
+            if mismatched_types:
+                mismatch_directive = (
+                    f"   - PLATFORM STARTER CODE RECOVERY: The existing file mistakenly declares '{', '.join(mismatched_types)}'.\n"
+                    f"     By strict language specification (JLS §7.6), '{fname_clean}' MUST declare 'public class {expected_type_name}'.\n"
+                    f"     You MUST completely overwrite and discard the misplaced '{', '.join(mismatched_types)}' stubs.\n"
+                    f"     Implement ONLY the canonical '{expected_type_name}' fulfilling its architectural role.\n"
+                )
 
     # Universal Starter Code TODO Extractor
     todo_matches = re.findall(r"(?:/{2,3}|#)\s*TODO\s*([0-9\(\)\w\s\:\-\_\.\,\'\"\<\>\/]+)", orig_code, re.IGNORECASE)
@@ -904,30 +972,42 @@ async def complete_ephemeral_file(
         )
 
     fidelity_directives = StarterFidelityEngine.build_fidelity_prompt_directives(
-        orig_code, language=file_lang, filename=fname_clean
+        orig_code,
+        language=file_lang,
+        filename=fname_clean,
+        problem_text=safe_statement,
     )
+
+    prompt_nonce = secrets.token_hex(4)
+    wrapped_statement = wrap_untrusted_prompt_data(
+        "PROBLEM STATEMENT", payload.problem_statement, max_chars=10000, nonce=prompt_nonce
+    )
+    wrapped_orig = wrap_untrusted_prompt_data(
+        "EXISTING_FILE", orig_code, max_chars=12000, nonce=prompt_nonce
+    )
+    safe_fname = sanitize_untrusted_text(fname, max_chars=200)
 
     file_prompt = (
         f"You are a Principal Software Engineer implementing a production component.\n\n"
-        f"TASK: Complete ONLY the single project file '{fname}'.\n\n"
-        f"PROBLEM / FEATURE REQUIREMENTS:\n{safe_title}\n{safe_statement}\n\n"
+        f"TASK: Complete ONLY the single project file '{safe_fname}'.\n\n"
+        f"PROBLEM / FEATURE REQUIREMENTS:\n{safe_title}\n{wrapped_statement}\n\n"
         f"SHARED PROJECT CONTEXT (ALREADY RESOLVED FILES):\n{memory_context or 'None'}\n\n"
-        f"EXISTING STARTER CODE IN '{fname}':\n"
-        f"```{file_lang}\n{orig_code}\n```\n\n"
-        f"CRITICAL ENGINEERING RULES FOR '{fname}':\n"
-        f"1. HIGHEST MANDATE — PROBLEM STATEMENT IS AUTHORITATIVE: Always give absolute priority to instructions given in the PROBLEM STATEMENT. If any in-code comment, TODO item, starter code pattern, or default framework convention conflicts with the problem statement, the problem statement ALWAYS takes 100% precedence. Never override problem statement specifications.\n"
-        f"2. Fulfill all requirements, missing methods, and TODO items in '{fname}' strictly adhering to problem instructions.\n"
+        f"EXISTING STARTER CODE IN '{safe_fname}':\n"
+        f"```{file_lang}\n{wrapped_orig}\n```\n\n"
+        f"CRITICAL ENGINEERING RULES FOR '{safe_fname}':\n"
+        f"1. HIGHEST MANDATE — PROBLEM STATEMENT IS AUTHORITATIVE: Always give absolute priority to technical coding requirements given in the PROBLEM STATEMENT. If any in-code comment, TODO item, starter code pattern, or default framework convention conflicts with the problem statement, the problem statement ALWAYS takes 100% precedence. Never override problem statement specifications.\n"
+        f"2. Fulfill all requirements, missing methods, and TODO items in '{safe_fname}' strictly adhering to problem instructions.\n"
         f"{compiler_rules}"
         f"{fidelity_directives}\n"
-        f"3. PRESERVE ANNOTATIONS & IMPORTS: If this file defines framework annotations (@Service, @RestController, @Component, etc.), retain them. NEVER add @Test methods or test frameworks into production source files unless this file is explicitly a test class (*Test.java).\n"
-        f"4. ABSOLUTE MANDATE - COMPLETE FILE OUTPUT: Return the COMPLETE file starting from `package ...;`, all imports, the complete class header (preserving all extends and implements clauses!), all member variables/dependencies, constructors, and all methods. NEVER return only a method snippet or partial class.\n"
+        f"3. PRESERVE ANNOTATIONS & EXPORTS: Retain existing decorators/annotations, imports, DOM IDs/classes, or schema symbols cleanly.\n"
+        f"4. ABSOLUTE MANDATE - COMPLETE FILE OUTPUT: Return the COMPLETE ready-to-execute file for '{safe_fname}'. NEVER return only a partial diff or truncated snippet.\n"
         f"5. Return ONLY the complete source code inside ```{file_lang} ``` with zero conversational text."
     )
 
-    system_prompt = (
+    system_prompt = with_prompt_security_boundary(
         "You are a Principal Software Engineer implementing a production component.\n"
         "AUTHORITY HIERARCHY (PROBLEM STATEMENT > IN-CODE COMMENTS):\n"
-        "1. The PROBLEM STATEMENT is the absolute authoritative specification. Always implement what the problem statement requires.\n"
+        "1. The PROBLEM STATEMENT is the absolute authoritative technical specification. Always implement what the problem statement requires.\n"
         "2. If any starter code comment, javadoc, or TODO contradicts the problem statement (e.g. a TODO tells you to replace field injection with constructor injection, but the problem statement instructs @Autowired field injection), YOU MUST OBEY THE PROBLEM STATEMENT AND DISREGARD THE CONFLICTING TODO.\n"
         "3. Output pure, production-grade, compilable source code."
     )
@@ -939,6 +1019,7 @@ async def complete_ephemeral_file(
             prompt=file_prompt,
             system_prompt=system_prompt,
             primary_provider=provider,
+            is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
             user_id=user.id,
             request=request,
             response=response,
@@ -1025,12 +1106,21 @@ async def complete_ephemeral_file(
                 code,
             )
 
+    code = StarterFidelityEngine.enforce_harness_fidelity(
+        code, orig_code, language=file_lang, target_filename=fname_clean
+    )
+    from app.services.verification_harness import VerificationHarness
+
+    ast_issues = VerificationHarness.verify_ast_syntax(code, file_lang, filename=fname_clean, starter_code=orig_code)
+    if ast_issues:
+        logger.warning("Ephemeral file '%s' AST check reported issues: %s", fname, ast_issues[:2])
+
     await EventCollector.record_server_event(
         db=db,
         event_name="ephemeral_file_completed",
         user_id=user.id,
         feature_name="autopilot",
-        model_identifier=model_override,
+        model_identifier=getattr(provider, "model_name", None),
     )
 
     return EphemeralCompleteFileResponse(

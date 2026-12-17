@@ -103,8 +103,10 @@ async def serve_razorpay_checkout(
     """
     Redirects to the Next.js portal checkout or serves an XSS-safe Razorpay page without reflecting JWTs.
     """
-    if not order_id and settings.ENVIRONMENT == "production":
+    if settings.ENVIRONMENT == "production":
         query_params = {"plan_id": plan_id}
+        if order_id:
+            query_params["order_id"] = order_id
         if coupon_code:
             query_params["coupon"] = coupon_code
         return RedirectResponse(
@@ -128,7 +130,8 @@ async def serve_razorpay_checkout(
         )
     )
 
-    anchor_price = 99 if plan.id == "PLAN_CORE_PASS" else 199 if plan.id == "PLAN_AUTOPILOT_PASS" else plan.price // 100
+    plan_price_rupees = max(1, plan.price // 100)
+    anchor_price = plan_price_rupees
     final_price_paise = plan.price
     coupon_msg = ""
     if coupon_code:
@@ -142,15 +145,21 @@ async def serve_razorpay_checkout(
         except Exception:
             pass
 
-    price_display = html.escape(f"₹{final_price_paise / 100:.0f}")
-    anchor_display = html.escape(f"₹{anchor_price}")
+    currency_sym = "₹" if (plan.currency or "INR").upper() == "INR" else f"{plan.currency} "
+    price_display = html.escape(f"{currency_sym}{final_price_paise / 100:.0f}")
+    anchor_display = html.escape(f"{currency_sym}{anchor_price}")
     safe_plan_name = html.escape(plan.name)
     safe_plan_desc = html.escape(plan.description)
     safe_usage_limit = html.escape(str(plan.ai_usage_limit))
     safe_device_limit = html.escape(str(plan.device_limit))
     safe_session_limit = html.escape(str(plan.concurrent_session_limit))
+    interval_label = (
+        "7-Day Pass" if (plan.billing_interval or "").upper() == "WEEK"
+        else "30-Day Pass" if (plan.billing_interval or "").upper() == "MONTH"
+        else "24-Hour Pass"
+    )
     safe_pass_subtitle = html.escape(
-        "7-Day Pass • 3 Registered Devices" if plan.id == "PLAN_AUTOPILOT_PASS" else "1-Day Pass • 1 Registered Device"
+        f"{interval_label} • {plan.device_limit} Registered Device{'s' if plan.device_limit != 1 else ''}"
     )
 
     checkout_cfg = {
@@ -319,4 +328,23 @@ async def serve_razorpay_checkout(
   </script>
 </body>
 </html>"""
-    return HTMLResponse(content=html_doc)
+    csp_header = "; ".join([
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://checkout.razorpay.com",
+        "style-src 'self' 'unsafe-inline' https:",
+        "img-src 'self' data: https:",
+        "frame-src https://api.razorpay.com https://checkout.razorpay.com",
+        "connect-src 'self' https:",
+    ])
+    return HTMLResponse(
+        content=html_doc,
+        headers={
+            "Content-Security-Policy": csp_header,
+            "X-Frame-Options": "DENY",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        },
+    )

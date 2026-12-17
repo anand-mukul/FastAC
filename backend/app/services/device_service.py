@@ -3,7 +3,7 @@ FastAC — Device Management Service (Layer 1 Device Registration)
 Handles registration of client installation UUIDs, enforcing plan limits and handling revocation.
 """
 
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
@@ -18,27 +18,35 @@ from app.db.base import utc_now
 
 class DeviceService:
     @classmethod
-    async def get_user_plan_device_limit(cls, db: AsyncSession, user_id: str) -> int:
+    async def get_user_plan_device_limit(
+        cls,
+        db: AsyncSession,
+        user_id: str,
+        user: Optional[User] = None,
+    ) -> int:
         """Retrieves the effective device limit based on the user's active subscription."""
-        # Platform administrators get unlimited device registrations
-        user_res = await db.execute(select(User).where(User.id == user_id))
-        user = user_res.scalars().first()
+        if user is None:
+            user_res = await db.execute(select(User).where(User.id == user_id))
+            user = user_res.scalars().first()
         if user and (user.role or "").upper() == UserRole.ADMIN.value:
             return 999
 
-        # Find active subscription
-        sub_query = select(Subscription).where(
-            and_(Subscription.user_id == user_id, Subscription.status == SubscriptionStatus.ACTIVE.value)
-        ).order_by(Subscription.created_at.desc())
-        sub_res = await db.execute(sub_query)
-        sub = sub_res.scalars().first()
+        # Find active subscription joined with plan in one round-trip
+        sub_query = (
+            select(Plan.device_limit)
+            .join(Subscription, Subscription.plan_id == Plan.id)
+            .where(and_(Subscription.user_id == user_id, Subscription.status == SubscriptionStatus.ACTIVE.value))
+            .order_by(Subscription.created_at.desc())
+            .limit(1)
+        )
+        limit_val = (await db.execute(sub_query)).scalar_one_or_none()
+        if limit_val is not None:
+            return limit_val
 
-        plan_id = sub.plan_id if sub else PlanTier.FREE.value
-        plan_query = select(Plan).where((Plan.id == plan_id) | (Plan.id == plan_id.upper()) | (Plan.id == plan_id.lower()))
-        plan_res = await db.execute(plan_query)
-        plan = plan_res.scalars().first()
-
-        return plan.device_limit if plan else 1
+        free_limit = (
+            await db.execute(select(Plan.device_limit).where(Plan.id == PlanTier.FREE.value))
+        ).scalar_one_or_none()
+        return free_limit if free_limit is not None else 1
 
     @classmethod
     async def register_device(
@@ -46,6 +54,7 @@ class DeviceService:
         db: AsyncSession,
         user: User,
         data: DeviceRegisterRequest,
+        commit: bool = True,
     ) -> Tuple[UserDevice, bool]:
         """
         Registers an installation identifier for the user.
@@ -71,12 +80,17 @@ class DeviceService:
                 existing_device.browser_version = data.browser_version
             if data.extension_version:
                 existing_device.extension_version = data.extension_version
-            await db.commit()
-            await db.refresh(existing_device)
+            if commit:
+                await db.commit()
+                await db.refresh(existing_device)
+            else:
+                await db.flush()
+            from app.services.auth_cache import AuthCache
+            await AuthCache.invalidate_device(user.id, data.device_id)
             return existing_device, False
 
         # Check plan device limit for new registration
-        allowed_limit = await cls.get_user_plan_device_limit(db, user.id)
+        allowed_limit = await cls.get_user_plan_device_limit(db, user.id, user=user)
 
         is_web = (
             data.device_id in ("web_portal", "admin_web_portal")
@@ -104,12 +118,14 @@ class DeviceService:
 
         # For extension installations: if at or over limit, auto-revoke oldest extension device
         # so paying or free users who reinstall/switch machines are never locked out
+        revoked_device_ids = []
         if not is_web and len(extension_devices) >= allowed_limit:
             sorted_devices = sorted(extension_devices, key=lambda d: d.last_seen_at or d.created_at)
             devices_to_revoke = sorted_devices[: len(extension_devices) - allowed_limit + 1]
             for old_dev in devices_to_revoke:
                 old_dev.device_status = DeviceStatus.REVOKED.value
                 old_dev.revoked_at = utc_now()
+                revoked_device_ids.append(old_dev.device_id)
 
         new_device = UserDevice(
             user_id=user.id,
@@ -121,8 +137,14 @@ class DeviceService:
             device_status=DeviceStatus.ACTIVE.value,
         )
         db.add(new_device)
-        await db.commit()
-        await db.refresh(new_device)
+        if commit:
+            await db.commit()
+            await db.refresh(new_device)
+        else:
+            await db.flush()
+        from app.services.auth_cache import AuthCache
+        for rdev in revoked_device_ids:
+            await AuthCache.invalidate_device(user.id, rdev)
         return new_device, True
 
     @classmethod
@@ -164,4 +186,6 @@ class DeviceService:
         device.device_status = DeviceStatus.REVOKED.value
         device.revoked_at = utc_now()
         await db.commit()
+        from app.services.auth_cache import AuthCache
+        await AuthCache.invalidate_device(user_id, device_id)
 

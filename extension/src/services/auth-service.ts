@@ -18,21 +18,21 @@ import {
 
 const DEVICE_ID_KEY = 'fastac_device_id_v1';
 const AUTH_TOKENS_KEY = 'fastac_auth_tokens_v1';
+const ENCRYPTED_AUTH_KEY = 'fastac_encrypted_auth_v1';
+const SESSION_REFRESH_KEY = 'fastac_session_refresh_v1';
+
+import { CryptoVault, EncryptedPayload } from './crypto-vault';
+import { getDefaultApiBaseUrl, getDefaultWebPortalUrl } from './storage';
 
 export class AuthService {
   private static cachedDeviceId: string | null = null;
   private static cachedAccessToken: string | null = null;
   private static cachedRefreshToken: string | null = null;
   private static refreshPromise: Promise<{ access_token: string; refresh_token: string } | null> | null = null;
-  private static baseUrl: string = (
-    (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL) ||
-    'http://localhost:8000'
-  ).replace(/\/$/, '');
+  private static inFlightGetMap: Map<string, Promise<unknown>> = new Map();
+  private static baseUrl: string = getDefaultApiBaseUrl();
 
-  private static webPortalUrl: string = (
-    (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_WEB_PORTAL_URL) ||
-    'http://localhost:3000'
-  ).replace(/\/$/, '');
+  private static webPortalUrl: string = getDefaultWebPortalUrl();
 
   public static setBaseUrl(url: string) {
     this.baseUrl = url.replace(/\/$/, '');
@@ -48,7 +48,7 @@ export class AuthService {
 
   public static getWebPortalUrl(): string {
     if (this.webPortalUrl) return this.webPortalUrl;
-    return 'http://localhost:3000';
+    return getDefaultWebPortalUrl();
   }
 
   public static getCachedAccessToken(): string | null {
@@ -106,8 +106,28 @@ export class AuthService {
   public static async getRefreshToken(): Promise<string | null> {
     if (this.cachedRefreshToken) return this.cachedRefreshToken;
 
+    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+      try {
+        const sess = await chrome.storage.session.get([SESSION_REFRESH_KEY]);
+        if (sess[SESSION_REFRESH_KEY]) {
+          this.cachedRefreshToken = sess[SESSION_REFRESH_KEY];
+          return this.cachedRefreshToken;
+        }
+      } catch {}
+    }
+
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      const res = await chrome.storage.local.get([AUTH_TOKENS_KEY]);
+      const res = await chrome.storage.local.get([ENCRYPTED_AUTH_KEY, AUTH_TOKENS_KEY]);
+      const enc = res[ENCRYPTED_AUTH_KEY] as EncryptedPayload | undefined;
+      if (enc?.ciphertext) {
+        try {
+          const decrypted = await CryptoVault.decrypt(enc);
+          if (decrypted) {
+            this.cachedRefreshToken = decrypted;
+            return decrypted;
+          }
+        } catch {}
+      }
       if (res[AUTH_TOKENS_KEY]?.refresh_token) {
         this.cachedRefreshToken = res[AUTH_TOKENS_KEY].refresh_token;
         return this.cachedRefreshToken;
@@ -121,14 +141,24 @@ export class AuthService {
     this.cachedAccessToken = tokens.access_token;
     this.cachedRefreshToken = tokens.refresh_token;
 
+    if (typeof chrome !== 'undefined' && chrome.storage?.session && tokens.refresh_token) {
+      await chrome.storage.session.set({ [SESSION_REFRESH_KEY]: tokens.refresh_token }).catch(() => {});
+    }
+
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       const data: Record<string, any> = {
         [AUTH_TOKENS_KEY]: {
           access_token: tokens.access_token,
-          refresh_token: tokens.refresh_token,
           saved_at: Date.now(),
         },
       };
+      if (tokens.refresh_token) {
+        try {
+          data[ENCRYPTED_AUTH_KEY] = await CryptoVault.encrypt(tokens.refresh_token);
+        } catch {
+          data[AUTH_TOKENS_KEY].refresh_token = tokens.refresh_token;
+        }
+      }
       if (tokens.user) {
         data['fastac_user_v1'] = tokens.user;
       }
@@ -140,8 +170,13 @@ export class AuthService {
     this.cachedAccessToken = null;
     this.cachedRefreshToken = null;
 
+    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+      await chrome.storage.session.remove([SESSION_REFRESH_KEY]).catch(() => {});
+    }
+
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       await chrome.storage.local.remove([
+        ENCRYPTED_AUTH_KEY,
         AUTH_TOKENS_KEY,
         'fastac_user_v1',
         'fastac_subscription_v1',
@@ -151,50 +186,73 @@ export class AuthService {
   }
 
   /**
-   * Core authenticated request wrapper. Automatically attaches Bearer token & Device ID.
+   * Core authenticated request wrapper. Automatically attaches Bearer token, Request ID & Device ID.
+   * Deduplicates concurrent identical GET requests to prevent StrictMode or multi-caller storms.
    */
   public static async fetchAuth<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const deviceId = await this.getDeviceId();
-    const token = await this.getAccessToken();
+    const method = (options.method || 'GET').toUpperCase();
+    const canDedupe = method === 'GET' && !options.signal;
+    const dedupeKey = canDedupe ? `GET:${endpoint}` : '';
 
-    const url = `${this.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'X-Device-ID': deviceId,
-      ...(options.headers as Record<string, string> || {}),
+    if (canDedupe && this.inFlightGetMap.has(dedupeKey)) {
+      return this.inFlightGetMap.get(dedupeKey) as Promise<T>;
+    }
+
+    const exec = async (): Promise<T> => {
+      const deviceId = await this.getDeviceId();
+      const token = await this.getAccessToken();
+
+      const url = `${this.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+      const reqId = `req_${Math.random().toString(36).substring(2, 10)}_${Date.now().toString(36)}`;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-Request-ID': reqId,
+        'X-Device-ID': deviceId,
+        ...(options.headers as Record<string, string> || {}),
+      };
+
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
+      let response = await fetch(url, { ...options, headers });
+
+      // Handle token expiration & automatic rotation (HTTP 401)
+      if (response.status === 401 && token) {
+        const refreshed = await this.refreshTokens();
+        if (refreshed) {
+          headers['Authorization'] = `Bearer ${refreshed.access_token}`;
+          response = await fetch(url, { ...options, headers });
+        } else {
+          await this.clearTokens();
+        }
+      }
+
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => ({ detail: response.statusText }));
+        const errorMsg = typeof errorBody.detail === 'string'
+          ? errorBody.detail
+          : errorBody.detail?.detail || errorBody.detail?.message || 'Authentication error';
+        const err = new Error(errorMsg) as Error & { code?: string; status?: number; data?: any };
+        err.status = response.status;
+        err.code = errorBody.detail?.code || errorBody.error_code;
+        err.data = errorBody.detail;
+        throw err;
+      }
+
+      return response.json();
     };
 
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    if (!canDedupe) {
+      return exec();
     }
 
-    let response = await fetch(url, { ...options, headers });
-
-    // Handle token expiration & automatic rotation (HTTP 401)
-    if (response.status === 401 && token) {
-      const refreshed = await this.refreshTokens();
-      if (refreshed) {
-        headers['Authorization'] = `Bearer ${refreshed.access_token}`;
-        response = await fetch(url, { ...options, headers });
-      } else {
-        await this.clearTokens();
-      }
-    }
-
-    if (!response.ok) {
-      const errorBody = await response.json().catch(() => ({ detail: response.statusText }));
-      const errorMsg = typeof errorBody.detail === 'string'
-        ? errorBody.detail
-        : errorBody.detail?.detail || errorBody.detail?.message || 'Authentication error';
-      const err = new Error(errorMsg) as Error & { code?: string; status?: number; data?: any };
-      err.status = response.status;
-      err.code = errorBody.detail?.code || errorBody.error_code;
-      err.data = errorBody.detail;
-      throw err;
-    }
-
-    return response.json();
+    const promise = exec().finally(() => {
+      this.inFlightGetMap.delete(dedupeKey);
+    });
+    this.inFlightGetMap.set(dedupeKey, promise);
+    return promise;
   }
 
   public static async createHandoffCode(): Promise<string> {
@@ -214,6 +272,29 @@ export class AuthService {
     }
 
     this.refreshPromise = (async () => {
+      // Delegate through the MV3 Service Worker single-flight mutex so SidePanel, Popup, and SW never race
+      if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+        try {
+          const swResp: any = await new Promise((resolve) => {
+            chrome.runtime.sendMessage(
+              { type: 'REFRESH_AUTH_TOKENS', baseUrl: this.baseUrl },
+              (res) => resolve(chrome.runtime.lastError ? null : res)
+            );
+          });
+          if (swResp?.success && swResp.data?.access_token) {
+            this.cachedAccessToken = swResp.data.access_token;
+            this.cachedRefreshToken = swResp.data.refresh_token;
+            return swResp.data;
+          }
+          if (swResp && !swResp.success) {
+            await this.clearTokens();
+            return null;
+          }
+        } catch {
+          // Fall through to local refresh only if SW messaging unavailable
+        }
+      }
+
       const refreshToken = await this.getRefreshToken();
       if (!refreshToken) return null;
 
@@ -235,10 +316,10 @@ export class AuthService {
         return data;
       } catch {
         return null;
-      } finally {
-        this.refreshPromise = null;
       }
-    })();
+    })().finally(() => {
+      this.refreshPromise = null;
+    });
 
     return this.refreshPromise;
   }
@@ -261,7 +342,7 @@ export class AuthService {
         device_id: deviceId,
         device_name: 'Chrome Extension',
         browser_name: 'Chrome',
-        extension_version: '1.0.0',
+        extension_version: (typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : undefined) || '1.0.0',
       }),
     });
     await this.saveTokens(data);

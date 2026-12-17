@@ -2,7 +2,9 @@
 FastAC — Solution Generation Endpoint
 """
 
+import json
 from fastapi import APIRouter, Depends, Request, Response, HTTPException, status
+from fastapi.responses import StreamingResponse
 from app.schemas.problem import ProblemRequest
 from app.schemas.solution import SolutionResponse
 from app.services.solution_generator import SolutionGeneratorService
@@ -19,8 +21,8 @@ from app.services.entitlement_service import (
     require_verified_email,
 )
 from app.ai.provider import AIProvider
-from app.core.security import check_rate_limit_async, verify_request_size
-from app.core.logging import logger
+from app.core.security import check_rate_limit_async, resolve_rate_limit_client_id, verify_request_size
+from app.core.logging import logger, format_exception_detail
 
 router = APIRouter(prefix="/solution", tags=["Solution Generation"])
 
@@ -48,8 +50,8 @@ async def generate_solution(
     Generates a complete, ready-to-run competitive programming solution in the requested language
     with algorithm explanation and time/space complexity analysis.
     """
-    client_ip = request.client.host if request.client else "unknown"
-    await check_rate_limit_async(client_ip)
+    client_ip = resolve_rate_limit_client_id(request)
+    await check_rate_limit_async(client_ip, user_id=user.id)
 
     try:
         solution = await SolutionGeneratorService.generate_solution(
@@ -64,6 +66,57 @@ async def generate_solution(
         response.headers["X-FastAC-Error-Category"] = cat
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Solution generation error: {str(err)}",
+            detail=f"Solution generation error: {format_exception_detail(err)}",
         )
+
+
+@router.post(
+    "/generate/stream",
+    dependencies=[
+        Depends(verify_request_size),
+        Depends(require_verified_email),
+        Depends(require_feature_entitlement("generate")),
+        Depends(enforce_daily_quota("generate")),
+        Depends(verify_byok_entitlement),
+    ],
+)
+async def stream_solution(
+    request: Request,
+    problem: ProblemRequest,
+    provider: AIProvider = Depends(get_authorized_provider),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Streams incremental SSE events ('stage', 'token', 'complete', 'error') for interactive
+    code synthesis, cancelling upstream inference immediately on client disconnect.
+    """
+    client_ip = resolve_rate_limit_client_id(request)
+    await check_rate_limit_async(client_ip, user_id=user.id)
+
+    async def _event_stream():
+        try:
+            async for event_name, payload in SolutionGeneratorService.stream_solution(
+                problem,
+                provider=provider,
+                request=request,
+                db=db,
+                user_id=user.id,
+            ):
+                yield f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
+        except Exception as err:
+            cat = classify_ai_error(err)
+            safe_err = format_exception_detail(err)
+            logger.warning("Streaming solution error for '%s' (%s): %s", problem.title, cat, safe_err)
+            yield f"event: error\ndata: {json.dumps({'detail': safe_err, 'category': cat})}\n\n"
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 

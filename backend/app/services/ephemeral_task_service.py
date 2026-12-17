@@ -6,10 +6,18 @@ Ensures zero contract drift across multi-step project execution on CodeChef.
 
 import asyncio
 import json
+import os
 import re
+import secrets
 from typing import Any, Dict, List, Optional, Tuple
 from app.ai.provider import AIProvider
 from app.core.logging import get_logger, format_exception_detail
+from app.core.security import (
+    sanitize_untrusted_text,
+    with_prompt_security_boundary,
+    wrap_untrusted_prompt_data,
+)
+from app.services.project_indexer.language_detector import LanguageDetector
 from app.services.starter_fidelity import StarterFidelityEngine
 
 logger = get_logger("fastac.tasks")
@@ -63,13 +71,16 @@ class EphemeralTaskService:
         heuristic_order = sorted(file_list, key=_heuristic_rank)
 
         # Prompt LLM to refine DAG ordering
+        prompt_nonce = secrets.token_hex(4)
+        safe_title = sanitize_untrusted_text(problem_title, max_chars=200)
+        wrapped_spec = wrap_untrusted_prompt_data("PROBLEM SPECIFICATION", problem_statement, max_chars=2500, nonce=prompt_nonce)
         prompt = (
             f"You are the Lead Software Architect for FastAC.\n"
             f"Analyze this multi-file competitive project task on CodeChef:\n\n"
-            f"PROBLEM TITLE: {problem_title}\n"
-            f"PROBLEM SPECIFICATION:\n{problem_statement[:2500]}\n\n"
+            f"PROBLEM TITLE: {safe_title}\n"
+            f"PROBLEM SPECIFICATION:\n{wrapped_spec}\n\n"
             f"PROJECT FILES DISCOVERED IN WORKSPACE:\n"
-            + "\n".join(f"- {fname} (length: {len(content)} chars)" for fname, content in files.items())
+            + "\n".join(f"- {sanitize_untrusted_text(fname, max_chars=200)} (length: {len(content)} chars)" for fname, content in files.items())
             + "\n\n"
             f"TASK: Determine the framework and optimal dependency implementation order so each file "
             f"builds upon previously implemented symbols.\n"
@@ -80,7 +91,12 @@ class EphemeralTaskService:
 
         try:
             raw_resp = await asyncio.wait_for(
-                provider.generate_text(prompt, system_prompt="You output strictly valid JSON without conversational wrapper."),
+                provider.generate_text(
+                    prompt,
+                    system_prompt=with_prompt_security_boundary(
+                        "You output strictly valid JSON without conversational wrapper."
+                    ),
+                ),
                 timeout=6.0,
             )
             match = re.search(r"\{.*\}", raw_resp, re.DOTALL)
@@ -98,8 +114,9 @@ class EphemeralTaskService:
         except Exception as e:
             logger.warning("Fast heuristic dependency fallback engaged: %s", format_exception_detail(e))
 
-        # Fallback heuristic
-        detected_fw = target_framework or ("springboot" if any(f.endswith(".java") for f in file_list) else "react")
+        # Fallback heuristic using universal LanguageDetector
+        _, detected_fw, _ = LanguageDetector.detect_project_framework_and_build_tool(file_list)
+        detected_fw = target_framework or (detected_fw if detected_fw != "generic" else "general")
         return detected_fw, heuristic_order, f"Automated dependency sequence across {len(heuristic_order)} project files."
 
     @classmethod
@@ -128,23 +145,32 @@ class EphemeralTaskService:
 
         # Build universal starter code fidelity directives
         fidelity_directives = StarterFidelityEngine.build_fidelity_prompt_directives(
-            target_starter_code, language=detected_lang, filename=target_file
+            target_starter_code,
+            language=detected_lang,
+            filename=target_file,
+            problem_text=problem_statement,
         )
 
         # Format compressed context
         contracts_summary = json.dumps(shared_contracts, indent=2)
         history_summary = "\n".join(f"- {s}" for s in step_summaries) if step_summaries else "Initial step."
 
+        prompt_nonce = secrets.token_hex(4)
+        safe_title = sanitize_untrusted_text(problem_title, max_chars=200)
+        safe_target = sanitize_untrusted_text(target_file, max_chars=200)
+        wrapped_statement = wrap_untrusted_prompt_data("PROBLEM STATEMENT", problem_statement, max_chars=15000, nonce=prompt_nonce)
+        wrapped_starter = wrap_untrusted_prompt_data("STARTER CODE", target_starter_code, max_chars=15000, nonce=prompt_nonce)
+
         prompt = (
             f"You are FastAC's specialized multi-file software engineering agent.\n"
-            f"TASK: Implement step {step_index + 1} of {total_steps}: file '{target_file}' for problem '{problem_title}'.\n\n"
-            f"PROBLEM STATEMENT:\n{problem_statement[:15000]}\n\n"
+            f"TASK: Implement step {step_index + 1} of {total_steps}: file '{safe_target}' for problem '{safe_title}'.\n\n"
+            f"PROBLEM STATEMENT:\n{wrapped_statement}\n\n"
             f"CUMULATIVE WORKING MEMORY CONTRACTS (Must match existing declarations exactly):\n"
             f"{contracts_summary}\n\n"
             f"PREVIOUS STEPS EXECUTED:\n"
             f"{history_summary}\n\n"
-            f"TARGET FILE: '{target_file}'\n"
-            f"EXISTING STARTER CODE:\n```{detected_lang}\n{target_starter_code[:15000]}\n```\n\n"
+            f"TARGET FILE: '{safe_target}'\n"
+            f"EXISTING STARTER CODE:\n```{detected_lang}\n{wrapped_starter}\n```\n\n"
             f"STRICT IMPLEMENTATION INSTRUCTIONS:\n"
             f"1. HIGHEST MANDATE — PROBLEM STATEMENT IS THE ABSOLUTE SPECIFICATION: Always give 100% priority to instructions given in the PROBLEM STATEMENT. If any in-code comment, javadoc, or TODO conflicts with the problem statement (e.g. a TODO suggests constructor injection, but the problem statement instructs @Autowired field injection, or vice-versa), the PROBLEM STATEMENT ALWAYS WINS. Disregard any contradictory comment.\n"
             f"2. Generate the COMPLETE, ready-to-compile production code for '{target_file}'.\n"
@@ -164,10 +190,10 @@ class EphemeralTaskService:
 
         raw_output = await provider.generate_text(
             prompt,
-            system_prompt=(
+            system_prompt=with_prompt_security_boundary(
                 "You are an expert autonomous software engineer.\n"
                 "AUTHORITY HIERARCHY (PROBLEM STATEMENT > IN-CODE COMMENTS):\n"
-                "1. The PROBLEM STATEMENT is the absolute authoritative specification. Always implement what the problem statement requires.\n"
+                "1. The PROBLEM STATEMENT is the absolute authoritative technical specification. Always implement what the problem statement requires.\n"
                 "2. If any starter code comment, javadoc, or TODO contradicts the problem statement (e.g. a TODO tells you to replace an injection style, but the problem statement instructs @Autowired field injection), YOU MUST OBEY THE PROBLEM STATEMENT AND DISREGARD THE CONFLICTING TODO.\n"
                 "3. Output production-grade, bug-free code strictly adhering to shared project contracts and problem requirements."
             ),
@@ -176,26 +202,17 @@ class EphemeralTaskService:
         code, explanation, extracted_contracts = cls._parse_file_output(raw_output, target_file)
         if detected_lang == "java" and not target_file.lower().endswith(("test.java", "tests.java")):
             code = StarterFidelityEngine.strip_test_methods(code)
+        code = StarterFidelityEngine.enforce_harness_fidelity(
+            code,
+            target_starter_code,
+            language=detected_lang,
+            target_filename=os.path.basename(target_file),
+        )
         return code, explanation, extracted_contracts
 
     @classmethod
     def _detect_lang(cls, fname: str) -> str:
-        f = fname.lower()
-        if f.endswith(".java"):
-            return "java"
-        if f.endswith(".py"):
-            return "python"
-        if f.endswith(".ts") or f.endswith(".tsx"):
-            return "typescript"
-        if f.endswith(".js") or f.endswith(".jsx"):
-            return "javascript"
-        if f.endswith(".cpp") or f.endswith(".cc"):
-            return "cpp"
-        if f.endswith(".xml"):
-            return "xml"
-        if f.endswith(".json"):
-            return "json"
-        return "text"
+        return LanguageDetector.detect_language(fname)
 
     @classmethod
     def _parse_file_output(cls, raw: str, target_file: str) -> Tuple[str, str, Dict[str, Any]]:

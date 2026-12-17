@@ -3,14 +3,20 @@ FastAC — Problem Analyzer Service
 Orchestrates problem comprehension, constraint evaluation, and pedagogical explanations.
 """
 
+import secrets
 from pathlib import Path
 from typing import Optional
 from fastapi import Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.provider import AIProvider
 from app.ai.provider_manager import ProviderManager
+from app.ai.openrouter_provider import is_free_openrouter_model
 from app.services.ai_gateway.gateway import AIGateway
-from app.core.security import sanitize_untrusted_text
+from app.core.security import (
+    sanitize_untrusted_text,
+    with_prompt_security_boundary,
+    wrap_untrusted_prompt_data,
+)
 from app.schemas.problem import ProblemRequest
 from app.schemas.analysis import ProblemAnalysis, ProblemExplanation
 from app.services.constraint_analyzer import ConstraintAnalyzer
@@ -64,9 +70,16 @@ class ProblemAnalyzerService:
         budget = ConstraintAnalyzer.evaluate_constraints(safe_constraints)
         plan = AlgorithmPlanner.plan_algorithm(safe_statement, safe_constraints)
 
-        system_prompt = load_prompt_template(
-            "analyze.txt",
-            fallback="You are a competitive programming expert. Analyze the problem and return a structured JSON response.",
+        prompt_nonce = secrets.token_hex(4)
+        wrapped_statement = wrap_untrusted_prompt_data(
+            "PROBLEM STATEMENT", problem.problem_statement, max_chars=20000, nonce=prompt_nonce
+        )
+
+        system_prompt = with_prompt_security_boundary(
+            load_prompt_template(
+                "analyze.txt",
+                fallback="You are a competitive programming expert. Analyze the problem and return a structured JSON response.",
+            )
         )
 
         user_prompt = (
@@ -75,7 +88,7 @@ class ProblemAnalyzerService:
             f"PLATFORM: {problem.platform or 'CodeChef'}\n"
             f"{course_context}"
             f"TARGET LANGUAGE: {problem.selected_language}\n\n"
-            f"PROBLEM STATEMENT:\n{safe_statement}\n\n"
+            f"PROBLEM STATEMENT:\n{wrapped_statement}\n\n"
             f"INPUT FORMAT:\n{safe_input_fmt}\n\n"
             f"OUTPUT FORMAT:\n{safe_output_fmt}\n\n"
             f"CONSTRAINTS:\n{safe_constraints}\n\n"
@@ -86,9 +99,7 @@ class ProblemAnalyzerService:
             f"Provide your complete analysis in pure JSON matching the ProblemAnalysis schema."
         )
 
-        is_free = False
-        if provider and hasattr(provider, "model_name"):
-            is_free = ":free" in str(provider.model_name).lower()
+        is_free = is_free_openrouter_model(getattr(provider, "model_name", None))
 
         return await AIGateway.execute_structured(
             prompt=user_prompt,
@@ -128,25 +139,30 @@ class ProblemAnalyzerService:
         for i, eg in enumerate(problem.examples, 1):
             examples_text += f"Example {i}:\nInput: {eg.input}\nOutput: {eg.output}\n"
 
-        system_prompt = load_prompt_template(
-            "explain.txt",
-            fallback="You are a computer science educator. Explain the problem simply and output structured JSON.",
+        prompt_nonce = secrets.token_hex(4)
+        wrapped_statement = wrap_untrusted_prompt_data(
+            "PROBLEM STATEMENT", problem.problem_statement, max_chars=20000, nonce=prompt_nonce
+        )
+
+        system_prompt = with_prompt_security_boundary(
+            load_prompt_template(
+                "explain.txt",
+                fallback="You are a computer science educator. Explain the problem simply and output structured JSON.",
+            )
         )
 
         user_prompt = (
             f"Explain this coding problem to a student in simple, clear terms:\n\n"
             f"PROBLEM TITLE: {safe_title}\n\n"
             f"{course_context}"
-            f"PROBLEM STATEMENT:\n{safe_statement}\n\n"
+            f"PROBLEM STATEMENT:\n{wrapped_statement}\n\n"
             f"INPUT FORMAT: {problem.input_format or 'Standard input'}\n"
             f"OUTPUT FORMAT: {problem.output_format or 'Standard output'}\n\n"
             f"SAMPLE EXAMPLES:\n{examples_text or 'None supplied'}\n\n"
             f"Output pure JSON matching the ProblemExplanation schema."
         )
 
-        is_free = False
-        if provider and hasattr(provider, "model_name"):
-            is_free = ":free" in str(provider.model_name).lower()
+        is_free = is_free_openrouter_model(getattr(provider, "model_name", None))
 
         return await AIGateway.execute_structured(
             prompt=user_prompt,

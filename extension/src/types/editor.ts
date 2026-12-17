@@ -13,11 +13,13 @@ export type EditorOperation =
   | 'REDO'
   | 'TRIGGER_RUN'
   | 'TRIGGER_SUBMIT'
+  | 'TRIGGER_NEXT'
   | 'GET_RUN_STATUS'
   | 'HARVEST_WORKSPACE'
   | 'APPLY_MULTIFILE_PATCH'
   | 'SWITCH_TAB'
-  | 'OPEN_FILE';
+  | 'OPEN_FILE'
+  | 'UPDATE_OTA_SELECTORS';
 
 export interface EditorStatus {
   detected: boolean;

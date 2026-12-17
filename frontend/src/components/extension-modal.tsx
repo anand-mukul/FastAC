@@ -169,7 +169,7 @@ export function ExtensionModal({
                 <div className="space-y-0.5">
                   <span className="font-semibold text-white">Click &quot;Load unpacked&quot;</span>
                   <p className="text-[11px] text-zinc-400">
-                    Click the <strong className="text-zinc-200">Load unpacked</strong> button on the top-left and select the unzipped FastAC folder. FastAC is now live on <code className="text-indigo-300 font-mono">codechef.com</code> &amp; <code className="text-indigo-300 font-mono">leetcode.com</code>!
+                    Click the <strong className="text-zinc-200">Load unpacked</strong> button on the top-left and select the unzipped FastAC folder. FastAC is now live on <code className="text-indigo-300 font-mono">codechef.com</code>!
                   </p>
                 </div>
               </div>
@@ -180,7 +180,7 @@ export function ExtensionModal({
           <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-400">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Manifest V3 verified • CodeChef &amp; LeetCode</span>
+              <span>Manifest V3 verified • CodeChef Practice &amp; Cloud Labs</span>
             </div>
             <span className="text-zinc-500 font-mono">Chrome • Brave • Edge</span>
           </div>

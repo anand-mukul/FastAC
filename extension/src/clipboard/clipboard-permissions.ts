@@ -7,11 +7,20 @@ export class ClipboardPermissions {
    */
   public static async queryStatus(): Promise<ClipboardStatus> {
     const hasNavigator = typeof navigator !== 'undefined' && !!navigator.clipboard;
-    if (!hasNavigator) {
+    const canExecPaste =
+      typeof document !== 'undefined' &&
+      typeof document.queryCommandSupported === 'function' &&
+      document.queryCommandSupported('paste');
+    const canExecCopy =
+      typeof document !== 'undefined' &&
+      typeof document.queryCommandSupported === 'function' &&
+      document.queryCommandSupported('copy');
+
+    if (!hasNavigator && !canExecPaste) {
       return {
         permission: 'unknown',
         readSupported: false,
-        writeSupported: false,
+        writeSupported: canExecCopy,
         error: FastACError.getMessage('CLIPBOARD_UNAVAILABLE'),
         errorCode: 'CLIPBOARD_UNAVAILABLE',
       };
@@ -31,10 +40,16 @@ export class ClipboardPermissions {
       permState = 'prompt';
     }
 
+    // In MV3 extension pages declaring "clipboardRead", execCommand('paste') works even if
+    // navigator.permissions.query reports 'prompt' or throws in a side panel context.
+    if (permState === 'denied' && canExecPaste) {
+      permState = 'prompt';
+    }
+
     return {
       permission: permState,
-      readSupported: typeof navigator.clipboard.readText === 'function',
-      writeSupported: typeof navigator.clipboard.writeText === 'function',
+      readSupported: (hasNavigator && typeof navigator.clipboard.readText === 'function') || canExecPaste,
+      writeSupported: (hasNavigator && typeof navigator.clipboard.writeText === 'function') || canExecCopy,
     };
   }
 }

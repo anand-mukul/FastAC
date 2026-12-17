@@ -415,6 +415,31 @@ export interface AdminPlatformSettings {
   updated_at: string;
 }
 
+export interface AdminExtensionOTAConfig {
+  is_enabled: boolean;
+  latest_version: string;
+  minimum_supported_version: string;
+  download_url: string | null;
+  release_notes: string;
+  announcement: string | null;
+  model_remaps: Record<string, string>;
+  dom_selectors: Record<string, Record<string, string[]>>;
+  default_selectors: Record<string, Record<string, string[]>>;
+  default_model_remaps: Record<string, string>;
+  updated_at: string;
+}
+
+export interface AdminExtensionOTAUpdateRequest {
+  is_enabled: boolean;
+  latest_version: string;
+  minimum_supported_version: string;
+  download_url: string | null;
+  release_notes: string | null;
+  announcement: string | null;
+  model_remaps: Record<string, string>;
+  dom_selectors: Record<string, Record<string, string[]>>;
+}
+
 export interface AdminAuditLogItem {
   id: string;
   admin_id?: string;
@@ -443,14 +468,20 @@ export interface FeatureFlagItem {
 }
 
 export function getApiBaseUrl(): string {
+  // Route browser requests via first-party /api/[...path] proxy so HttpOnly SameSite cookies work across Vercel <-> Render
+  if (typeof window !== 'undefined') {
+    if (process.env.NEXT_PUBLIC_USE_DIRECT_API === 'true' && process.env.NEXT_PUBLIC_API_URL) {
+      return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '');
+    }
+    return '';
+  }
+  if (process.env.BACKEND_URL) {
+    return process.env.BACKEND_URL.replace(/\/$/, '');
+  }
   if (process.env.NEXT_PUBLIC_API_URL) {
     return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '');
   }
-  // In the browser, use empty string so all requests hit the Next.js domain and are routed via proxy.ts
-  if (typeof window !== 'undefined') {
-    return '';
-  }
-  return (process.env.BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+  return 'http://127.0.0.1:8000';
 }
 
 export function parseErrorMessage(data: unknown, fallback = 'Request failed. Please check credentials.'): string {
@@ -471,40 +502,70 @@ export function parseErrorMessage(data: unknown, fallback = 'Request failed. Ple
 }
 
 let activeRefreshPromise: Promise<string | null> | null = null;
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
+let inMemoryAccessToken: string | null = null;
+
+export function setInMemoryAccessToken(token: string | null): void {
+  inMemoryAccessToken = token;
+}
+
+export function getInMemoryAccessToken(): string | null {
+  return inMemoryAccessToken;
+}
 
 export async function fetchWithAuth<T = unknown>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = typeof window !== 'undefined' 
-    ? localStorage.getItem('fastac_web_token')
-    : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> || {}),
+  const method = (options.method || 'GET').toUpperCase();
+  const canDedupe = typeof window !== 'undefined' && method === 'GET' && !options.signal;
+  const token = inMemoryAccessToken;
+  const dedupeKey = canDedupe ? `GET:${endpoint}:${token || 'cookie'}` : '';
+
+  if (canDedupe && inFlightGetRequests.has(dedupeKey)) {
+    return inFlightGetRequests.get(dedupeKey) as Promise<T>;
+  }
+
+  const exec = async (): Promise<T> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'FastACWeb',
+      ...(options.headers as Record<string, string> || {}),
+    };
+
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const base = getApiBaseUrl();
+    const url = `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+    let response = await fetch(url, { ...options, headers, credentials: 'include' });
+
+    // If 401 Unauthorized, attempt cookie/single-flight token refresh (Skip public login/register loops)
+    const isAuthMutation = endpoint === '/api/auth/login' || endpoint === '/api/auth/register' || endpoint === '/api/auth/refresh';
+    if (response.status === 401 && !isAuthMutation && typeof window !== 'undefined') {
+      const refreshedToken = await authApi.refreshToken();
+      if (refreshedToken) {
+        headers['Authorization'] = `Bearer ${refreshedToken}`;
+        response = await fetch(url, { ...options, headers, credentials: 'include' });
+      }
+    }
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(parseErrorMessage(data));
+    }
+
+    return data as T;
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  if (!canDedupe) {
+    return exec();
   }
 
-  const base = getApiBaseUrl();
-  const url = `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  let response = await fetch(url, { ...options, headers });
-
-  // If 401 Unauthorized, attempt token refresh using refresh token
-  if (response.status === 401 && token && typeof window !== 'undefined') {
-    const refreshedToken = await authApi.refreshToken();
-    if (refreshedToken) {
-      headers['Authorization'] = `Bearer ${refreshedToken}`;
-      response = await fetch(url, { ...options, headers });
-    }
-  }
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    throw new Error(parseErrorMessage(data));
-  }
-
-  return data as T;
+  const promise = exec().finally(() => {
+    inFlightGetRequests.delete(dedupeKey);
+  });
+  inFlightGetRequests.set(dedupeKey, promise);
+  return promise;
 }
 
 // ----------------- Auth API -----------------
@@ -532,11 +593,12 @@ export const authApi = {
         device_name: 'FastAC Web Workspace',
       }),
     });
-    if (typeof window !== 'undefined' && data.access_token) {
-      localStorage.setItem('fastac_web_token', data.access_token);
-      if (data.refresh_token) {
-        localStorage.setItem('fastac_refresh_token', data.refresh_token);
-      }
+    if (data.access_token) {
+      setInMemoryAccessToken(data.access_token);
+    }
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('fastac_web_token');
+      localStorage.removeItem('fastac_refresh_token');
       localStorage.setItem('fastac_user_role', data.user.role);
     }
     return data;
@@ -546,24 +608,25 @@ export const authApi = {
     if (typeof window === 'undefined') return null;
     if (activeRefreshPromise) return activeRefreshPromise;
 
-    const refreshToken = localStorage.getItem('fastac_refresh_token');
-    if (!refreshToken) return null;
-
     activeRefreshPromise = (async () => {
       try {
         const base = getApiBaseUrl();
         const res = await fetch(`${base}/api/auth/refresh`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'web_portal' },
-          body: JSON.stringify({ refresh_token: refreshToken, device_id: 'web_portal' }),
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Device-ID': 'web_portal',
+            'X-Requested-With': 'FastACWeb',
+          },
+          body: JSON.stringify({ device_id: 'web_portal' }),
         });
         if (!res.ok) return null;
         const data = await res.json();
         if (data.access_token) {
-          localStorage.setItem('fastac_web_token', data.access_token);
-          if (data.refresh_token) {
-            localStorage.setItem('fastac_refresh_token', data.refresh_token);
-          }
+          setInMemoryAccessToken(data.access_token);
+          localStorage.removeItem('fastac_web_token');
+          localStorage.removeItem('fastac_refresh_token');
           return data.access_token;
         }
       } catch {
@@ -640,11 +703,12 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({ handoff_code: handoffCode }),
     });
-    if (typeof window !== 'undefined' && data.access_token) {
-      localStorage.setItem('fastac_web_token', data.access_token);
-      if (data.refresh_token) {
-        localStorage.setItem('fastac_refresh_token', data.refresh_token);
-      }
+    if (data.access_token) {
+      setInMemoryAccessToken(data.access_token);
+    }
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('fastac_web_token');
+      localStorage.removeItem('fastac_refresh_token');
       localStorage.setItem('fastac_user_role', data.user.role);
     }
     return data;
@@ -656,6 +720,7 @@ export const authApi = {
     } catch {
       // ignore
     } finally {
+      setInMemoryAccessToken(null);
       if (typeof window !== 'undefined') {
         localStorage.removeItem('fastac_web_token');
         localStorage.removeItem('fastac_refresh_token');
@@ -669,6 +734,13 @@ export const authApi = {
 export const subscriptionApi = {
   async getPlans() {
     return fetchWithAuth<PlanItem[]>('/api/subscription/plans');
+  },
+
+  async updatePlan(planId: string, payload: Partial<Omit<PlanItem, 'id' | 'currency' | 'billing_interval'>>) {
+    return fetchWithAuth<PlanItem>(`/api/admin/plans/${encodeURIComponent(planId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   },
 
   async getMySubscription() {
@@ -943,6 +1015,17 @@ export const adminApi = {
 
   async updateSettings(payload: Partial<AdminPlatformSettings>) {
     return fetchWithAuth<AdminPlatformSettings>('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getExtensionConfig() {
+    return fetchWithAuth<AdminExtensionOTAConfig>('/api/admin/extension-config');
+  },
+
+  async updateExtensionConfig(payload: AdminExtensionOTAUpdateRequest) {
+    return fetchWithAuth<AdminExtensionOTAConfig>('/api/admin/extension-config', {
       method: 'PUT',
       body: JSON.stringify(payload),
     });

@@ -34,7 +34,18 @@ async function buildExtension() {
   const envAllowedOrigins = process.env.VITE_ALLOWED_ORIGINS || '';
   const envPlatformMatches = process.env.VITE_PLATFORM_MATCHES || 'https://*.codechef.com/*,https://codechef.com/*';
 
+  const pkgVersion = (() => {
+    try {
+      return JSON.parse(fs.readFileSync(path.resolve(rootDir, 'package.json'), 'utf-8')).version || '1.0.0';
+    } catch {
+      return '1.0.0';
+    }
+  })();
+
   const defineEnv = {
+    'import.meta.env.PROD': JSON.stringify(isProd),
+    'import.meta.env.DEV': JSON.stringify(!isProd),
+    'import.meta.env.VITE_EXT_VERSION': JSON.stringify(pkgVersion),
     'import.meta.env.VITE_API_BASE_URL': JSON.stringify(envApiUrl),
     'import.meta.env.VITE_WEB_PORTAL_URL': JSON.stringify(envWebUrl),
     'import.meta.env.VITE_ALLOWED_ORIGINS': JSON.stringify(envAllowedOrigins),
@@ -182,12 +193,7 @@ async function buildExtension() {
         return { ...cs, matches: Array.from(merged) };
       }
       if (scripts.includes('content-main.js')) {
-        // Only overwrite non-LeetCode MAIN world scripts from VITE_PLATFORM_PATTERNS
-        const existingMatches = Array.isArray(cs.matches) ? cs.matches : [];
-        const isLeetcodeEntry = existingMatches.some((m) => m.includes('leetcode.com'));
-        if (!isLeetcodeEntry) {
-          return { ...cs, matches: platformPatterns };
-        }
+        return { ...cs, matches: platformPatterns };
       }
       return cs;
     });

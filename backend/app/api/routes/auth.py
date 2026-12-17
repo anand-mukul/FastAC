@@ -5,18 +5,20 @@ Provides registration, Argon2id login, token refresh rotation, email verificatio
 
 from datetime import timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.security import (
+    enforce_scoped_rate_limit,
     hash_password,
     verify_password,
     hash_token,
     generate_secure_token,
     normalize_email,
+    resolve_rate_limit_client_id,
     validate_password_strength,
 )
 from app.db.base import utc_now
@@ -50,9 +52,42 @@ from app.services.entitlement_service import get_current_user_and_session, get_c
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
+def _set_web_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+    is_prod = (settings.ENVIRONMENT or "").lower().strip() == "production"
+    response.set_cookie(
+        key="fastac_access_token",
+        value=access_token,
+        httponly=True,
+        secure=is_prod,
+        samesite="lax",
+        path="/api",
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+    response.set_cookie(
+        key="fastac_refresh_token",
+        value=refresh_token,
+        httponly=True,
+        secure=is_prod,
+        samesite="lax",
+        path="/api/auth",
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+    )
+
+
+def _clear_web_auth_cookies(response: Response) -> None:
+    is_prod = (settings.ENVIRONMENT or "").lower().strip() == "production"
+    response.delete_cookie(key="fastac_access_token", path="/api", secure=is_prod, samesite="lax")
+    response.delete_cookie(key="fastac_refresh_token", path="/api/auth", secure=is_prod, samesite="lax")
+
+
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def register_user(payload: UserRegisterRequest, db: AsyncSession = Depends(get_db)):
+async def register_user(
+    payload: UserRegisterRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """Registers a new user account with Argon2id password hashing and sends verification token."""
+    await enforce_scoped_rate_limit("auth_register_ip", resolve_rate_limit_client_id(request), limit=5, window_seconds=60)
     from app.services.platform_settings import get_platform_settings
 
     plat_cfg = await get_platform_settings(db)
@@ -112,6 +147,7 @@ async def register_user(payload: UserRegisterRequest, db: AsyncSession = Depends
 async def login_user(
     payload: UserLoginRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     x_forwarded_for: Optional[str] = Header(default=None),
 ):
@@ -120,6 +156,10 @@ async def login_user(
     and returns JWT access token + rotating refresh token.
     """
     email = normalize_email(payload.email)
+    client_ip = resolve_rate_limit_client_id(request)
+    email_bucket = hash_token(email)[:16]
+    await enforce_scoped_rate_limit("auth_login_ip", client_ip, limit=10, window_seconds=60)
+    await enforce_scoped_rate_limit("auth_login_email", email_bucket, limit=5, window_seconds=60, apply_test_multiplier=False)
 
     query = select(User).where(User.email == email)
     result = await db.execute(query)
@@ -148,10 +188,9 @@ async def login_user(
         browser_version=payload.browser_version,
         extension_version=payload.extension_version or "1.0.0",
     )
-    await DeviceService.register_device(db, user, dev_request)
+    await DeviceService.register_device(db, user, dev_request, commit=False)
 
-    # Derive privacy-conscious IP hash
-    client_ip = x_forwarded_for.split(",")[0].strip() if x_forwarded_for else request.client.host if request.client else "unknown"
+    # Derive privacy-conscious IP hash from trusted proxy / socket peer
     ip_hash = hash_token(client_ip)[:16]
     user_agent = request.headers.get("user-agent", "")
 
@@ -162,10 +201,14 @@ async def login_user(
         device_id=device_id,
         ip_hash=ip_hash,
         user_agent=user_agent,
+        commit=False,
     )
 
     user.last_login_at = utc_now()
     await db.commit()
+
+    if device_id == "web_portal":
+        _set_web_auth_cookies(response, access_token, raw_refresh_token)
 
     return TokenResponse(
         access_token=access_token,
@@ -180,6 +223,7 @@ async def login_user(
 async def login_with_google(
     payload: GoogleLoginRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     x_forwarded_for: Optional[str] = Header(default=None),
 ):
@@ -188,6 +232,7 @@ async def login_with_google(
     registers device (Layer 1), starts session (Layer 2), and returns JWT access + refresh tokens.
     """
     token_str = payload.id_token.strip()
+    await enforce_scoped_rate_limit("auth_google_ip", resolve_rate_limit_client_id(request), limit=10, window_seconds=60)
     google_client_id = settings.GOOGLE_CLIENT_ID
 
     try:
@@ -293,16 +338,10 @@ async def login_with_google(
         browser_version=payload.browser_version,
         extension_version=payload.extension_version or "1.0.0",
     )
-    await DeviceService.register_device(db, user, dev_request)
+    await DeviceService.register_device(db, user, dev_request, commit=False)
 
-    # Derive privacy-conscious IP hash
-    client_ip = (
-        x_forwarded_for.split(",")[0].strip()
-        if x_forwarded_for
-        else request.client.host
-        if request.client
-        else "unknown"
-    )
+    # Derive privacy-conscious IP hash from trusted proxy / socket peer
+    client_ip = resolve_rate_limit_client_id(request)
     ip_hash = hash_token(client_ip)[:16]
     user_agent = request.headers.get("user-agent", "")
 
@@ -313,10 +352,14 @@ async def login_with_google(
         device_id=device_id,
         ip_hash=ip_hash,
         user_agent=user_agent,
+        commit=False,
     )
 
     user.last_login_at = utc_now()
     await db.commit()
+
+    if device_id == "web_portal":
+        _set_web_auth_cookies(response, access_token, raw_refresh_token)
 
     return TokenResponse(
         access_token=access_token,
@@ -331,6 +374,7 @@ async def login_with_google(
 async def refresh_access_token(
     payload: RefreshTokenRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     x_forwarded_for: Optional[str] = Header(default=None),
 ):
@@ -338,15 +382,28 @@ async def refresh_access_token(
     Rotates refresh token and issues new access token.
     Detects refresh token reuse and immediately invalidates compromised sessions.
     """
-    client_ip = x_forwarded_for.split(",")[0].strip() if x_forwarded_for else request.client.host if request.client else "unknown"
+    client_ip = resolve_rate_limit_client_id(request)
+    await enforce_scoped_rate_limit("auth_refresh_ip", client_ip, limit=20, window_seconds=60)
     ip_hash = hash_token(client_ip)[:16]
 
+    raw_refresh = (payload.refresh_token or request.cookies.get("fastac_refresh_token") or "").strip()
+    if not raw_refresh:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    eff_device = payload.device_id or request.headers.get("x-device-id")
     new_access_token, new_refresh_token, user = await SessionService.rotate_refresh_token(
         db=db,
-        old_raw_refresh_token=payload.refresh_token,
-        device_id=payload.device_id,
+        old_raw_refresh_token=raw_refresh,
+        device_id=eff_device,
         ip_hash=ip_hash,
     )
+
+    if eff_device == "web_portal" or request.cookies.get("fastac_refresh_token"):
+        _set_web_auth_cookies(response, new_access_token, new_refresh_token)
 
     return TokenResponse(
         access_token=new_access_token,
@@ -359,29 +416,38 @@ async def refresh_access_token(
 
 @router.post("/logout", status_code=status.HTTP_200_OK)
 async def logout_current_session(
+    response: Response,
     user_and_session=Depends(get_current_user_and_session),
     db: AsyncSession = Depends(get_db),
 ):
     """Logs out from the current device session by revoking its session token."""
     user, session = user_and_session
     await SessionService.terminate_session(db, user.id, session.id)
+    _clear_web_auth_cookies(response)
     return {"success": True, "message": "Logged out successfully from current device."}
 
 
 @router.post("/logout-all", status_code=status.HTTP_200_OK)
 async def logout_all_sessions(
+    response: Response,
     user_and_session=Depends(get_current_user_and_session),
     db: AsyncSession = Depends(get_db),
 ):
     """Terminates all active sessions across all devices for the authenticated user."""
     user, _ = user_and_session
     count = await SessionService.terminate_all_sessions(db, user.id)
+    _clear_web_auth_cookies(response)
     return {"success": True, "message": f"Terminated {count} active session(s)."}
 
 
 @router.post("/verify-email", status_code=status.HTTP_200_OK)
-async def verify_email_token(payload: VerifyEmailRequest, db: AsyncSession = Depends(get_db)):
+async def verify_email_token(
+    payload: VerifyEmailRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """Verifies user email using single-use verification token."""
+    await enforce_scoped_rate_limit("auth_verify_ip", resolve_rate_limit_client_id(request), limit=10, window_seconds=60)
     now = utc_now()
     token_hash = hash_token(payload.token.strip())
 
@@ -404,13 +470,20 @@ async def verify_email_token(payload: VerifyEmailRequest, db: AsyncSession = Dep
     user.verification_token_hash = None
     user.verification_expires_at = None
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(user.id)
 
     return {"success": True, "message": "Email verified successfully."}
 
 
 @router.get("/verify-email")
-async def verify_email_via_link(token: str = Query(..., description="Email verification token"), db: AsyncSession = Depends(get_db)):
+async def verify_email_via_link(
+    request: Request,
+    token: str = Query(..., description="Email verification token"),
+    db: AsyncSession = Depends(get_db),
+):
     """Allows 1-click verification directly from email link by redirecting to frontend."""
+    await enforce_scoped_rate_limit("auth_verify_link_ip", resolve_rate_limit_client_id(request), limit=10, window_seconds=60)
     now = utc_now()
     token_hash = hash_token(token.strip())
 
@@ -433,6 +506,8 @@ async def verify_email_via_link(token: str = Query(..., description="Email verif
     user.verification_token_hash = None
     user.verification_expires_at = None
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(user.id)
 
     return RedirectResponse(
         url=f"{settings.FRONTEND_URL}/dashboard?verified=true",
@@ -443,9 +518,15 @@ async def verify_email_via_link(token: str = Query(..., description="Email verif
 
 
 @router.post("/resend-verification", status_code=status.HTTP_200_OK)
-async def resend_verification_email(payload: ResendVerificationRequest, db: AsyncSession = Depends(get_db)):
+async def resend_verification_email(
+    payload: ResendVerificationRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """Generates a new verification token and dispatches email notification."""
     email = normalize_email(payload.email)
+    await enforce_scoped_rate_limit("auth_resend_ip", resolve_rate_limit_client_id(request), limit=5, window_seconds=60)
+    await enforce_scoped_rate_limit("auth_resend_email", hash_token(email)[:16], limit=3, window_seconds=900, apply_test_multiplier=False)
     query = select(User).where(User.email == email)
     result = await db.execute(query)
     user = result.scalars().first()
@@ -462,9 +543,15 @@ async def resend_verification_email(payload: ResendVerificationRequest, db: Asyn
 
 
 @router.post("/forgot-password", status_code=status.HTTP_200_OK)
-async def forgot_password_request(payload: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+async def forgot_password_request(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """Initiates single-use password reset flow without revealing account existence."""
     email = normalize_email(payload.email)
+    await enforce_scoped_rate_limit("auth_forgot_ip", resolve_rate_limit_client_id(request), limit=5, window_seconds=60)
+    await enforce_scoped_rate_limit("auth_forgot_email", hash_token(email)[:16], limit=3, window_seconds=900, apply_test_multiplier=False)
     query = select(User).where(User.email == email)
     result = await db.execute(query)
     user = result.scalars().first()
@@ -480,8 +567,13 @@ async def forgot_password_request(payload: ForgotPasswordRequest, db: AsyncSessi
 
 
 @router.post("/reset-password", status_code=status.HTTP_200_OK)
-async def reset_password_with_token(payload: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
+async def reset_password_with_token(
+    payload: ResetPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """Resets user password given a valid, non-expired reset token."""
+    await enforce_scoped_rate_limit("auth_reset_ip", resolve_rate_limit_client_id(request), limit=10, window_seconds=60)
     now = utc_now()
     token_hash = hash_token(payload.token.strip())
 
@@ -525,10 +617,15 @@ async def update_my_profile(
     db: AsyncSession = Depends(get_db),
 ):
     """Updates user display profile name."""
-    user.display_name = payload.display_name.strip()
+    db_user = (await db.execute(select(User).where(User.id == user.id))).scalars().first()
+    if not db_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    db_user.display_name = payload.display_name.strip()
     await db.commit()
-    await db.refresh(user)
-    return user
+    await db.refresh(db_user)
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(db_user.id)
+    return db_user
 
 
 @router.post("/change-password", status_code=status.HTTP_200_OK)
@@ -538,7 +635,8 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
 ):
     """Securely updates password when authenticated, requiring current password verification."""
-    if not user.password_hash or not verify_password(payload.current_password, user.password_hash):
+    db_user = (await db.execute(select(User).where(User.id == user.id))).scalars().first()
+    if not db_user or not db_user.password_hash or not verify_password(payload.current_password, db_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect.",
@@ -548,9 +646,11 @@ async def change_password(
     if not valid_pwd:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
 
-    user.password_hash = hash_password(payload.new_password)
-    await SessionService.terminate_all_sessions(db, user.id)
+    db_user.password_hash = hash_password(payload.new_password)
+    await SessionService.terminate_all_sessions(db, db_user.id)
     await db.commit()
+    from app.services.auth_cache import AuthCache
+    await AuthCache.invalidate_user(db_user.id)
     return {"success": True, "message": "Password changed successfully. Active sessions revoked."}
 
 
@@ -570,6 +670,7 @@ async def create_auth_handoff(
 async def exchange_auth_handoff(
     payload: HandoffExchangeRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     x_forwarded_for: Optional[str] = Header(default=None),
 ):
@@ -577,6 +678,8 @@ async def exchange_auth_handoff(
     Exchanges a single-use handoff code for web portal access and refresh tokens.
     Enforces replay protection and immediately consumes the code.
     """
+    client_ip = resolve_rate_limit_client_id(request)
+    await enforce_scoped_rate_limit("auth_handoff_exchange_ip", client_ip, limit=10, window_seconds=60)
     user_id = await HandoffService.consume_handoff_code(payload.handoff_code)
 
     query = select(User).where(User.id == user_id)
@@ -590,13 +693,6 @@ async def exchange_auth_handoff(
         )
 
     # Derive privacy-conscious IP hash
-    client_ip = (
-        x_forwarded_for.split(",")[0].strip()
-        if x_forwarded_for
-        else request.client.host
-        if request.client
-        else "unknown"
-    )
     ip_hash = hash_token(client_ip)[:16]
     user_agent = request.headers.get("user-agent", "")
 
@@ -611,6 +707,8 @@ async def exchange_auth_handoff(
 
     user.last_login_at = utc_now()
     await db.commit()
+
+    _set_web_auth_cookies(response, access_token, raw_refresh_token)
 
     return TokenResponse(
         access_token=access_token,

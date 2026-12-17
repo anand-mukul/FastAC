@@ -3,9 +3,11 @@ FastAC — Phase 8 Admin Schemas
 Contracts for user administration, role assignment, subscription inspection, payments, refunds, revenue, and audit logs.
 """
 
+import re
+import urllib.parse
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class AdminUserSummaryDTO(BaseModel):
@@ -28,7 +30,7 @@ class AdminUserSuspendRequest(BaseModel):
 
 
 class AdminUserRoleUpdateRequest(BaseModel):
-    role: str = Field(..., pattern=r"^(user|admin|USER|ADMIN)$")
+    role: str = Field(..., pattern=r"^(user|admin|support_agent|finance_ops|auditor|USER|ADMIN|SUPPORT_AGENT|FINANCE_OPS|AUDITOR)$")
     reason: str = Field(..., min_length=3, max_length=500)
 
 
@@ -226,4 +228,120 @@ class AdminFeatureFlagUpdateRequest(BaseModel):
     rollout_percentage: Optional[int] = Field(None, ge=0, le=100)
     target_audience: Optional[str] = None
     description: Optional[str] = None
+
+
+class AdminPlanUpdateRequest(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=50)
+    description: Optional[str] = Field(None, min_length=2, max_length=255)
+    price: Optional[int] = Field(None, ge=0, le=10_000_000)
+    device_limit: Optional[int] = Field(None, ge=1, le=50)
+    concurrent_session_limit: Optional[int] = Field(None, ge=1, le=50)
+    ai_usage_limit: Optional[int] = Field(None, ge=1, le=100_000)
+    feature_entitlements: Optional[List[str]] = None
+    active: Optional[bool] = None
+
+
+_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+
+class AdminExtensionConfigDTO(BaseModel):
+    is_enabled: bool = True
+    latest_version: str
+    minimum_supported_version: str
+    download_url: Optional[str] = None
+    release_notes: str
+    announcement: Optional[str] = None
+    model_remaps: Dict[str, str] = Field(default_factory=dict)
+    dom_selectors: Dict[str, Dict[str, List[str]]] = Field(default_factory=dict)
+    default_selectors: Dict[str, Dict[str, List[str]]] = Field(default_factory=dict)
+    default_model_remaps: Dict[str, str] = Field(default_factory=dict)
+    updated_at: datetime
+
+
+class AdminExtensionConfigUpdateRequest(BaseModel):
+    is_enabled: bool = True
+    latest_version: str = Field(..., min_length=5, max_length=32)
+    minimum_supported_version: str = Field(..., min_length=5, max_length=32)
+    download_url: Optional[str] = Field(None, max_length=500)
+    release_notes: Optional[str] = Field(None, max_length=2000)
+    announcement: Optional[str] = Field(None, max_length=500)
+    model_remaps: Dict[str, str] = Field(default_factory=dict)
+    dom_selectors: Dict[str, Dict[str, List[str]]] = Field(default_factory=dict)
+
+    @field_validator("latest_version", "minimum_supported_version")
+    @classmethod
+    def _validate_semver(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        m = _SEMVER_RE.match(cleaned)
+        if not m:
+            raise ValueError("Version must strictly follow semantic versioning (MAJOR.MINOR.PATCH).")
+        return f"{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
+
+    @field_validator("download_url")
+    @classmethod
+    def _validate_download_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        parsed = urllib.parse.urlsplit(cleaned)
+        if parsed.scheme not in ("https", "http") or not parsed.netloc:
+            raise ValueError("download_url must be a valid HTTP/HTTPS URL.")
+        from app.core.config import settings
+        if (settings.ENVIRONMENT or "").lower().strip() == "production" and parsed.scheme != "https":
+            raise ValueError("download_url must use https:// in production.")
+        return cleaned
+
+    @field_validator("model_remaps")
+    @classmethod
+    def _validate_model_remaps(cls, v: Dict[str, str]) -> Dict[str, str]:
+        if len(v) > 100:
+            raise ValueError("At most 100 model_remaps entries are allowed.")
+        clean: Dict[str, str] = {}
+        for k, val in v.items():
+            ck = (k or "").strip()
+            cv = (val or "").strip()
+            if not ck or not cv or len(ck) > 120 or len(cv) > 120:
+                raise ValueError("Each model_remaps key and target must be 1..120 non-whitespace characters.")
+            clean[ck] = cv
+        return clean
+
+    @field_validator("dom_selectors")
+    @classmethod
+    def _validate_dom_selectors(cls, v: Dict[str, Dict[str, List[str]]]) -> Dict[str, Dict[str, List[str]]]:
+        if len(v) > 10:
+            raise ValueError("At most 10 platform entries are allowed in dom_selectors.")
+        clean: Dict[str, Dict[str, List[str]]] = {}
+        for platform, targets in v.items():
+            plat = (platform or "").strip().lower()
+            if not plat or len(plat) > 32 or not re.match(r"^[a-z0-9_-]+$", plat):
+                raise ValueError(f"Invalid platform key '{platform}' in dom_selectors.")
+            if len(targets) > 20:
+                raise ValueError(f"Too many selector targets for platform '{plat}'.")
+            clean_targets: Dict[str, List[str]] = {}
+            for tkey, sels in targets.items():
+                ct = (tkey or "").strip()
+                if not ct or len(ct) > 48 or not re.match(r"^[a-zA-Z0-9_-]+$", ct):
+                    raise ValueError(f"Invalid selector target '{tkey}'.")
+                if len(sels) > 25:
+                    raise ValueError(f"Too many CSS selectors for '{plat}.{ct}' (max 25).")
+                valid_list: List[str] = []
+                for sel in sels:
+                    cs = (sel or "").strip()
+                    if not cs or len(cs) > 200 or cs == "*" or "\n" in cs or "\r" in cs or "\x00" in cs:
+                        raise ValueError(f"Invalid CSS selector '{sel}' under '{plat}.{ct}'.")
+                    valid_list.append(cs)
+                if valid_list:
+                    clean_targets[ct] = valid_list
+            clean[plat] = clean_targets
+        return clean
+
+    @model_validator(mode="after")
+    def _validate_version_order(self) -> "AdminExtensionConfigUpdateRequest":
+        min_t = tuple(int(x) for x in self.minimum_supported_version.split("."))
+        lat_t = tuple(int(x) for x in self.latest_version.split("."))
+        if min_t > lat_t:
+            raise ValueError("minimum_supported_version cannot be higher than latest_version.")
+        return self
 

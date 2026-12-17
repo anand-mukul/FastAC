@@ -44,7 +44,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
         await handleTokenLogin();
       }
     } catch (err: any) {
-      const msg = err.data?.detail || err.message || 'Authentication failed. Please check credentials.';
+      const msg = err.data?.detail || err.message || 'Authentication failed. Check your credentials.';
       setLocalError(msg);
       onNotify?.(msg, true);
     } finally {
@@ -55,7 +55,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
   const handleTokenLogin = async () => {
     const clean = sessionTokenInput.trim();
     if (!clean) {
-      setLocalError('Please paste your session token from the web portal.');
+      setLocalError('Paste your session token from the web portal.');
       return;
     }
     setLocalError(null);
@@ -77,9 +77,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
       const text = await navigator.clipboard.readText();
       if (text && text.trim().length > 10) {
         setSessionTokenInput(text.trim());
+        onNotify?.('Token pasted from clipboard', false);
       }
     } catch {
-      // ignore
+      onNotify?.('Clipboard read blocked — paste manually with Ctrl+V', true);
     }
   };
 
@@ -92,9 +93,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
       try {
         const code = await AuthService.createHandoffCode();
         dest = `${webUrl}/dashboard?handoff_code=${encodeURIComponent(code)}`;
-      } catch {
-        // Fall back
-      }
+      } catch {}
     }
     if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
       chrome.tabs.create({ url: dest });
@@ -104,29 +103,41 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
   };
 
   return (
-    <div className="flex flex-col gap-3 py-2 text-slate-100">
-      {/* Quiet Header */}
-      <div className="flex flex-col items-center text-center gap-1.5 pt-2 pb-1">
-        <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center text-white">
+    <div className="fa-card p-4 flex flex-col gap-3.5 text-slate-100 animate-fade-in">
+      {/* Apple Squircle Hero */}
+      <div className="flex flex-col items-center text-center gap-2 pt-1">
+        <div
+          style={{
+            background: 'linear-gradient(145deg, var(--fa-accent) 0%, var(--fa-accent-hover) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 14px rgba(0,0,0,0.28)',
+          }}
+          className="w-10 h-10 rounded-[12px] flex items-center justify-center text-white"
+        >
           <Code2 className="w-5 h-5" />
         </div>
         <div>
-          <h2 className="text-sm font-semibold text-white">Sign in to FastAC</h2>
-          <p className="text-[11px] text-slate-400">Continue with your account to solve problems</p>
+          <h2 className="text-[14px] font-semibold text-slate-100 tracking-tight">
+            Sign in to FastAC
+          </h2>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            Sync your workspace, quotas, and AI models
+          </p>
         </div>
       </div>
 
-      {/* Segmented Tab Switcher */}
-      <div className="flex items-center p-0.5 bg-slate-900 rounded-lg border border-slate-800 text-xs">
+      {/* Apple Segmented Control */}
+      <div role="tablist" aria-label="Authentication method" className="fa-segment-track flex items-center text-[11px]">
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'signin'}
           onClick={() => {
             setTab('signin');
             setLocalError(null);
           }}
-          className={`flex-1 py-1.5 text-center font-medium rounded-md transition-colors ${
+          className={`fa-segment-pill flex-1 py-1.5 text-center font-medium cursor-pointer ${
             tab === 'signin'
-              ? 'bg-slate-800 text-white'
+              ? 'fa-segment-pill-active font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -134,27 +145,31 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'signup'}
           onClick={() => {
             setTab('signup');
             setLocalError(null);
           }}
-          className={`flex-1 py-1.5 text-center font-medium rounded-md transition-colors ${
+          className={`fa-segment-pill flex-1 py-1.5 text-center font-medium cursor-pointer ${
             tab === 'signup'
-              ? 'bg-slate-800 text-white'
+              ? 'fa-segment-pill-active font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Create account
+          Create
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'token'}
           onClick={() => {
             setTab('token');
             setLocalError(null);
           }}
-          className={`flex-1 py-1.5 text-center font-medium rounded-md transition-colors ${
+          className={`fa-segment-pill flex-1 py-1.5 text-center font-medium cursor-pointer ${
             tab === 'token'
-              ? 'bg-slate-800 text-white'
+              ? 'fa-segment-pill-active font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -162,19 +177,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
         </button>
       </div>
 
-      {/* Error Alert */}
       {localError && (
-        <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs leading-tight">
+        <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-[11.5px] leading-snug animate-fade-in">
           {localError}
         </div>
       )}
 
-      {/* Form Area */}
       {tab === 'token' ? (
         <div className="flex flex-col gap-2.5">
-          <div className="text-[11px] text-slate-400 leading-normal">
-            If you are already logged in to the web portal, copy your session token from your account page to link this extension.
-          </div>
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            Already signed in on the web portal? Paste your session handoff token below to link this browser.
+          </p>
 
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -182,10 +195,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
               <button
                 type="button"
                 onClick={handlePasteClipboard}
-                className="text-[10px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium"
+                className="text-[10.5px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium cursor-pointer"
               >
                 <ClipboardPaste className="w-3 h-3" />
-                <span>Paste clipboard</span>
+                <span>Paste</span>
               </button>
             </div>
             <textarea
@@ -194,7 +207,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
               placeholder="Paste session token..."
               value={sessionTokenInput}
               onChange={(e) => setSessionTokenInput(e.target.value)}
-              className="w-full p-2 bg-slate-900 border border-slate-800 rounded-lg font-mono text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors resize-none"
+              className="fa-input w-full p-2.5 font-mono text-[11px] resize-none"
             />
           </div>
 
@@ -202,7 +215,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
             type="button"
             disabled={loading || !sessionTokenInput.trim()}
             onClick={handleTokenLogin}
-            className="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            className="fa-btn-primary w-full py-2 px-3 disabled:opacity-45 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
           >
             {loading ? 'Linking...' : 'Link session'}
           </button>
@@ -213,14 +226,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
             <div>
               <label className="text-[11px] font-medium text-slate-300 block mb-1">Name</label>
               <div className="relative">
-                <User className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <User className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
                   placeholder="Full name"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                  className="fa-input w-full pl-9 pr-3 py-2 text-xs"
                 />
               </div>
             </div>
@@ -229,14 +242,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
           <div>
             <label className="text-[11px] font-medium text-slate-300 block mb-1">Email</label>
             <div className="relative">
-              <Mail className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="email"
                 required
                 placeholder="name@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                className="fa-input w-full pl-9 pr-3 py-2 text-xs"
               />
             </div>
           </div>
@@ -244,19 +257,20 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
           <div>
             <label className="text-[11px] font-medium text-slate-300 block mb-1">Password</label>
             <div className="relative">
-              <Lock className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type={showPassword ? 'text' : 'password'}
                 required
                 placeholder="Password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full pl-9 pr-8 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                className="fa-input w-full pl-9 pr-8 py-2 text-xs"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="text-slate-500 hover:text-slate-300 absolute right-2.5 top-1/2 -translate-y-1/2"
+                className="text-slate-400 hover:text-slate-200 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
                 {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               </button>
@@ -266,22 +280,21 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
           <button
             type="submit"
             disabled={loading}
-            className="w-full mt-1 py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            className="fa-btn-primary w-full mt-1 py-2 px-3 disabled:opacity-45 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            {loading ? 'Signing in...' : tab === 'signin' ? 'Sign in' : 'Create account'}
+            {loading ? 'Please wait...' : tab === 'signin' ? 'Sign in' : 'Create account'}
           </button>
         </form>
       )}
 
-      {/* Subtle Link to Web Portal */}
-      <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-        <span>Need to manage account?</span>
+      <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+        <span>Manage via web?</span>
         <button
           type="button"
           onClick={handleOpenWebDashboard}
           className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium cursor-pointer"
         >
-          <span>Open web dashboard</span>
+          <span>Open web portal</span>
           <ExternalLink className="w-3 h-3" />
         </button>
       </div>

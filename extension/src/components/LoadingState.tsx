@@ -1,14 +1,33 @@
 import React from 'react';
-import { Loader2 } from 'lucide-react';
 
 export const LoadingState: React.FC<{ message?: string }> = ({
-  message = 'Inspecting coding environment...',
+  message = 'Connecting to coding workspace...',
 }) => {
   return (
-    <div className="flex flex-col items-center justify-center p-8 gap-3 text-slate-400">
-      <Loader2 className="w-6 h-6 animate-spin text-indigo-400" />
-      <span className="text-xs font-medium text-slate-400">{message}</span>
+    <div className="flex flex-col gap-3 p-1 animate-fade-in">
+      {/* Skeleton Problem Card */}
+      <div className="fa-card p-3 flex items-center gap-2.5">
+        <div className="w-7 h-7 rounded-[9px] fa-shimmer shrink-0" />
+        <div className="flex-1 flex flex-col gap-1.5">
+          <div className="h-3 w-3/4 rounded-full fa-shimmer" />
+          <div className="h-2.5 w-1/2 rounded-full fa-shimmer" />
+        </div>
+      </div>
+
+      {/* Skeleton Tab Bar */}
+      <div className="fa-segment-track h-8 flex items-center gap-1">
+        <div className="flex-1 h-6 rounded-lg fa-shimmer" />
+        <div className="flex-1 h-6 rounded-lg opacity-40 fa-shimmer" />
+        <div className="flex-1 h-6 rounded-lg opacity-40 fa-shimmer" />
+      </div>
+
+      {/* Skeleton Main Card */}
+      <div className="fa-card p-4 flex flex-col items-center justify-center gap-2.5 min-h-[160px]">
+        <div className="w-8 h-8 rounded-full border-2 border-slate-700 border-t-indigo-400 animate-spin" />
+        <span className="text-[11.5px] font-medium text-slate-400 text-center max-w-[230px] leading-snug">
+          {message}
+        </span>
+      </div>
     </div>
   );
 };
-

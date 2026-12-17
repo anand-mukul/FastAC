@@ -8,6 +8,7 @@
     "activeTab",
     "sidePanel",
     "storage",
+    "clipboardRead",
     "clipboardWrite"
   ],
   "host_permissions": [
@@ -16,9 +17,7 @@
     "https://*.fastac.dev/*",
     "https://fastac.dev/*",
     "https://*.fastac.in/*",
-    "https://fastac.in/*",
-    "https://*.leetcode.com/*",
-    "https://leetcode.com/*"
+    "https://fastac.in/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
@@ -46,13 +45,6 @@
       "js": ["content-main.js"],
       "world": "MAIN",
       "run_at": "document_idle",
-      "all_frames": true
-    },
-    {
-      "matches": ["https://*.leetcode.com/*", "https://leetcode.com/*"],
-      "js": ["content-main.js"],
-      "world": "MAIN",
-      "run_at": "document_idle",
       "all_frames": false
     },
     {
@@ -62,13 +54,11 @@
         "https://*.fastac.dev/*",
         "https://fastac.dev/*",
         "https://*.fastac.in/*",
-        "https://fastac.in/*",
-        "https://*.leetcode.com/*",
-        "https://leetcode.com/*"
+        "https://fastac.in/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle",
-      "all_frames": true
+      "all_frames": false
     }
   ],
   "icons": {

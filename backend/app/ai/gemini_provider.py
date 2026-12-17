@@ -10,7 +10,7 @@ import re
 import time
 import httpx
 from pydantic import BaseModel
-from app.ai.provider import AIProvider
+from app.ai.provider import AIProvider, acquire_ai_http_client
 from app.ai.parsers.response_parser import parse_structured_response
 from app.core.config import settings
 from app.core.logging import logger
@@ -46,8 +46,10 @@ class GeminiProvider(AIProvider):
         self._model_name = model_name or settings.GEMINI_MODEL or "gemini-3.8-flash"
         self._fallback_models = [
             "gemini-3.8-flash",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-4-carbon",
             "gemini-3.5-flash-lite",
-            "gemini-4-argon",
         ]
         self._base_url = (
             base_url
@@ -136,10 +138,19 @@ class GeminiProvider(AIProvider):
         }
 
     def _build_thinking_config(self, candidate_model: str):
-        thinking_cls = getattr(types, "ThinkingConfig", None) if HAS_GENAI_SDK else None
+        thinking_cls = getattr(types, "ThinkingConfig", None) if HAS_GOOGLE_GENAI else None
         if not thinking_cls:
             return None
-        if "flash" in candidate_model.lower():
+        m_lower = (candidate_model or "").lower()
+        # Gemini 4 & Gemini 3 use thinking_level (mixing thinking_budget triggers 400).
+        if m_lower.startswith("gemini-4-") or m_lower.startswith("gemini-3"):
+            # Note: 'minimal' is invalid on Gemini 4 & gemini-3.8-flash; use 'low' for low-latency coding
+            level = "minimal" if ("flash-lite" in m_lower or "3.6-flash" in m_lower) else "low"
+            try:
+                return thinking_cls(thinking_level=level)
+            except TypeError:
+                return None
+        if "flash" in m_lower:
             return thinking_cls(thinking_budget=0)
         return None
 
@@ -150,6 +161,8 @@ class GeminiProvider(AIProvider):
                 getattr(usage_meta, "prompt_token_count", None),
                 getattr(usage_meta, "candidates_token_count", None),
                 getattr(usage_meta, "total_token_count", None),
+                cached_tokens=getattr(usage_meta, "cached_content_token_count", 0) or 0,
+                thinking_tokens=getattr(usage_meta, "thoughts_token_count", 0) or 0,
             )
 
     def _capture_rest_usage(self, data: Dict[str, Any]) -> None:
@@ -159,6 +172,8 @@ class GeminiProvider(AIProvider):
                 usage_meta.get("promptTokenCount"),
                 usage_meta.get("candidatesTokenCount"),
                 usage_meta.get("totalTokenCount"),
+                cached_tokens=usage_meta.get("cachedContentTokenCount") or 0,
+                thinking_tokens=usage_meta.get("thoughtsTokenCount") or 0,
             )
 
     async def generate_text(
@@ -209,7 +224,7 @@ class GeminiProvider(AIProvider):
             },
         }
 
-        async with httpx.AsyncClient(timeout=settings.AI_TIMEOUT_SECONDS) as client:
+        async with acquire_ai_http_client() as client:
             try:
                 response = await client.post(endpoint, json=payload, headers=self._get_rest_headers())
             except httpx.TimeoutException as exc:
@@ -332,9 +347,9 @@ class GeminiProvider(AIProvider):
             },
         }
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with acquire_ai_http_client() as client:
             try:
-                response = await client.post(endpoint, json=payload, headers=self._get_rest_headers())
+                response = await client.post(endpoint, json=payload, headers=self._get_rest_headers(), timeout=15.0)
             except httpx.TimeoutException as exc:
                 raise TimeoutError(f"Gemini API request timed out after {settings.AI_TIMEOUT_SECONDS}s.") from exc
             except httpx.RequestError as exc:

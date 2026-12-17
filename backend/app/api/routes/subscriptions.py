@@ -5,8 +5,10 @@ Exposes plan details, active subscription status, daily quota usage, and cancell
 
 import json
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import enforce_scoped_rate_limit, resolve_rate_limit_client_id
 
 from app.db.session import get_db
 from app.models.user import User
@@ -57,7 +59,7 @@ async def get_my_subscription(
     Returns the user's active plan, subscription validity, daily AI quota consumption,
     and granted feature entitlements.
     """
-    return await SubscriptionService.get_subscription_summary(db, user.id)
+    return await SubscriptionService.get_subscription_summary(db, user.id, user=user)
 
 
 @router.post("/cancel", response_model=SubscriptionResponse)
@@ -67,15 +69,22 @@ async def cancel_subscription_at_period_end(
 ):
     """Cancels the current paid subscription at the conclusion of the active billing period."""
     await SubscriptionService.cancel_subscription(db, user.id)
-    return await SubscriptionService.get_subscription_summary(db, user.id)
+    return await SubscriptionService.get_subscription_summary(db, user.id, user=user)
 
 
 @router.post("/validate-promo", response_model=ValidatePromoResponse)
 async def validate_promo_code(
     payload: ValidatePromoRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Validates coupon codes and calculates percentage and rupee discounts."""
+    await enforce_scoped_rate_limit(
+        "promo_validate_ip",
+        resolve_rate_limit_client_id(request),
+        limit=10,
+        window_seconds=60,
+    )
     plan = await SubscriptionService.get_plan_by_id(db, payload.plan_id)
     if not plan:
         raise HTTPException(status_code=400, detail=f"Plan '{payload.plan_id}' not found.")
@@ -99,6 +108,7 @@ async def validate_promo_code(
 @router.post("/redeem-promo", response_model=RedeemPromoResponse)
 async def redeem_promo_code(
     payload: RedeemPromoRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -106,6 +116,19 @@ async def redeem_promo_code(
     Redeems 100% free promotional passes (e.g. CAMPUS100, FREEPASS, AMBASSADOR).
     Bypasses Razorpay checkout completely and directly activates the subscription.
     """
+    await enforce_scoped_rate_limit(
+        "promo_redeem_ip",
+        resolve_rate_limit_client_id(request),
+        limit=10,
+        window_seconds=60,
+    )
+    await enforce_scoped_rate_limit(
+        "promo_redeem_user",
+        user.id,
+        limit=5,
+        window_seconds=60,
+        apply_test_multiplier=False,
+    )
     plan_id = payload.plan_id or "PLAN_AUTOPILOT_PASS"
     res = await PromoService.redeem_promo(db, user, payload.code, plan_id)
     return RedeemPromoResponse(

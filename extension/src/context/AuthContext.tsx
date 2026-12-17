@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   UserProfile,
   SubscriptionSummary,
@@ -7,6 +7,7 @@ import {
   SubscriptionPlan,
 } from '../types/auth';
 import { AuthService } from '../services/auth-service';
+import { ReliabilityEngine } from '../services/reliability-engine';
 
 export interface AuthContextType {
   user: UserProfile | null;
@@ -90,6 +91,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [plans, setPlans] = useState<SubscriptionPlan[]>(CANONICAL_FALLBACK_PLANS);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const selfAuthWriteUntilRef = useRef<number>(0);
+  const lastAppliedTokenRef = useRef<string | null>(null);
 
   const clearError = () => setError(null);
 
@@ -127,7 +130,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const profile = await AuthService.getProfile();
       setUser(profile);
+      ReliabilityEngine.updateSystemStatus(true, ReliabilityEngine.getMetrics().activeProvider);
+      lastAppliedTokenRef.current = AuthService.getCachedAccessToken();
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        selfAuthWriteUntilRef.current = Date.now() + 1500;
         chrome.storage.local.set({ fastac_user_v1: profile });
       }
       await Promise.all([refreshSubscription(), refreshDevices(), refreshSessions()]);
@@ -142,13 +148,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []); // Empty deps — refreshSubscription/refreshDevices/refreshSessions all have [] deps
 
   useEffect(() => {
+    let active = true;
     // Initial silent hydration from local cache
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(
-        ['fastac_user_v1', 'fastac_subscription_v1'],
+        ['fastac_user_v1', 'fastac_subscription_v1', 'fastac_auth_tokens_v1'],
         (st) => {
+          if (!active) return;
           const cachedUser = st?.fastac_user_v1;
           const cachedSub = st?.fastac_subscription_v1;
+          const cachedTok = st?.fastac_auth_tokens_v1?.access_token ?? null;
+          if (cachedTok) lastAppliedTokenRef.current = cachedTok;
           if (cachedUser) setUser(cachedUser);
           if (cachedSub) setSubscription(cachedSub);
         }
@@ -157,39 +167,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshAuth();
     AuthService.getPlans()
       .then((p) => {
-        if (Array.isArray(p) && p.length > 0) {
+        if (active && Array.isArray(p) && p.length > 0) {
           setPlans(p);
         }
       })
       .catch(() => {});
 
-    // Reactive listener for storage updates (e.g. login sync from web frontend)
+    // Reactive listener for cross-context storage updates (ignores self-originated writes)
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
       const handleStorageChange = (changes: { [key: string]: chrome.storage.StorageChange }, areaName: string) => {
-        if (
-          areaName === 'local' &&
-          (changes.fastac_auth_tokens_v1 ||
-            changes.fastac_user_v1)
-        ) {
-          refreshAuth();
+        if (areaName !== 'local') return;
+        if (!changes.fastac_auth_tokens_v1 && !changes.fastac_user_v1) return;
+
+        if (Date.now() < selfAuthWriteUntilRef.current) {
+          return;
         }
+        const nextToken = changes.fastac_auth_tokens_v1?.newValue?.access_token ?? null;
+        if (changes.fastac_auth_tokens_v1 && nextToken === lastAppliedTokenRef.current && !changes.fastac_user_v1) {
+          return;
+        }
+        refreshAuth();
       };
       chrome.storage.onChanged.addListener(handleStorageChange);
       return () => {
+        active = false;
         chrome.storage.onChanged.removeListener(handleStorageChange);
       };
     }
+    return () => {
+      active = false;
+    };
   }, []); // Empty deps — refreshAuth is stable ([] deps)
 
   const login = async (email: string, pwd: string) => {
     setIsLoading(true);
     setError(null);
+    selfAuthWriteUntilRef.current = Date.now() + 3000;
     try {
       const tokens = await AuthService.login(email, pwd);
+      lastAppliedTokenRef.current = tokens.access_token;
+      selfAuthWriteUntilRef.current = Date.now() + 1500;
       setUser(tokens.user);
-      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ fastac_user_v1: tokens.user });
-      }
       await Promise.all([refreshSubscription(), refreshDevices(), refreshSessions()]);
     } catch (err: any) {
       const msg = err.data?.detail || err.message || 'Login failed';
@@ -203,12 +221,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginWithToken = async (token: string) => {
     setIsLoading(true);
     setError(null);
+    selfAuthWriteUntilRef.current = Date.now() + 3000;
     try {
       const profile = await AuthService.loginWithToken(token);
+      lastAppliedTokenRef.current = AuthService.getCachedAccessToken();
+      selfAuthWriteUntilRef.current = Date.now() + 1500;
       setUser(profile);
-      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ fastac_user_v1: profile });
-      }
       await Promise.all([refreshSubscription(), refreshDevices(), refreshSessions()]);
     } catch (err: any) {
       const msg = err.data?.detail || err.message || 'Invalid session token';
@@ -236,6 +254,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     setIsLoading(true);
+    selfAuthWriteUntilRef.current = Date.now() + 2000;
+    lastAppliedTokenRef.current = null;
     try {
       await AuthService.logout();
     } finally {
@@ -249,6 +269,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logoutAll = async () => {
     setIsLoading(true);
+    selfAuthWriteUntilRef.current = Date.now() + 2000;
+    lastAppliedTokenRef.current = null;
     try {
       await AuthService.logoutAll();
     } finally {

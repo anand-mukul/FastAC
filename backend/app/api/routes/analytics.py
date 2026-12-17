@@ -80,6 +80,7 @@ async def update_analytics_preference(
         pref.updated_at = utc_now()
 
     await db.commit()
+    await EventCollector.invalidate_opt_out_cache(user.id)
     return AnalyticsPreferenceDTO(opt_out=pref.opt_out)
 
 
