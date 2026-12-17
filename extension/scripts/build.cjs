@@ -27,7 +27,7 @@ async function buildExtension() {
   }
 
   // Domain & Environment configuration from .env
-  const defaultApiUrl = isProd ? 'https://api.fastac.dev' : 'http://localhost:8000';
+  const defaultApiUrl = isProd ? 'https://fastac.onrender.com' : 'http://localhost:8000';
   const defaultWebUrl = isProd ? 'https://fastac.dev' : 'http://localhost:3000';
   const envApiUrl = process.env.VITE_API_BASE_URL || defaultApiUrl;
   const envWebUrl = process.env.VITE_WEB_PORTAL_URL || defaultWebUrl;

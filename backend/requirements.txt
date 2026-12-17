@@ -33,4 +33,5 @@ python-multipart>=0.0.18
 # Universal SQL & Multi-Language AST Verification Harness
 sqlglot>=25.0.0
 tree-sitter>=0.23.0
-tree-sitter-language-pack>=1.0.0
+# Pin <2.1.0 so Linux deploys use prebuilt manylinux_2_34 wheels (2.1+ requires manylinux_2_38 / Cargo build)
+tree-sitter-language-pack>=1.0.0,<2.1.0

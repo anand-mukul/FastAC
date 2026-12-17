@@ -45,6 +45,7 @@ function getTrustedApiOrigins(): Set<string> {
   });
 
   if (isProdBuild) {
+    origins.add('https://fastac.onrender.com');
     origins.add('https://api.fastac.dev');
     origins.add('https://api.fastac.in');
     origins.add('https://fastac.dev');
@@ -52,6 +53,7 @@ function getTrustedApiOrigins(): Set<string> {
   } else if (origins.size === 0) {
     origins.add('http://localhost:8000');
     origins.add('http://127.0.0.1:8000');
+    origins.add('https://fastac.onrender.com');
     origins.add('https://api.fastac.dev');
     origins.add('https://api.fastac.in');
     origins.add('https://fastac.dev');
@@ -305,7 +307,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'REFRESH_AUTH_TOKENS') {
-    const fallbackApi = (import.meta as any).env?.PROD ? 'https://api.fastac.dev' : 'http://localhost:8000';
+    const fallbackApi = (import.meta as any).env?.PROD ? 'https://fastac.onrender.com' : 'http://localhost:8000';
     const defaultApiUrl = (import.meta as any).env?.VITE_API_BASE_URL || fallbackApi;
     const rawBaseUrl = message.baseUrl || defaultApiUrl;
     refreshAuthTokensSingleFlight(rawBaseUrl)
@@ -344,7 +346,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // Handle: Secure API Forwarding with strict 65-second timeout
   if (message.type === 'SOLVE_PROBLEM_AUTO' || message.type === 'SECURE_FORWARD_API') {
-    const fallbackApi = (import.meta as any).env?.PROD ? 'https://api.fastac.dev' : 'http://localhost:8000';
+    const fallbackApi = (import.meta as any).env?.PROD ? 'https://fastac.onrender.com' : 'http://localhost:8000';
     const defaultApiUrl = (import.meta as any).env?.VITE_API_BASE_URL || fallbackApi;
     const rawBaseUrl = message.baseUrl || defaultApiUrl;
     if (!isOriginAllowed(rawBaseUrl)) {

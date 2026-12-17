@@ -99,7 +99,7 @@ export function getDefaultApiBaseUrl(): string {
   const isProd = typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.PROD);
   const raw =
     (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL) ||
-    (isProd ? 'https://api.fastac.dev' : 'http://localhost:8000');
+    (isProd ? 'https://fastac.onrender.com' : 'http://localhost:8000');
   return String(raw).replace(/\/$/, '');
 }
 
