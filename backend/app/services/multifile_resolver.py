@@ -50,8 +50,8 @@ def extract_file_symbols_and_imports(files: Dict[str, str]) -> Tuple[Dict[str, S
         ext = base.split(".")[-1].lower() if "." in base else ""
 
         # Find classes, interfaces, types declared inside the file
-        if ext in ("java", "kt", "scala"):
-            class_matches = re.findall(r"\b(?:public\s+)?(?:class|interface|enum|record)\s+([A-Za-z0-9_]+)\b", code)
+        if ext in ("java", "kt", "scala", "cs"):
+            class_matches = re.findall(r"\b(?:public\s+|internal\s+|partial\s+|abstract\s+|static\s+|sealed\s+)*(?:class|interface|enum|record|struct)\s+([A-Za-z0-9_]+)\b", code)
             for cm in class_matches:
                 declared[fname].add(cm)
         elif ext in ("ts", "tsx", "js", "jsx"):
@@ -169,6 +169,8 @@ def extract_typed_contracts(code: str, filename: str, language: str) -> str:
         base = filename.split(".")[-1].lower() if "." in filename else ""
         if base in ("java", "kt"):
             lang = "java"
+        elif base == "cs":
+            lang = "csharp"
         elif base in ("ts", "tsx"):
             lang = "typescript"
         elif base in ("js", "jsx"):
@@ -180,6 +182,8 @@ def extract_typed_contracts(code: str, filename: str, language: str) -> str:
 
     if lang == "java":
         return _extract_java_contract(code)
+    elif lang in ("csharp", "cs"):
+        return _extract_csharp_contract(code)
     elif lang in ("typescript", "javascript"):
         return _extract_typescript_contract(code)
     elif lang == "python":
@@ -332,5 +336,82 @@ def _extract_python_contract(code: str) -> str:
                 attr_type = field_match.group(2).strip()
                 output_lines.append(f"{attr_name}: {attr_type}")
 
+    result = "\n".join(output_lines).strip()
+    return result if len(result) > 40 else code[:1500]
+
+
+def _extract_csharp_contract(code: str) -> str:
+    """Extracts C# usings, namespace, attributes, class/interface headers, properties, and method signatures."""
+    lines = code.splitlines()
+    output_lines: List[str] = []
+    in_type = False
+    brace_depth = 0
+    in_namespace_block = False
+
+    type_pattern = re.compile(
+        r"^\s*(?:\[[^\]]+\]\s*)*(?:public|internal|protected|private)?\s*(?:abstract|sealed|static|partial)?\s*(?:class|interface|record|enum|struct)\s+([A-Za-z0-9_]+)"
+    )
+    prop_pattern = re.compile(r"^\s*(?:\[[^\]]+\]\s*)*(?:public|internal)\s+[^;{]+\{\s*(?:get|set|init)[^}]*\}\s*$")
+    method_pattern = re.compile(
+        r"^\s*(?:public|internal|protected|Task|async|[A-Za-z0-9_<>\[\]\?,]+)\s+([A-Za-z0-9_<>\[\]\?,\s]+)\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)"
+    )
+    pending_attrs: List[str] = []
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        if stripped.startswith("["):
+            pending_attrs.append(line)
+            continue
+        if not in_type and stripped.startswith("using ") and stripped.endswith(";"):
+            output_lines.append(line)
+            continue
+        if not in_type and stripped.startswith("namespace "):
+            output_lines.append(line.rstrip())
+            if "{" in stripped:
+                in_namespace_block = True
+            continue
+        if not in_type and type_pattern.search(line):
+            output_lines.extend(pending_attrs)
+            pending_attrs = []
+            output_lines.append(line.rstrip())
+            in_type = True
+            brace_depth += line.count("{") - line.count("}")
+            if "{" in line and brace_depth <= 0:
+                if in_namespace_block:
+                    output_lines.append("}")
+                in_type = False
+                break
+            continue
+        if in_type:
+            if brace_depth == 0 and stripped == "{":
+                output_lines.append(line.rstrip())
+                brace_depth += 1
+                continue
+            if brace_depth <= 1:
+                if prop_pattern.search(line):
+                    output_lines.extend(pending_attrs)
+                    pending_attrs = []
+                    output_lines.append(line.rstrip())
+                    continue
+                sig_m = method_pattern.search(line)
+                if sig_m and not stripped.startswith(("if ", "for ", "while ", "switch ", "return ", "var ")):
+                    output_lines.extend(pending_attrs)
+                    pending_attrs = []
+                    sig_head = line.split("{")[0].rstrip().rstrip(";")
+                    output_lines.append(f"{sig_head};")
+                    brace_depth += line.count("{") - line.count("}")
+                    continue
+            pending_attrs = []
+            brace_depth += line.count("{") - line.count("}")
+            if brace_depth <= 0:
+                output_lines.append("}")
+                if in_namespace_block:
+                    output_lines.append("}")
+                break
+
+    if in_type and (not output_lines or output_lines[-1] != "}"):
+        output_lines.append("}")
     result = "\n".join(output_lines).strip()
     return result if len(result) > 40 else code[:1500]

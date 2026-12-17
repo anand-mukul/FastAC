@@ -19,6 +19,7 @@ import {
   Eye,
   Maximize2,
   Minimize2,
+  Trash2,
 } from 'lucide-react';
 import { ClipboardManager } from '../clipboard/clipboard-manager';
 import { ExtensionMessagingService } from '../services/extension-messaging';
@@ -49,6 +50,7 @@ interface SolutionPreviewProps {
   error?: string | null;
   emptyMessage?: string;
   onCodeChange?: (nextCode: string) => void;
+  onClear?: () => void;
   onRetry?: () => void;
   onStop?: () => void;
   onOpenSettings?: () => void;
@@ -73,6 +75,7 @@ export const SolutionPreview: React.FC<SolutionPreviewProps> = ({
   error = null,
   emptyMessage = 'Click "Generate solution" above to write optimal code.',
   onCodeChange,
+  onClear,
   onRetry,
   onStop,
   onOpenSettings,
@@ -450,6 +453,18 @@ export const SolutionPreview: React.FC<SolutionPreviewProps> = ({
                 >
                   {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                 </button>
+
+                {onClear && (
+                  <button
+                    type="button"
+                    onClick={onClear}
+                    className="p-1 rounded-md text-[10.5px] transition-colors cursor-pointer border border-transparent text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                    title="Clear saved solution preview"
+                    aria-label="Clear saved solution preview"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 

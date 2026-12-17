@@ -460,6 +460,7 @@ export class PageDetector {
       [/\.tsx\b|\.ts\b/, 'TypeScript'],
       [/\.jsx\b|\.js\b|\.mjs\b|\.cjs\b/, 'JavaScript'],
       [/\.java\b/, 'Java'],
+      [/\.cs\b|\.csproj\b/, 'C#'],
       [/\.py\b/, 'Python3'],
       [/\.cpp\b|\.cc\b|\.cxx\b|\.hpp\b/, 'C++'],
       [/\.c\b/, 'C'],
@@ -481,6 +482,7 @@ export class PageDetector {
       if (statusModeText.includes('typescript')) { language = 'TypeScript'; languageDetected = true; }
       else if (statusModeText.includes('javascript')) { language = 'JavaScript'; languageDetected = true; }
       else if (statusModeText.includes('java')) { language = 'Java'; languageDetected = true; }
+      else if (statusModeText === 'c#' || statusModeText.includes('csharp') || statusModeText.includes('c#')) { language = 'C#'; languageDetected = true; }
       else if (statusModeText.includes('python')) { language = 'Python3'; languageDetected = true; }
       else if (statusModeText.includes('c++') || statusModeText.includes('cpp')) { language = 'C++'; languageDetected = true; }
       else if (statusModeText === 'c') { language = 'C'; languageDetected = true; }
@@ -493,6 +495,9 @@ export class PageDetector {
     if (!languageDetected) {
       if (/package\s+[a-zA-Z0-9_.]+;|import\s+java\.|@service|@springboot/i.test(viewLinesSnippet)) {
         language = 'Java';
+        languageDetected = true;
+      } else if (/\busing\s+System\b|\bnamespace\s+[A-Z][A-Za-z0-9_.]+\s*[;{]|\[ApiController\]|\bWebApplication\.CreateBuilder\b/.test(viewLinesSnippet)) {
+        language = 'C#';
         languageDetected = true;
       } else if (/def\s+[a-zA-Z0-9_]+\s*\(|import\s+sys/i.test(viewLinesSnippet)) {
         language = 'Python3';

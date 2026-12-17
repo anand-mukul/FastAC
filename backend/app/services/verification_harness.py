@@ -45,6 +45,7 @@ except ImportError:
 
 _EXTENSION_TO_TS_LANG: Dict[str, str] = {
     ".java": "java",
+    ".cs": "csharp",
     ".py": "python",
     ".cpp": "cpp",
     ".cc": "cpp",
@@ -68,6 +69,12 @@ _EXTENSION_TO_TS_LANG: Dict[str, str] = {
 
 _LANG_NAME_TO_TS_LANG: Dict[str, str] = {
     "java": "java",
+    "csharp": "csharp",
+    "c#": "csharp",
+    "cs": "csharp",
+    "c_sharp": "csharp",
+    "dotnet": "csharp",
+    "aspnet": "csharp",
     "python": "python",
     "python3": "python",
     "py": "python",
@@ -221,7 +228,7 @@ class VerificationHarness:
         n = len(code)
         i = 0
         line = 1
-        has_slash_comments = lang in ("java", "cpp", "c", "javascript", "typescript", "tsx", "go", "css")
+        has_slash_comments = lang in ("java", "cpp", "c", "javascript", "typescript", "tsx", "go", "css", "csharp", "c_sharp")
         has_hash_comments = lang == "python"
         has_dash_comments = lang == "sql"
         has_backtick = lang in ("javascript", "typescript", "tsx", "go")

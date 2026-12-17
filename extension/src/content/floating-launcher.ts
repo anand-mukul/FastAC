@@ -1155,12 +1155,10 @@ export class FloatingLauncher {
       const apiKey = undefined;
       const baseUrl = StorageService.sanitizeBackendUrl(settings.backendUrl);
 
-      // Check if multi-file Monaco/Code-OSS workbench with multiple open editor tabs or breadcrumbs
+      // Always inspect Monaco/Code-OSS workbench workspaces even if only 1 tab is open initially
       const hasWorkbench = !!document.querySelector('.monaco-workbench');
-      const editorTabsCount = document.querySelectorAll('.monaco-workbench .part.editor .tabs-container .tab').length;
-      const isMultiFile = hasWorkbench && editorTabsCount > 1;
 
-      if (isMultiFile) {
+      if (hasWorkbench) {
         setStatus('Reading Files...');
         let harvestedFiles: Record<string, string> = {};
         try {
@@ -1180,6 +1178,7 @@ export class FloatingLauncher {
               const lastBreadcrumb = breadcrumbItems.pop() as HTMLElement | null;
 
               const detectedName =
+                editorCodeRes.activeTab ||
                 activeLabelEl?.innerText?.trim() ||
                 activeTabEl?.getAttribute('aria-label')?.split(',')[0]?.trim() ||
                 lastBreadcrumb?.innerText?.trim() ||
@@ -1280,6 +1279,7 @@ export class FloatingLauncher {
             chrome.storage.local.set({
               fastac_multifile_session_v1: {
                 project_id: blueprintRes.data.project_id,
+                problem_key: getProblemKey(problem),
                 problem_title: problem.problemTitle || problem.problemCode || 'Project Task',
                 problem_statement: problem.problemStatement || '',
                 selected_language: lang,
@@ -1562,8 +1562,8 @@ export class FloatingLauncher {
             activeModel
           );
         } else if (response.data?.code) {
-          // Retain code insertion in the active editor without filename-to-class redirection
-          await this.insertCodeIntoEditor(response.data.code);
+          // Retain code insertion in the active editor with active tab target verification
+          await this.insertCodeIntoEditor(response.data.code, activeTabName);
           await this.persistPanelSolutionSnapshot(
             problem,
             response.data.code,
@@ -1926,7 +1926,7 @@ export class FloatingLauncher {
         'fa_tab',
         'SWITCH_TAB',
         { fileName },
-        2000,
+        8000,
         () => resolve(false),
         (detail) => !!detail.success
       ).then(resolve).catch(() => resolve(false));
@@ -1942,7 +1942,7 @@ export class FloatingLauncher {
         'fa_open',
         'OPEN_FILE',
         { fileName },
-        2000,
+        8000,
         () => resolve(false),
         (detail) => !!detail.success
       ).then(resolve).catch(() => resolve(false));
@@ -2002,7 +2002,7 @@ export class FloatingLauncher {
         'fa_harvest',
         'HARVEST_WORKSPACE',
         undefined,
-        10000,
+        45000,
         () => resolve({}),
         (detail) => (detail.success && detail.data ? detail.data : {})
       ).then(resolve).catch(() => resolve({}));

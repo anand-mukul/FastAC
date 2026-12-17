@@ -606,6 +606,12 @@ class SolutionGeneratorService:
                     f"NEVER put @RestController or HTTP endpoints in a Service."
                 )
                 compile_rule = f"4. CRITICAL COMPILE SAFETY: This file compiles in main source (src/main/). NEVER include test framework imports or annotations (@SpringBootTest, MockMvc, @Test, org.junit.*) inside this file."
+            elif file_lang in ("csharp", "cs"):
+                class_rule = f"2. C# TYPE & NAMESPACE INTEGRITY: Match existing `namespace` conventions and declare public type `{target_class}` (or top-level ASP.NET Core builder setup if completing Program.cs)."
+                role_rule = (
+                    f"3. ASP.NET CORE DI & ATTRIBUTE FIDELITY: Use constructor injection for `I*Service` interfaces, keep `[ApiController]` / `[Route]` attributes on controllers, keep business logic in Services, and register any newly created services in Program.cs DI."
+                )
+                compile_rule = "4. CLEAN .NET 8 COMPILATION: Import required namespaces (`using`), match shared Models/DTO properties exactly, and omit placeholder comments."
             elif file_lang in ConstraintAnalyzer.SQL_LANGUAGES:
                 class_rule = f"2. SQL SCRIPT CONTRACT: Return pure executable SQL statements for '{base_fname}' terminated with `;`."
                 role_rule = "3. SCHEMA & QUERY CONSISTENCY: Match referenced tables, columns, and deterministic ORDER BY ordering from Expected Output."

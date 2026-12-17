@@ -9,6 +9,10 @@ from typing import Dict, List, Tuple
 
 EXTENSION_LANGUAGE_MAP: Dict[str, str] = {
     ".java": "java",
+    ".cs": "csharp",
+    ".csproj": "xml",
+    ".sln": "text",
+    ".razor": "html",
     ".py": "python",
     ".ts": "typescript",
     ".tsx": "typescript",
@@ -63,6 +67,10 @@ class LanguageDetector:
             filename.endswith("test.java")
             or filename.endswith("tests.java")
             or filename.endswith("testcase.java")
+            or filename.endswith("test.cs")
+            or filename.endswith("tests.cs")
+            or filename.endswith("testcase.cs")
+            or ".tests/" in norm
             or filename.startswith("test_")
             or filename.endswith("_test.py")
             or filename.endswith(".test.ts")
@@ -85,6 +93,8 @@ class LanguageDetector:
         has_pom = any(p.endswith("pom.xml") for p in norm_paths)
         has_gradle = any(p.endswith("build.gradle") or p.endswith("build.gradle.kts") for p in norm_paths)
         has_java = any(p.endswith(".java") for p in norm_paths)
+        has_csproj = any(p.endswith(".csproj") or p.endswith(".sln") for p in norm_paths)
+        has_cs = any(p.endswith(".cs") for p in norm_paths)
         has_pyproject = any(p.endswith("pyproject.toml") or p.endswith("requirements.txt") or p.endswith("setup.py") for p in norm_paths)
         has_py = any(p.endswith(".py") for p in norm_paths)
         has_package_json = any(p.endswith("package.json") for p in norm_paths)
@@ -102,6 +112,16 @@ class LanguageDetector:
         if (has_pom or has_gradle) and has_java:
             build_tool = "maven" if has_pom else "gradle"
             return "java", "spring-boot", build_tool
+
+        # 1b. ASP.NET Core / .NET Detection
+        if has_csproj or has_cs:
+            is_aspnet = any(
+                k in p
+                for p in norm_paths
+                for k in ("controller", "program.cs", "startup.cs", "appsettings.json", "wwwroot")
+            )
+            framework = "aspnet-core" if is_aspnet else "dotnet-console"
+            return "csharp", framework, "dotnet"
 
         # 2. Python / FastAPI / Flask / Django
         if has_pyproject or has_py:

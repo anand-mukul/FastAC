@@ -236,7 +236,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     if (openTabs.length >= 2) return true;
 
     // Check if explorer tree has multiple source code files even if unopened in tabs
-    const CODE_EXT_REGEX = /\.(java|py|cpp|cc|c|h|hpp|js|jsx|ts|tsx|html|css|json|xml|sql|properties|gradle|kt|swift|rb|go|rs|php)$/i;
+    const CODE_EXT_REGEX = VsCodeWebAdapter.SOURCE_EXT_REGEX;
     const treeRows = Array.from(document.querySelectorAll('.monaco-list-row')) as HTMLElement[];
     const sourceRows = treeRows.filter((r) => {
       const rawName = (r.getAttribute('aria-label') || r.innerText.trim()).split(' ')[0];
@@ -333,7 +333,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           // If no tab matched, find the first relevant code model
           const codeModel = models.find((m: any) => {
             const p = m.uri?.path || m.uri?.toString() || '';
-            return /\.(java|cpp|c|py|js|ts|html|css|json)$/i.test(p);
+            return /\.(java|cs|cpp|c|py|js|ts|html|css|json)$/i.test(p);
           }) || models[0];
 
           if (codeModel) {
@@ -1200,22 +1200,26 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     const normB = this.normalizeName(b);
     if (normA === normB) return true;
 
-    // Direct comparison of normalized basenames
-    const baseA = normA.split('/').pop()?.split('\\').pop() || normA;
-    const baseB = normB.split('/').pop()?.split('\\').pop() || normB;
-    if (baseA === baseB) return true;
-
-    // Path suffix comparison with strict slash separator (e.g. ".../com/example/demo/student.java" vs "demo/student.java")
+    // Direct path equality or full suffix match before basename fallback
     const slashA = normA.replace(/\\/g, '/');
     const slashB = normB.replace(/\\/g, '/');
-    if (slashA.endsWith('/' + slashB) || slashB.endsWith('/' + slashA)) {
+    if (slashA === slashB || slashA.endsWith('/' + slashB) || slashB.endsWith('/' + slashA)) {
       return true;
     }
 
-    // Extension-less comparison ONLY if one side lacks an extension (e.g. "Student" vs "Student.java")
+    // Only compare bare basenames when at least one side has no directory path
+    const baseA = slashA.split('/').pop() || slashA;
+    const baseB = slashB.split('/').pop() || slashB;
+    const hasDirA = slashA.includes('/');
+    const hasDirB = slashB.includes('/');
+    if (!hasDirA || !hasDirB) {
+      if (baseA === baseB) return true;
+    }
+
+    // Extension-less comparison ONLY if one side lacks an extension and directories do not conflict
     const hasExtA = /\.[a-z0-9]+$/i.test(baseA);
     const hasExtB = /\.[a-z0-9]+$/i.test(baseB);
-    if (hasExtA !== hasExtB) {
+    if (hasExtA !== hasExtB && (!hasDirA || !hasDirB)) {
       const noExtA = baseA.replace(/\.[a-z0-9]+$/i, '');
       const noExtB = baseB.replace(/\.[a-z0-9]+$/i, '');
       if (noExtA && noExtB && noExtA === noExtB) return true;
@@ -1279,7 +1283,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
 
     const seen = new Set<string>();
     const result: WorkspaceTabInfo[] = [];
-    const CODE_EXT_REGEX = /\.(java|py|cpp|cc|c|h|hpp|js|jsx|ts|tsx|html|css|json|xml|sql|txt|md|properties|gradle|kt|swift|rb|go|rs|php)$/i;
+    const CODE_EXT_REGEX = /\.(java|cs|csproj|sln|razor|py|cpp|cc|c|h|hpp|js|jsx|ts|tsx|html|css|json|xml|sql|txt|md|properties|gradle|kt|swift|rb|go|rs|php)$/i;
 
     for (const tab of tabNodes) {
       const resourceName = tab.getAttribute('data-resource-name') || '';
@@ -1571,7 +1575,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
    * even when the Explorer sidebar is collapsed (0px width) in CodeChef's split layout.
    */
   public async autoDiscoverViaBreadcrumbs(): Promise<string[]> {
-    const CODE_EXT_REGEX = /\.(java|py|cpp|cc|c|h|hpp|js|jsx|ts|tsx|html|css|json|xml|sql|properties|gradle|kt|swift|rb|go|rs|php)$/i;
+    const CODE_EXT_REGEX = VsCodeWebAdapter.SOURCE_EXT_REGEX;
     const openedFiles: string[] = [];
 
     const breadcrumbsBar = document.querySelector('.breadcrumbs-control, .monaco-breadcrumbs');
@@ -1635,43 +1639,187 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     return openedFiles;
   }
 
-  public getWorkspaceFiles(): WorkspaceTreeFile[] {
-    const rows = Array.from(document.querySelectorAll('.monaco-list-row')) as HTMLElement[];
-    return rows.map((r) => {
-      const labelNameEl = r.querySelector('.label-name, .monaco-icon-label-name') as HTMLElement | null;
-      const labelText = labelNameEl?.innerText?.trim() || '';
-      const ariaLabel = r.getAttribute('aria-label') || '';
-      const rawText = labelText || ariaLabel.split(',')[0].trim() || r.innerText.trim().split('\n')[0].trim();
-      const name = this.normalizeName(rawText);
-      const iconLabel = r.querySelector('.monaco-icon-label');
-      const fullPath = iconLabel?.getAttribute('aria-label') || undefined;
-      const isFolder =
-        r.classList.contains('expanded') ||
-        r.classList.contains('collapsed') ||
-        r.getAttribute('aria-expanded') !== null;
-      const level = parseInt(r.getAttribute('aria-level') || '1', 10);
-      return {
-        name,
-        fullPath,
-        isFolder,
-        level,
-        element: r,
-      };
-    });
+  private static readonly SOURCE_EXT_REGEX =
+    /\.(java|cs|csproj|sln|razor|py|cpp|cc|c|h|hpp|js|jsx|ts|tsx|html|css|json|xml|sql|properties|gradle|kt|swift|rb|go|rs|php)$/i;
+
+  private static readonly IGNORED_TREE_DIRS = new Set([
+    'node_modules',
+    '.git',
+    '.m2',
+    '.mvn',
+    '.nuget',
+    'target',
+    'build',
+    'dist',
+    'out',
+    '.next',
+    '.nuxt',
+    '.turbo',
+    '__pycache__',
+    '.pytest_cache',
+    '.venv',
+    'venv',
+    'classes',
+    'test-classes',
+    'generated-sources',
+    'generated-test-sources',
+    'maven-status',
+    '.idea',
+    '.vscode',
+    'coverage',
+    'bin',
+    'obj',
+    'testresults',
+  ]);
+
+  private static readonly IGNORED_HARVEST_FILE_REGEX =
+    /^(?:\.|mvnw(?:\.cmd)?$|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|help\.md$|.*\.(?:log|xml|md|lock|jar|class|dll|exe|pdb)$)/i;
+
+  private cleanWorkspacePath(raw: string): string {
+    return (raw || '')
+      .replace(/^~[\\\/]workspace[\\\/]/i, '')
+      .replace(/^~[\\\/]/, '')
+      .replace(/^\/home\/[^\/]+\/workspace[\\\/]/i, '')
+      .replace(/^[\\\/]+/, '')
+      .trim();
   }
 
-  public async openWorkspaceFile(fileName: string): Promise<boolean> {
-    const targetClean = this.normalizeName(fileName);
-    const files = this.getWorkspaceFiles();
-    const targetNoExt = targetClean.replace(/\.[a-z0-9]+$/i, '');
-    const target = files.find(
-      (f) =>
-        !f.isFolder &&
-        (f.name === targetClean || f.name.replace(/\.[a-z0-9]+$/i, '') === targetNoExt)
-    );
-    if (!target) return false;
+  private getScopedTreeRows(): HTMLElement[] {
+    const strict = Array.from(
+      document.querySelectorAll('.explorer-viewlet [role="tree"] .monaco-list-rows > .monaco-list-row[role="treeitem"]')
+    ) as HTMLElement[];
+    const rows =
+      strict.length > 0
+        ? strict
+        : (Array.from(
+            document.querySelectorAll('.monaco-list[role="tree"] .monaco-list-rows > .monaco-list-row[role="treeitem"]')
+          ) as HTMLElement[]);
+    return rows.filter((r) => !r.closest('.monaco-tree-sticky-container'));
+  }
 
-    const targetEl = (target.element.querySelector('.monaco-icon-label') as HTMLElement) || target.element;
+  private parseTreeRow(r: HTMLElement): WorkspaceTreeFile & { isCollapsed: boolean } {
+    const labelNameEl = r.querySelector('.label-name, .monaco-icon-label-name') as HTMLElement | null;
+    const labelText = labelNameEl?.innerText?.trim() || '';
+    const ariaLabel = r.getAttribute('aria-label') || '';
+    const rawText = labelText || ariaLabel.split(',')[0].trim() || r.innerText.trim().split('\n')[0].trim();
+    const name = this.normalizeName(rawText);
+    const iconLabel = r.querySelector('.monaco-icon-label.explorer-item, .monaco-icon-label');
+    const rawFullPath = iconLabel?.getAttribute('aria-label') || '';
+    const fullPath = this.cleanWorkspacePath(rawFullPath) || undefined;
+    const expandedAttr = r.getAttribute('aria-expanded');
+    const twistie = r.querySelector('.monaco-tl-twistie') as HTMLElement | null;
+    const isFolder =
+      r.classList.contains('expanded') ||
+      r.classList.contains('collapsed') ||
+      expandedAttr !== null ||
+      Boolean(twistie?.classList.contains('collapsible'));
+    const isCollapsed = expandedAttr === 'false' || Boolean(twistie?.classList.contains('collapsed'));
+    const level = parseInt(r.getAttribute('aria-level') || '1', 10);
+    return {
+      name,
+      fullPath,
+      isFolder,
+      isCollapsed,
+      level,
+      element: r,
+    };
+  }
+
+  private isIgnoredDirectoryPath(pathOrName: string, allowTargetName?: string): boolean {
+    const norm = this.cleanWorkspacePath(pathOrName).replace(/\\/g, '/').toLowerCase();
+    const targetLower = allowTargetName ? this.cleanWorkspacePath(allowTargetName).toLowerCase() : '';
+    const segments = norm.split('/').filter(Boolean);
+    for (const seg of segments) {
+      if (targetLower && (targetLower.includes(`/${seg}/`) || targetLower.startsWith(`${seg}/`))) {
+        continue;
+      }
+      if (seg.startsWith('.') || VsCodeWebAdapter.IGNORED_TREE_DIRS.has(seg)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isExplorerVisible(): boolean {
+    const workbench = document.querySelector('.monaco-workbench');
+    if (!workbench || workbench.classList.contains('nosidebar')) return false;
+    const sidebar = document.getElementById('workbench.parts.sidebar');
+    if (!sidebar || sidebar.getBoundingClientRect().width <= 20) return false;
+    return !!document.querySelector('.explorer-viewlet [role="tree"] .monaco-list-rows');
+  }
+
+  private findRailToggleButton(testId: string, ariaLabel: string): HTMLElement | null {
+    const svg = document.querySelector(`svg[data-testid="${testId}"], svg[aria-label="${ariaLabel}"]`);
+    if (!svg) return null;
+    return (svg.closest('button, [role="button"], [class*="actionButton"]') as HTMLElement | null) || svg.parentElement;
+  }
+
+  private async ensureExplorerOpen(): Promise<() => Promise<void>> {
+    if (this.isExplorerVisible()) {
+      return async () => {};
+    }
+
+    const folderBtn = this.findRailToggleButton('FolderIcon', 'File Explorer');
+    const statementBtn = this.findRailToggleButton('ErrorOutlineIcon', 'Problem Statement');
+    const wasStatementActive = Boolean(
+      statementBtn &&
+        (/active/i.test(statementBtn.className || '') ||
+          statementBtn.getAttribute('aria-pressed') === 'true' ||
+          statementBtn.getAttribute('aria-selected') === 'true')
+    );
+
+    const win = window as any;
+    let triggered = false;
+    if (folderBtn) {
+      this.dispatchDomClick(folderBtn);
+      triggered = true;
+    } else {
+      const activityExplorer = document.querySelector(
+        '.part.activitybar .action-item a[aria-label*="Explorer"], .part.activitybar [role="tab"][aria-label*="Explorer"]'
+      ) as HTMLElement | null;
+      if (activityExplorer) {
+        this.dispatchDomClick(activityExplorer);
+        triggered = true;
+      } else if (win.workbench?.commands?.executeCommand) {
+        try {
+          await win.workbench.commands.executeCommand('workbench.view.explorer');
+          triggered = true;
+        } catch {}
+      }
+    }
+
+    if (triggered) {
+      const deadline = Date.now() + 1400;
+      while (Date.now() < deadline) {
+        if (this.isExplorerVisible() && this.getScopedTreeRows().length > 0) {
+          await new Promise((r) => setTimeout(r, 140));
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    }
+
+    return async () => {
+      if (wasStatementActive && statementBtn) {
+        this.dispatchDomClick(statementBtn);
+        await new Promise((r) => setTimeout(r, 150));
+        return;
+      }
+      if (this.isExplorerVisible()) {
+        if (folderBtn) {
+          this.dispatchDomClick(folderBtn);
+          await new Promise((r) => setTimeout(r, 150));
+        } else if (win.workbench?.commands?.executeCommand) {
+          try {
+            await win.workbench.commands.executeCommand('workbench.action.closeSidebar');
+          } catch {}
+        }
+      }
+    };
+  }
+
+  private async openTreeRowElement(row: HTMLElement, expectedMatchName?: string): Promise<boolean> {
+    const targetEl = (row.querySelector('.monaco-icon-label') as HTMLElement) || row;
     try {
       targetEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     } catch {}
@@ -1679,17 +1827,17 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     const rect = targetEl.getBoundingClientRect();
     const x = rect.left > 0 ? rect.left + rect.width / 2 : window.innerWidth / 2;
     const y = rect.top > 0 ? rect.top + rect.height / 2 : 100;
+    const win = targetEl.ownerDocument?.defaultView || window;
     const opts = {
       bubbles: true,
       cancelable: true,
-      view: window,
+      view: win,
       clientX: x,
       clientY: y,
       button: 0,
       buttons: 1,
     };
 
-    // Double-click sequence to open in editor tab from tree
     targetEl.dispatchEvent(new PointerEvent('pointerdown', opts));
     targetEl.dispatchEvent(new MouseEvent('mousedown', opts));
     targetEl.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 }));
@@ -1704,57 +1852,197 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     targetEl.dispatchEvent(new MouseEvent('dblclick', { ...opts, buttons: 0 }));
     try { targetEl.click(); } catch {}
 
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    if (!expectedMatchName) {
+      await new Promise((resolve) => setTimeout(resolve, 260));
+      return true;
+    }
+
+    const deadline = Date.now() + 900;
+    while (Date.now() < deadline) {
+      const active = this.getActiveTab() || '';
+      const openTabs = this.getOpenTabs();
+      if (
+        this.isMatchingFile(active, expectedMatchName) ||
+        openTabs.some((t) => this.isMatchingFile(t.fullPath || t.fileName, expectedMatchName))
+      ) {
+        await new Promise((r) => setTimeout(r, 120));
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    return false;
+  }
+
+  private isHarvestableProjectFile(fileName: string, fullPath?: string): boolean {
+    const base = (fileName || '').split('/').pop()?.split('\\').pop()?.trim() || '';
+    if (!base || !VsCodeWebAdapter.SOURCE_EXT_REGEX.test(base)) return false;
+    if (VsCodeWebAdapter.IGNORED_HARVEST_FILE_REGEX.test(base.toLowerCase())) return false;
+    if (fullPath && this.isIgnoredDirectoryPath(fullPath)) return false;
     return true;
   }
 
+  private async scanExplorerTreeAndOpen(options: {
+    targetFile?: string;
+    openAllSourceFiles?: boolean;
+    maxOpens?: number;
+    budgetMs?: number;
+  }): Promise<{ openedTarget: boolean; openedCount: number }> {
+    const scrollable = document.querySelector('.explorer-viewlet .monaco-scrollable-element') as HTMLElement | null;
+    const prevScroll = scrollable ? scrollable.scrollTop : 0;
+    if (scrollable) {
+      scrollable.scrollTop = 0;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+
+    const startedAt = Date.now();
+    const budgetMs = options.budgetMs ?? 6500;
+    const maxOpens = options.maxOpens ?? 15;
+    const maxFolderExpansions = 25;
+    const attemptedFolders = new Set<string>();
+    const attemptedFiles = new Set<string>();
+    let expandedCount = 0;
+    let openedCount = 0;
+
+    for (let sweep = 0; sweep < 45; sweep++) {
+      if (Date.now() - startedAt > budgetMs) break;
+
+      const rows = this.getScopedTreeRows();
+      if (rows.length === 0) break;
+
+      let expandedThisPass = false;
+      for (const rawRow of rows) {
+        if (Date.now() - startedAt > budgetMs) break;
+        const parsed = this.parseTreeRow(rawRow);
+        const rowKey = (parsed.fullPath || `${parsed.level || 1}:${parsed.name}`).toLowerCase();
+
+        if (!parsed.isFolder) {
+          if (options.targetFile && this.isMatchingFile(parsed.fullPath || parsed.name, options.targetFile)) {
+            const ok = await this.openTreeRowElement(rawRow, options.targetFile);
+            if (scrollable) scrollable.scrollTop = prevScroll;
+            return { openedTarget: ok, openedCount: ok ? 1 : 0 };
+          }
+
+          if (
+            options.openAllSourceFiles &&
+            openedCount < maxOpens &&
+            !attemptedFiles.has(rowKey) &&
+            this.isHarvestableProjectFile(parsed.name, parsed.fullPath)
+          ) {
+            attemptedFiles.add(rowKey);
+            const openTabs = this.getOpenTabs();
+            const alreadyOpen = openTabs.some((t) =>
+              this.isMatchingFile(t.fullPath || t.fileName, parsed.fullPath || parsed.name)
+            );
+            if (!alreadyOpen) {
+              console.log(`[FastAC] Auto-opening workspace file from Explorer: ${parsed.fullPath || parsed.name}`);
+              const ok = await this.openTreeRowElement(rawRow, parsed.fullPath || parsed.name);
+              if (ok) {
+                openedCount++;
+              }
+            }
+          }
+          continue;
+        }
+
+        if (
+          parsed.isCollapsed &&
+          expandedCount < maxFolderExpansions &&
+          !attemptedFolders.has(rowKey) &&
+          !this.isIgnoredDirectoryPath(parsed.fullPath || parsed.name, options.targetFile)
+        ) {
+          attemptedFolders.add(rowKey);
+          expandedCount++;
+          const twistie = (rawRow.querySelector('.monaco-tl-twistie') as HTMLElement) || rawRow;
+          try {
+            rawRow.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          } catch {}
+          this.dispatchDomClick(twistie);
+          await new Promise((r) => setTimeout(r, 130));
+          expandedThisPass = true;
+          break;
+        }
+      }
+
+      if (expandedThisPass) {
+        continue;
+      }
+      if (options.openAllSourceFiles && openedCount >= maxOpens) {
+        break;
+      }
+      if (!scrollable) break;
+
+      const atBottom = scrollable.scrollTop + scrollable.clientHeight >= scrollable.scrollHeight - 2;
+      if (atBottom) break;
+      const stepPx = Math.max(120, Math.floor((scrollable.clientHeight || 360) * 0.7));
+      scrollable.scrollTop = Math.min(scrollable.scrollHeight, scrollable.scrollTop + stepPx);
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    if (scrollable) scrollable.scrollTop = prevScroll;
+    return { openedTarget: false, openedCount };
+  }
+
+  public getWorkspaceFiles(): WorkspaceTreeFile[] {
+    return this.getScopedTreeRows().map((r) => this.parseTreeRow(r));
+  }
+
+  public async openWorkspaceFile(fileName: string): Promise<boolean> {
+    const targetClean = this.normalizeName(fileName);
+    if (!targetClean) return false;
+
+    // 1. Check already-visible scoped Explorer rows first
+    const visibleFiles = this.getWorkspaceFiles();
+    const visibleTarget = visibleFiles.find(
+      (f) => !f.isFolder && this.isMatchingFile(f.fullPath || f.name, targetClean)
+    );
+    if (visibleTarget) {
+      const opened = await this.openTreeRowElement(visibleTarget.element, targetClean);
+      if (opened) return true;
+    }
+
+    // 2. If sidebar or parent folder was collapsed (common in CodeChef labs), expand & search
+    const restore = await this.ensureExplorerOpen();
+    try {
+      const res = await this.scanExplorerTreeAndOpen({ targetFile: targetClean, budgetMs: 5500 });
+      return res.openedTarget;
+    } finally {
+      await restore();
+    }
+  }
+
   public async harvestAllOpenFiles(): Promise<Record<string, string>> {
-    const CODE_EXT_REGEX = /\.(java|py|cpp|cc|c|h|hpp|js|jsx|ts|tsx|html|css|json|xml|sql|properties|gradle|kt|swift|rb|go|rs|php)$/i;
+    // Capture user's original active tab before opening siblings/folders
+    const originalTab = this.getActiveTab();
 
     // Step 0A: Auto-discover unopened sibling files via Breadcrumbs picker
-    // (Crucial for CodeChef where the Explorer sidebar is collapsed to 0px width by default)
     try {
       await this.autoDiscoverViaBreadcrumbs();
     } catch (e) {
       console.warn('[FastAC] Breadcrumbs auto-discovery notice:', e);
     }
 
-    // Step 0B: Check Explorer tree for unopened project files (if Explorer sidebar is open)
-    let tabs = this.getOpenTabs();
-    let openNames = new Set(tabs.map((t) => this.normalizeName(t.fileName).toLowerCase()));
-
-    const treeFiles = this.getWorkspaceFiles().filter(
-      (f) => !f.isFolder && CODE_EXT_REGEX.test(f.name)
-    );
-
-    const unopenedTreeFiles = treeFiles.filter((f) => {
-      const norm = this.normalizeName(f.name).toLowerCase();
-      if (norm.startsWith('.') || norm.endsWith('.log') || norm.endsWith('.xml') || norm.endsWith('.md')) {
-        return false;
-      }
-      return !openNames.has(norm);
-    });
-
-    if (unopenedTreeFiles.length > 0) {
-      console.log(
-        `[FastAC] Auto-discovering ${unopenedTreeFiles.length} unopened workspace files from Explorer tree:`,
-        unopenedTreeFiles.map((f) => f.name)
-      );
-      for (const uf of unopenedTreeFiles) {
-        try {
-          await this.openWorkspaceFile(uf.name);
-          await new Promise((r) => setTimeout(r, 250));
-        } catch (err) {
-          console.warn(`[FastAC] Failed to auto-open ${uf.name}:`, err);
-        }
-      }
-      tabs = this.getOpenTabs();
-      openNames = new Set(tabs.map((t) => this.normalizeName(t.fileName).toLowerCase()));
+    // Step 0B: Open collapsed Explorer sidebar & expand non-ignored source folders to find unopened project files
+    const restoreExplorer = await this.ensureExplorerOpen();
+    try {
+      await this.scanExplorerTreeAndOpen({
+        openAllSourceFiles: true,
+        maxOpens: 25,
+        budgetMs: 9000,
+      });
+    } catch (e) {
+      console.warn('[FastAC] Explorer tree harvest notice:', e);
+    } finally {
+      await restoreExplorer();
     }
 
-    // If there is only 1 or 0 open tabs AND no multi-file tree files, strictly return single active file
-    if (tabs.length <= 1 && treeFiles.length <= 1) {
-      const activeName = this.getActiveTab() || 'main';
+    const tabs = this.getOpenTabs();
+
+    // If there is only 1 or 0 open tabs after discovery, return single active file with real filename
+    if (tabs.length <= 1) {
+      if (originalTab) {
+        await this.switchTab(originalTab);
+      }
+      const activeName = this.getActiveTab() || originalTab || 'main';
       const activeCode = await this.getFullValue();
       return { [activeName]: activeCode };
     }
@@ -1775,7 +2063,11 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
             if (tabNameSet.has(normalized)) {
               const val = m.getValue();
               if (val && val.trim().length > 0) {
-                fileBundle[baseName] = val;
+                const matchedTab = tabs.find(
+                  (t) => this.normalizeName(t.fileName).toLowerCase() === normalized
+                );
+                const key = matchedTab?.fullPath || matchedTab?.displayName || baseName;
+                fileBundle[key] = val;
               }
             }
           }
@@ -1785,35 +2077,35 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       }
     }
 
-    // 2. Identify any tabs that are missing or empty in fileBundle (e.g. lazy-loaded background tabs)
+    // 2. Identify any tabs that are missing or empty in fileBundle (e.g. lazy-loaded background tabs or Code-OSS without global monaco)
     const missingTabs = tabs.filter((t) => {
       const norm = this.normalizeName(t.fileName).toLowerCase();
       return !Object.keys(fileBundle).some((k) => this.normalizeName(k).toLowerCase() === norm);
     });
 
     if (missingTabs.length > 0) {
-      const originalTab = this.getActiveTab();
       for (const tab of missingTabs) {
         const switched = await this.switchTab(tab.fileName);
         if (switched) {
-          await new Promise((r) => setTimeout(r, 120));
+          await new Promise((r) => setTimeout(r, 70));
           const code = await this.getFullValue();
-          if (code && code.trim().length > 0) {
+          if (typeof code === 'string') {
             const key = tab.fullPath || tab.displayName || tab.fileName;
             fileBundle[key] = code;
           }
         }
       }
-      if (originalTab) {
-        await this.switchTab(originalTab);
-      }
+    }
+
+    if (originalTab) {
+      await this.switchTab(originalTab);
     }
 
     if (Object.keys(fileBundle).length > 0) {
       return fileBundle;
     }
 
-    return { [this.getActiveTab() || 'main']: await this.getFullValue() };
+    return { [this.getActiveTab() || originalTab || 'main']: await this.getFullValue() };
   }
 
   public async applyMultiFileUpdates(

@@ -15,7 +15,8 @@ export type CanonicalLanguage =
   | 'go'
   | 'sql'
   | 'html'
-  | 'css';
+  | 'css'
+  | 'csharp';
 
 /**
  * Normalizes any freeform or platform language string to a canonical backend language id.
@@ -37,6 +38,22 @@ export function normalizeLanguage(lang?: string | null): CanonicalLanguage {
     clean.startsWith('cpp')
   ) {
     return 'cpp';
+  }
+
+  // C# / .NET / ASP.NET variants (check before bare C)
+  if (
+    clean.includes('c#') ||
+    clean.includes('csharp') ||
+    clean.includes('c-sharp') ||
+    clean.includes('c_sharp') ||
+    clean === 'cs' ||
+    clean.endsWith('.cs') ||
+    clean.includes('dotnet') ||
+    clean.includes('.net') ||
+    clean.includes('aspnet') ||
+    clean.includes('asp.net')
+  ) {
+    return 'csharp';
   }
 
   // Python variants
@@ -114,6 +131,28 @@ export function inferTargetFilename(code: string, currentLang?: string): string 
     }
   }
 
+  // C# (.cs)
+  const looksCSharp =
+    canonical === 'csharp' ||
+    (!canonical && /\b(?:using\s+System\b|namespace\s+[A-Z][A-Za-z0-9_.]+\s*[;{]|\[ApiController\]|WebApplication\.CreateBuilder)/.test(code));
+  if (looksCSharp) {
+    const publicCsMatch = code.match(
+      /\bpublic\s+(?:partial\s+|abstract\s+|static\s+|sealed\s+)*(?:class|interface|record|enum|struct)\s+([A-Za-z0-9_]+)/
+    );
+    if (publicCsMatch?.[1]) {
+      return `${publicCsMatch[1]}.cs`;
+    }
+    const csMatch = code.match(
+      /(?:^|\n)\s*(?:internal\s+|partial\s+|abstract\s+|static\s+|sealed\s+)*(?:class|interface|record|enum|struct)\s+([A-Za-z0-9_]+)/
+    );
+    if (csMatch?.[1]) {
+      return `${csMatch[1]}.cs`;
+    }
+    if (/\bWebApplication\.CreateBuilder\b|\bstatic\s+(?:async\s+)?(?:Task(?:<int>)?|int|void)\s+Main\s*\(/.test(code)) {
+      return 'Program.cs';
+    }
+  }
+
   // React / TypeScript
   if (!canonical || canonical === 'typescript' || canonical === 'javascript') {
     const reactMatch = code.match(
@@ -163,6 +202,8 @@ export function getLanguageDisplayName(lang?: string | null): string {
       return 'HTML';
     case 'css':
       return 'CSS';
+    case 'csharp':
+      return 'C#';
     default:
       return 'C++';
   }
@@ -194,6 +235,8 @@ export function getLanguageExtension(lang?: string | null): string {
       return 'html';
     case 'css':
       return 'css';
+    case 'csharp':
+      return 'cs';
     default:
       return 'cpp';
   }

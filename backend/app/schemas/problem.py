@@ -19,6 +19,7 @@ class SupportedLanguage(str, Enum):
     SQL = "sql"
     HTML = "html"
     CSS = "css"
+    CSHARP = "csharp"
 
 
 LANGUAGE_ALIASES = {
@@ -47,6 +48,19 @@ LANGUAGE_ALIASES = {
     "java17": SupportedLanguage.JAVA,
     "c": SupportedLanguage.C,
     "c (gcc)": SupportedLanguage.C,
+    "c#": SupportedLanguage.CSHARP,
+    "csharp": SupportedLanguage.CSHARP,
+    "cs": SupportedLanguage.CSHARP,
+    ".cs": SupportedLanguage.CSHARP,
+    "c-sharp": SupportedLanguage.CSHARP,
+    "c_sharp": SupportedLanguage.CSHARP,
+    "dotnet": SupportedLanguage.CSHARP,
+    ".net": SupportedLanguage.CSHARP,
+    "aspnet": SupportedLanguage.CSHARP,
+    "asp.net": SupportedLanguage.CSHARP,
+    "asp.net core": SupportedLanguage.CSHARP,
+    "csharp10": SupportedLanguage.CSHARP,
+    "csharp12": SupportedLanguage.CSHARP,
     "javascript": SupportedLanguage.JAVASCRIPT,
     "js": SupportedLanguage.JAVASCRIPT,
     "jsx": SupportedLanguage.JAVASCRIPT,
@@ -93,13 +107,22 @@ def normalize_language_str(lang: str) -> SupportedLanguage:
         return SupportedLanguage.HTML
     if "css" in clean or "scss" in clean:
         return SupportedLanguage.CSS
+    if (
+        clean in ("c#", "csharp", "cs", ".cs", "c-sharp", "c_sharp")
+        or "c#" in clean
+        or "csharp" in clean
+        or "dotnet" in clean
+        or "aspnet" in clean
+        or "asp.net" in clean
+    ):
+        return SupportedLanguage.CSHARP
     if clean == "c" or clean.startswith("c "):
         return SupportedLanguage.C
     if clean.startswith("go"):
         return SupportedLanguage.GO
     raise ValueError(
         f"Unsupported programming language: '{lang}'. "
-        "Supported: cpp, python, java, c, javascript, typescript, go, sql, html, css"
+        "Supported: cpp, python, java, c, csharp, javascript, typescript, go, sql, html, css"
     )
 
 

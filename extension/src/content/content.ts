@@ -129,11 +129,14 @@ function isValidJWT(token: string): boolean {
         'REPLACE_ALL',
         'GET_VALUE',
         'GET_EDITOR_CODE',
-        'HARVEST_WORKSPACE',
         'APPLY_MULTIFILE_PATCH',
         'TRIGGER_RUN',
+        'OPEN_FILE',
+        'SWITCH_TAB',
       ]);
-      const timeoutMs = longOps.has(String(operation).toUpperCase()) ? 10000 : 4000;
+      const opUpper = String(operation).toUpperCase();
+      const timeoutMs =
+        opUpper === 'HARVEST_WORKSPACE' ? 45000 : longOps.has(opUpper) ? 10000 : 4000;
 
       const timer = setTimeout(() => {
         if (pendingRequests.has(nonce)) {

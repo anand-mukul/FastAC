@@ -569,10 +569,22 @@ async def generate_ephemeral_blueprint(
     # Sequence files in dependency order
     def file_order_key(name: str) -> int:
         n = name.lower()
-        if "type" in n or "interface" in n or "model" in n or "schema" in n or "dto" in n or "entity" in n:
+        base_orig = os.path.basename(name)
+        base_clean = os.path.basename(n)
+        if n.endswith((".csproj", ".sln")) or base_clean in ("pom.xml", "package.json", "tsconfig.json", "build.gradle", "build.gradle.kts"):
+            return 0
+        if (
+            "type" in n
+            or "interface" in n
+            or "model" in n
+            or "schema" in n
+            or "dto" in n
+            or "entity" in n
+            or (base_clean.endswith(".cs") and bool(re.match(r"^I[A-Z]", base_orig)))
+        ):
             return 1
-        # If sibling files like CourseRepository or CourseController exist, Course.java is a Model (priority 1)
-        base = n.split(".")[0]
+        # If sibling files like CourseRepository or CourseController exist, Course.java/Course.cs is a Model (priority 1)
+        base = base_clean.split(".")[0]
         if any(s.lower().startswith(base) and ("repo" in s.lower() or "controller" in s.lower() or "service" in s.lower()) for s in files.keys()):
             return 1
         if "util" in n or "repo" in n or "dao" in n or "hook" in n or "store" in n:
@@ -581,7 +593,7 @@ async def generate_ephemeral_blueprint(
             return 3
         if "component" in n or "controller" in n or "route" in n or "view" in n:
             return 4
-        if "app" in n or "main" in n or "index" in n or "runner" in n:
+        if "app" in n or "main" in n or "index" in n or "runner" in n or base_clean in ("program.cs", "startup.cs"):
             return 5
         return 6
 
@@ -594,10 +606,16 @@ async def generate_ephemeral_blueprint(
         for p in norm_all_files
     )
 
-    plan_steps: List[EphemeralPlanStep] = []
+    stmt_lower = (payload.problem_statement or "").lower()
+    explicitly_only_mentioned = bool(
+        re.search(r"everything else is written for you|do not modify other|only modify|only edit", stmt_lower)
+    )
+
+    preliminary = []
     for idx, fname in enumerate(sorted_files, 1):
         fn_lower = fname.lower()
-        fn_base = os.path.splitext(os.path.basename(fn_lower))[0]
+        fn_clean_lower = os.path.basename(fn_lower)
+        fn_base = os.path.splitext(fn_clean_lower)[0]
         fcontent = files[fname]
 
         # Universal Architectural Role Detection
@@ -641,7 +659,6 @@ async def generate_ephemeral_blueprint(
             or "return null; // todo" in fcontent.lower()
             or bool(re.search(r"return\s+null\s*;", fcontent) and not ("optional.empty()" in fcontent.lower()))
         )
-        fn_clean_lower = os.path.basename(fn_lower)
         is_spa_shell_html = (
             fn_clean_lower == "index.html"
             and framework != "html-css-js"
@@ -649,10 +666,23 @@ async def generate_ephemeral_blueprint(
             and not has_todo_markers
             and not has_blank_stubs
         )
-        is_infra_config = fn_clean_lower in (
-            "vite.config.ts", "vite.config.js", "package.json", "pom.xml",
-            "tsconfig.json", "build.gradle", "build.gradle.kts", ".gitignore", "settings.gradle"
-        ) or is_spa_shell_html
+        is_config_resource = fn_clean_lower.endswith((".properties", ".yml", ".yaml", ".csproj", ".sln")) or fn_clean_lower in (
+            "appsettings.json",
+            "appsettings.development.json",
+            "launchsettings.json",
+        )
+        is_infra_config = (
+            fn_clean_lower in (
+                "vite.config.ts", "vite.config.js", "package.json", "pom.xml",
+                "tsconfig.json", "build.gradle", "build.gradle.kts", ".gitignore", "settings.gradle"
+            )
+            or is_spa_shell_html
+            or (is_config_resource and not has_todo_markers and not has_blank_stubs)
+        )
+        is_csharp_aspnet_bootstrap = (
+            fn_clean_lower in ("program.cs", "startup.cs")
+            and ("webapplication.createbuilder" in fcontent.lower() or "addcontrollers" in fcontent.lower())
+        )
         is_java_bootstrap = (
             "@springbootapplication" in fcontent.lower()
             or (
@@ -674,12 +704,9 @@ async def generate_ephemeral_blueprint(
             fcontent,
         ))
 
-        # Complete POJO heuristic (already contains declared fields, constructor, and getter/setter methods)
         has_pojo_fields = bool(re.search(r"private\s+[A-Za-z0-9_<>\[\]]+\s+[a-zA-Z0-9_]+;", fcontent))
         has_pojo_methods = bool(re.search(r"public\s+[A-Za-z0-9_<>\[\]]+\s+get[A-Z]\w*\(", fcontent))
         is_complete_pojo = role == "MODEL" and has_pojo_fields and has_pojo_methods and not has_todo_markers and not has_blank_stubs and not has_empty_stubs
-
-        # Pure boilerplate runner that contains only standard main() calling run() with no beans/stubs
         is_pure_bootstrap = (
             is_main_bootstrap
             and not has_todo_markers
@@ -688,28 +715,82 @@ async def generate_ephemeral_blueprint(
             and not has_custom_runner_logic
         )
 
+        # Count non-empty, non-comment source lines to detect already-complete reference modules
+        non_comment_lines = sum(
+            1
+            for ln in fcontent.splitlines()
+            if ln.strip() and not ln.strip().startswith(("//", "#", "/*", "*"))
+        )
+        mentioned_as_edit_target = bool(
+            re.search(
+                rf"(?:in|edit|complete|implement|modify|update|fix)\s+(?:the\s+)?(?:file\s+)?[`'\"]?(?:[\w./\\-]+/)?{re.escape(fn_clean_lower)}[`'\"]?",
+                stmt_lower,
+            )
+        )
+
+        preliminary.append({
+            "idx": idx,
+            "fname": fname,
+            "role": role,
+            "has_todo_markers": has_todo_markers,
+            "has_blank_stubs": has_blank_stubs,
+            "has_empty_stubs": has_empty_stubs,
+            "has_explicit_work": has_todo_markers or has_blank_stubs or has_empty_stubs or mentioned_as_edit_target,
+            "is_infra_config": is_infra_config,
+            "is_pure_bootstrap": is_pure_bootstrap,
+            "is_complete_pojo": is_complete_pojo,
+            "is_csharp_aspnet_bootstrap": is_csharp_aspnet_bootstrap,
+            "non_comment_lines": non_comment_lines,
+        })
+
+    any_explicit_work = any(
+        item["has_explicit_work"] and not item["is_infra_config"] and not item["is_pure_bootstrap"]
+        for item in preliminary
+    )
+    has_csharp_di_targets = any(
+        item["has_explicit_work"]
+        and item["fname"].lower().endswith(".cs")
+        and not item["is_csharp_aspnet_bootstrap"]
+        for item in preliminary
+    )
+
+    plan_steps: List[EphemeralPlanStep] = []
+    for item in preliminary:
+        fname = item["fname"]
+        role = item["role"]
+
         # Universal Action Classifier
-        if is_infra_config:
+        if item["is_infra_config"]:
             action = "READ_ONLY_PROTECT"
             reason = "Build and packaging configuration contract."
-        elif is_pure_bootstrap:
+        elif item["is_pure_bootstrap"]:
             action = "READ_ONLY_PROTECT"
             reason = "Standard framework bootstrap entrypoint without custom runner logic."
-        elif is_complete_pojo:
+        elif item["is_complete_pojo"]:
             action = "READ_ONLY_PROTECT"
             reason = "Complete entity / model POJO contract. No modifications required."
+        elif item["is_csharp_aspnet_bootstrap"] and has_csharp_di_targets:
+            action = "MODIFY"
+            reason = f"Register newly implemented services in ASP.NET Core DI container inside {fname}."
+        elif (
+            any_explicit_work
+            and not item["has_explicit_work"]
+            and (explicitly_only_mentioned or item["non_comment_lines"] >= 6)
+        ):
+            action = "READ_ONLY_PROTECT"
+            reason = "Pre-implemented workspace module without TODOs or stubs — preserve as read-only reference contract."
         else:
             action = "MODIFY"
-            if has_blank_stubs:
+            if item["has_blank_stubs"]:
                 reason = f"Complete fill-in-the-blank stubs ('_______') and logic in {fname}."
-            elif has_todo_markers or has_empty_stubs:
+            elif item["has_todo_markers"] or item["has_empty_stubs"]:
                 reason = f"Fulfill specific TODOs and incomplete methods in {fname}."
             else:
                 reason = f"Implement required {role.lower()} specifications for {fname}."
 
         plan_steps.append(
             EphemeralPlanStep(
-                step=idx,
+                step=item["idx"],
                 filename=fname,
                 action=action,
                 role=role,
@@ -791,14 +872,25 @@ async def complete_ephemeral_file(
     if file_lang == "text":
         file_lang = payload.selected_language or "java"
 
-    # Build memory context from already completed files
+    # Build memory context from already completed/reference files (compact typed contracts for large workspaces)
     memory_context = ""
     if payload.completed_files_context:
+        from app.services.multifile_resolver import extract_typed_contracts
+
+        use_compact_contracts = len(payload.completed_files_context) > 8
         for done_name, done_code in payload.completed_files_context.items():
-            if done_name != fname:
-                done_lang = LanguageDetector.detect_language(done_name)
-                fence_lang = done_lang if done_lang not in ("text", "generic") else file_lang
-                memory_context += f"FILE: {done_name}\n```{fence_lang}\n{done_code[:1200]}\n```\n\n"
+            if done_name == fname or not done_code:
+                continue
+            done_lang = LanguageDetector.detect_language(done_name)
+            fence_lang = done_lang if done_lang not in ("text", "generic") else file_lang
+            if use_compact_contracts and done_lang in ("java", "csharp", "typescript", "javascript", "python"):
+                snippet = extract_typed_contracts(done_code, done_name, done_lang)
+            else:
+                snippet = done_code[:1800]
+            block = f"FILE: {done_name}\n```{fence_lang}\n{snippet}\n```\n\n"
+            if len(memory_context) + len(block) > 26000:
+                break
+            memory_context += block
 
     safe_statement = sanitize_untrusted_text(payload.problem_statement, max_chars=10000)
     safe_title = sanitize_untrusted_text(payload.problem_title or "Project", max_chars=200)
@@ -861,6 +953,39 @@ async def complete_ephemeral_file(
 
     if not canonical_pkg:
         canonical_pkg = declared_pkg if orig_pkg_match else ""
+
+    # C# namespace discovery from starter, sibling namespaces, or .csproj filename
+    is_csharp_top_level_program = False
+    if file_lang in ("csharp", "cs"):
+        is_csharp_top_level_program = fname_clean.lower() in ("program.cs",) and (
+            "webapplication.createbuilder" in orig_code.lower() or "namespace " not in orig_code.lower()
+        )
+        cs_orig_ns = re.search(r"^\s*namespace\s+([A-Za-z0-9_\.]+)\s*[;{]", orig_code, re.MULTILINE)
+        if cs_orig_ns:
+            canonical_pkg = cs_orig_ns.group(1)
+        elif not is_csharp_top_level_program:
+            cs_root_ns = None
+            if payload.completed_files_context:
+                for sib_path, sib_code in payload.completed_files_context.items():
+                    sib_ns = re.search(r"^\s*namespace\s+([A-Za-z0-9_\.]+)\s*[;{]", sib_code or "", re.MULTILINE)
+                    if sib_ns:
+                        cs_root_ns = sib_ns.group(1).split(".")[0]
+                        break
+                    if sib_path.lower().endswith(".csproj"):
+                        cs_root_ns = os.path.splitext(os.path.basename(sib_path))[0]
+            rel_dir = os.path.dirname(normalized_path.lstrip("/"))
+            # Strip common workspace prefix if present (e.g. demo/Controllers -> Controllers)
+            dir_parts = [p for p in rel_dir.split("/") if p and p.lower() not in ("~", "workspace", "src")]
+            if cs_root_ns:
+                if dir_parts and dir_parts[0].lower() != cs_root_ns.lower():
+                    canonical_pkg = ".".join([cs_root_ns] + dir_parts)
+                elif dir_parts:
+                    canonical_pkg = ".".join(dir_parts)
+                else:
+                    canonical_pkg = cs_root_ns
+
+    # Generic Test File Check extension for C#
+    is_test_file = is_test_file or fname_clean.lower().endswith(("test.cs", "tests.cs", "testcase.cs")) or ".tests/" in normalized_path.lower()
 
     # Detect platform starter corruption (only applies to Java compilation units per JLS §7.6)
     test_class_match = re.search(r"\b(?:public\s+)?class\s+([A-Za-z0-9_]*Test[A-Za-z0-9_]*)\b", orig_code)
@@ -959,11 +1084,25 @@ async def complete_ephemeral_file(
             f"{stub_directive}"
         )
     elif file_lang in ["csharp", "cs"]:
-        compiler_rules = (
-            f"2. CANONICAL C# LAW FOR '{fname_clean}':\n"
-            f"   - Primary type '{expected_type_name}' must be declared inside namespace '{canonical_pkg}'.\n"
-            f"{todo_directive}"
-        )
+        if is_csharp_top_level_program:
+            compiler_rules = (
+                f"2. CANONICAL ASP.NET CORE ENTRYPOINT RULE FOR '{fname_clean}':\n"
+                f"   - Preserve top-level ASP.NET Core minimal hosting statements (`WebApplication.CreateBuilder`, `AddControllers()`, `UseSwagger()`, `MapControllers()`).\n"
+                f"   - Preserve existing registrations (such as `builder.Services.AddSingleton<TicketService>();`) and register newly implemented services/interfaces in DI cleanly (`AddSingleton` or `AddScoped`).\n"
+                f"{todo_directive}"
+            )
+        else:
+            ns_rule = (
+                f"   - Primary type '{expected_type_name}' MUST be declared inside namespace '{canonical_pkg}'.\n"
+                if canonical_pkg
+                else f"   - Match the project's existing C# namespace and declare public type '{expected_type_name}'.\n"
+            )
+            compiler_rules = (
+                f"2. CANONICAL C# / ASP.NET CORE LAW FOR '{fname_clean}':\n"
+                f"{ns_rule}"
+                f"   - Use idiomatic C# / .NET 8 conventions (`[ApiController]`, `[Route]`, constructor DI for `I*Service`, matching shared Models/DTOs exactly).\n"
+                f"{todo_directive}"
+            )
     else:
         compiler_rules = (
             f"2. COMPONENT ARCHITECTURE FOR '{fname_clean}':\n"

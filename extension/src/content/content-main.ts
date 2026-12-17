@@ -221,7 +221,7 @@ import { EditorOperation, InsertionMode } from '../types/editor';
 
         case 'HARVEST_WORKSPACE': {
           const adapter = editorManager.getActiveAdapter();
-          if (adapter instanceof VsCodeWebAdapter && adapter.isMultiFileWorkspace()) {
+          if (adapter instanceof VsCodeWebAdapter) {
             responseData = await adapter.harvestAllOpenFiles();
             success = true;
           } else {

@@ -39,6 +39,7 @@ class ResponseValidator:
     LANGUAGE_SIGNATURES = {
         "cpp": ["#include", "main"],
         "c": ["#include", "main"],
+        "csharp": [("class ", "interface ", "record ", "struct ", "namespace ", "using ", "Main", "WebApplication", "Console.")],
         "python": [("def ", "input", "sys.stdin", "print")],
         "java": [("class ", "interface ", "enum ", "record "), "main"],
         "javascript": [("function", "console.log", "fs", "=>")],
@@ -95,7 +96,8 @@ class ResponseValidator:
                 and not re.match(r"^(?:main|app|program|codechef|solution)\b", target_filename.replace("\\", "/").split("/")[-1], re.I)
             )
             or re.search(
-                r"@(?:RestController|Controller|Service|Repository|Entity|Component|Configuration|SpringBootTest|WebMvcTest)\b",
+                r"@(?:RestController|Controller|Service|Repository|Entity|Component|Configuration|SpringBootTest|WebMvcTest)\b"
+                r"|\[(?:ApiController|Route|HttpGet|HttpPost|HttpPut|HttpDelete|Authorize)\b",
                 code,
             )
             or re.search(r"^\s*(?:export\s+(?:default\s+)?(?:class|function|interface|const)|module\.exports)\b", code, re.M)

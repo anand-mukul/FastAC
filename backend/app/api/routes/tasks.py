@@ -35,7 +35,7 @@ logger = get_logger("fastac.tasks")
 
 router = APIRouter(prefix="/tasks", tags=["Ephemeral Multi-File Tasks"])
 
-MAX_TASK_FILES = 25
+MAX_TASK_FILES = 100
 
 
 @router.post(

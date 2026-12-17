@@ -219,15 +219,28 @@ export const AIActions: React.FC<AIActionsProps> = ({
     }
   }, [currentProblemKey, problemContext?.problemTitle, problemContext?.problemCode, multiFileSession]);
 
-  const handleClearSession = () => {
+  const handleClearSession = async () => {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.remove(['fastac_multifile_session_v1'], () => {
         setMultiFileSession(null);
-        setActiveSolutionFilename(null);
-        onNotify('Multi-file session cleared', false);
       });
       ProjectService.clearEphemeralContext();
+    } else {
+      setMultiFileSession(null);
     }
+    setSolutionResult(null);
+    setActiveSolutionFilename(null);
+    setErrorGenerate(null);
+    await SolutionSessionService.clearSnapshot();
+    onNotify('Cleared project session and solution preview', false);
+  };
+
+  const handleClearSolution = async () => {
+    setSolutionResult(null);
+    setActiveSolutionFilename(null);
+    setErrorGenerate(null);
+    await SolutionSessionService.clearSnapshot();
+    onNotify('Cleared solution preview', false);
   };
 
   const multiFileDownloadEntries = useMemo(
@@ -350,6 +363,13 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
     try {
       const completedFilesContext: Record<string, string> = {};
+      if (multiFileSession.initial_files && typeof multiFileSession.initial_files === 'object') {
+        for (const [k, v] of Object.entries(multiFileSession.initial_files)) {
+          if (typeof v === 'string' && v.trim() && k !== filename) {
+            completedFilesContext[k] = v;
+          }
+        }
+      }
       if (Array.isArray(multiFileSession.files)) {
         for (const f of multiFileSession.files) {
           if (f.code && f.filename !== filename) {
@@ -541,6 +561,14 @@ export const AIActions: React.FC<AIActionsProps> = ({
       const lowerTab = (activeFileName || '').toLowerCase();
       if (lowerTab.endsWith('.java') || /package\s+[a-zA-Z0-9_\.]+;|import\s+java\./.test(starterCode || '')) {
         targetLang = 'Java';
+      } else if (
+        lowerTab.endsWith('.cs') ||
+        lowerTab.endsWith('.csproj') ||
+        /\busing\s+System\b|\bnamespace\s+[A-Z][A-Za-z0-9_.]+\s*[;{]|\[ApiController\]|\bMicrosoft\.AspNetCore\b|\bWebApplication\.CreateBuilder\b/.test(
+          starterCode || ''
+        )
+      ) {
+        targetLang = 'C#';
       } else if (lowerTab.endsWith('.py')) {
         targetLang = 'Python3';
       } else if (lowerTab.endsWith('.tsx') || lowerTab.endsWith('.ts')) {
@@ -719,6 +747,12 @@ export const AIActions: React.FC<AIActionsProps> = ({
           setLoadingPhase(`Synthesizing ${baseName}`);
 
           const completedFilesContext: Record<string, string> = {};
+          const initialPool = session.initial_files || workspaceFiles || {};
+          for (const [k, v] of Object.entries(initialPool)) {
+            if (typeof v === 'string' && v.trim() && k !== targetFile) {
+              completedFilesContext[k] = v;
+            }
+          }
           for (const f of session.files) {
             if (f.code && f.filename !== targetFile) {
               completedFilesContext[f.filename] = f.code;
@@ -1247,6 +1281,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
             error={errorGenerate}
             emptyMessage={`Click "Generate solution" above to write an optimal ${selectedLanguage} solution.`}
             onCodeChange={handlePreviewCodeChange}
+            onClear={handleClearSolution}
             onRetry={handleGenerate}
             onStop={handleStopGenerate}
             onOpenSettings={onOpenSettings}

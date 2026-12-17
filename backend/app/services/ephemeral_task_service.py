@@ -49,9 +49,19 @@ class EphemeralTaskService:
         # Fast heuristic ordering fallback
         def _heuristic_rank(fname: str) -> int:
             f = fname.lower()
-            if "pom.xml" in f or "package.json" in f or "build.gradle" in f:
+            base_cs = f.replace("\\", "/").split("/")[-1]
+            orig_base = fname.replace("\\", "/").split("/")[-1]
+            if (
+                "pom.xml" in f
+                or "package.json" in f
+                or "build.gradle" in f
+                or f.endswith((".csproj", ".sln"))
+                or base_cs.startswith("appsettings")
+            ):
                 return 1
-            if "model" in f or "entity" in f or "domain" in f or (f.endswith(".java") and not ("service" in f or "controller" in f or "repo" in f or "app" in f)):
+            if "model" in f or "entity" in f or "domain" in f or (f.endswith((".java", ".cs")) and not ("service" in f or "controller" in f or "repo" in f or "app" in f or base_cs == "program.cs")):
+                return 2
+            if base_cs.endswith(".cs") and re.match(r"^I[A-Z]", orig_base):
                 return 2
             if "repo" in f or "dao" in f:
                 return 3
@@ -61,7 +71,7 @@ class EphemeralTaskService:
                 return 5
             if "controller" in f or "resource" in f or "route" in f or "endpoint" in f:
                 return 6
-            if "application" in f or "main" in f or "server" in f:
+            if "application" in f or "main" in f or "server" in f or base_cs in ("program.cs", "startup.cs"):
                 return 7
             if "api" in f or "client" in f or "util" in f:
                 return 8
@@ -70,6 +80,58 @@ class EphemeralTaskService:
             return 10
 
         heuristic_order = sorted(file_list, key=_heuristic_rank)
+
+        # Filter out read-only infra/config files and pre-implemented non-TODO reference modules
+        # while keeping at least one actionable source file so SafeAutoPilot never overwrites boilerplate.
+        def _filter_actionable_order(candidates: List[str]) -> List[str]:
+            stmt_low = (problem_statement or "").lower()
+            explicit_only = bool(
+                re.search(r"everything else is written for you|do not modify other|only modify|only edit", stmt_low)
+            )
+            meta = []
+            for fname in candidates:
+                fn_l = fname.lower()
+                fn_clean = os.path.basename(fn_l)
+                fcontent = files.get(fname, "") or ""
+                has_todo = bool(re.search(
+                    r"(?://|--|#)\s*(?:TODO|FIXME|XXX|Write|Complete|Fill|Implement|Add|Replace)\b|/\*\s*(?:TODO|FIXME|Write|Complete|Fill)",
+                    fcontent,
+                    re.IGNORECASE,
+                ))
+                has_blanks = bool(re.search(r"_{3,}|throw new (?:UnsupportedOperationException|NotImplementedException)", fcontent))
+                is_cfg = fn_clean.endswith((".properties", ".yml", ".yaml", ".csproj", ".sln")) or fn_clean in (
+                    "pom.xml", "package.json", "tsconfig.json", "build.gradle", "build.gradle.kts",
+                    ".gitignore", "settings.gradle", "vite.config.ts", "vite.config.js",
+                    "appsettings.json", "appsettings.development.json", "launchsettings.json",
+                )
+                mentioned = bool(re.search(
+                    rf"(?:in|edit|complete|implement|modify|update|fix)\s+(?:the\s+)?(?:file\s+)?[`'\"]?(?:[\w./\\-]+/)?{re.escape(fn_clean)}[`'\"]?",
+                    stmt_low,
+                ))
+                non_empty_code = sum(
+                    1 for ln in fcontent.splitlines() if ln.strip() and not ln.strip().startswith(("//", "#", "/*", "*"))
+                )
+                is_csharp_boot = fn_clean in ("program.cs", "startup.cs") and (
+                    "webapplication.createbuilder" in fcontent.lower() or "addcontrollers" in fcontent.lower()
+                )
+                meta.append((fname, is_cfg and not has_todo and not has_blanks, has_todo or has_blanks or mentioned, non_empty_code, is_csharp_boot))
+
+            any_explicit = any((not is_cfg) and exp for _, is_cfg, exp, _, _ in meta)
+            has_cs_di = any((not is_cfg) and exp and fn.lower().endswith(".cs") and not is_boot for fn, is_cfg, exp, _, is_boot in meta)
+            filtered = []
+            for fn, is_cfg, exp, nlines, is_boot in meta:
+                if is_cfg:
+                    continue
+                if is_boot and has_cs_di:
+                    filtered.append(fn)
+                    continue
+                if any_explicit and not exp and (explicit_only or nlines >= 6):
+                    continue
+                filtered.append(fn)
+            if not filtered:
+                non_cfg = [fn for fn, is_cfg, _, _, _ in meta if not is_cfg]
+                filtered = non_cfg or list(candidates)
+            return filtered
 
         # Prompt LLM to refine DAG ordering
         prompt_nonce = secrets.token_hex(4)
@@ -109,6 +171,7 @@ class EphemeralTaskService:
                 for f in file_list:
                     if f not in final_order:
                         final_order.append(f)
+                final_order = _filter_actionable_order(final_order)
                 framework = data.get("framework", target_framework or "springboot")
                 summary = data.get("summary", f"Multi-file {framework} implementation plan across {len(final_order)} files.")
                 return framework, final_order, summary
@@ -118,7 +181,8 @@ class EphemeralTaskService:
         # Fallback heuristic using universal LanguageDetector
         _, detected_fw, _ = LanguageDetector.detect_project_framework_and_build_tool(file_list)
         detected_fw = target_framework or (detected_fw if detected_fw != "generic" else "general")
-        return detected_fw, heuristic_order, f"Automated dependency sequence across {len(heuristic_order)} project files."
+        filtered_heuristic = _filter_actionable_order(heuristic_order)
+        return detected_fw, filtered_heuristic, f"Automated dependency sequence across {len(filtered_heuristic)} project files."
 
     @classmethod
     async def synthesize_file_with_context(

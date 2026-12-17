@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Lock,
   Download,
+  Trash2,
 } from 'lucide-react';
 import { ProblemContext } from '../types/problem';
 import { SolutionService, FastACApiClient } from '../services/api';
@@ -134,7 +135,14 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
     const listener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
       if (areaName !== 'local' || !changes[LAST_SOLUTION_STORAGE_KEY]) return;
       const snap = changes[LAST_SOLUTION_STORAGE_KEY].newValue as PersistedSolutionSnapshot | undefined;
-      if (!snap || snap.problemKey !== currentProblemKey) return;
+      if (!snap) {
+        setActiveCode('');
+        setMultiFileResults(null);
+        setActiveTargetFile(null);
+        setCurrentStep((prev) => (prev === 'VERIFIED' ? 'IDLE' : prev));
+        return;
+      }
+      if (snap.problemKey !== currentProblemKey) return;
       setActiveTargetFile(snap.targetFilename || null);
       if (snap.completedFiles && Object.keys(snap.completedFiles).length >= 2) {
         setMultiFileResults(snap.completedFiles);
@@ -171,6 +179,18 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
 
   const addLog = (msg: string) => {
     setStepLog((prev) => [...prev.slice(-11), msg]);
+  };
+
+  const handleClearResult = async () => {
+    setActiveCode('');
+    setMultiFileResults(null);
+    setActiveTargetFile(null);
+    setCurrentStep('IDLE');
+    setStatusMessage('');
+    setStepLog([]);
+    setHasError(false);
+    await SolutionSessionService.clearSnapshot();
+    onNotify('Cleared saved assistant solution');
   };
 
   const handleStop = () => {
@@ -740,18 +760,29 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
         )}
 
         {hasDownloadableResult && !isAutonomousRunning && (
-          <button
-            type="button"
-            onClick={handleDownloadSolution}
-            className="fa-btn-secondary w-full py-1.5 px-3 text-[11px] font-medium flex items-center justify-center gap-1.5 text-indigo-300 border border-indigo-500/25 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-indigo-400" />
-            <span>
-              {isMultiDownload
-                ? `Download Solution ZIP (${Object.keys(multiFileResults || {}).length} files)`
-                : `Download ${activeTargetFile || 'Solution File'}`}
-            </span>
-          </button>
+          <div className="flex items-center gap-1.5 w-full">
+            <button
+              type="button"
+              onClick={handleDownloadSolution}
+              className="fa-btn-secondary flex-1 py-1.5 px-3 text-[11px] font-medium flex items-center justify-center gap-1.5 text-indigo-300 border border-indigo-500/25 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-indigo-400" />
+              <span>
+                {isMultiDownload
+                  ? `Download Solution ZIP (${Object.keys(multiFileResults || {}).length} files)`
+                  : `Download ${activeTargetFile || 'Solution File'}`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearResult}
+              className="fa-btn-secondary p-1.5 text-slate-400 hover:text-rose-400 border border-slate-700/60 hover:border-rose-500/30 cursor-pointer"
+              title="Clear saved assistant solution"
+              aria-label="Clear saved assistant solution"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
 
         {/* Safety & Restore Row */}

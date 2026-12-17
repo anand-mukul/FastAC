@@ -166,6 +166,7 @@ export class MultiFileProjectOrchestrator {
           const lf = targetFile.toLowerCase();
           const fallbackLang =
             lf.endsWith(".java") ? "java"
+            : lf.endsWith(".cs") ? "csharp"
             : lf.endsWith(".py") ? "python"
             : lf.endsWith(".tsx") || lf.endsWith(".ts") ? "typescript"
             : lf.endsWith(".jsx") || lf.endsWith(".js") ? "javascript"

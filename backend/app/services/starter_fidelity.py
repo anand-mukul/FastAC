@@ -688,8 +688,8 @@ class StarterFidelityEngine:
 
         has_entrypoint = bool(
             re.search(
-                r"\b(?:signed|int|void)\s+main\s*\(|\bpublic\s+static\s+void\s+main\s*\("
-                r"|\bfunc\s+main\s*\(|if\s+__name__\s*==\s*['\"]__main__['\"]",
+                r"\b(?:signed|int|void)\s+main\s*\(|\b(?:public\s+|private\s+|internal\s+)?static\s+(?:async\s+)?(?:Task(?:<int>)?|int|void)\s+[Mm]ain\s*\("
+                r"|\bWebApplication\.CreateBuilder\s*\(|\bfunc\s+main\s*\(|if\s+__name__\s*==\s*['\"]__main__['\"]",
                 active_code,
             )
             or (is_python and bool(re.search(r"^def\s+main\s*\(", active_code, re.M)))
@@ -697,7 +697,7 @@ class StarterFidelityEngine:
 
         has_includes_or_imports = bool(
             re.search(
-                r"^\s*(?:#include\b|using\s+namespace\b|import\s+|from\s+\S+\s+import\b|package\s+)",
+                r"^\s*(?:#include\b|using\s+(?:namespace\b|[A-Za-z_][A-Za-z0-9_.]*\s*;)|namespace\s+[A-Za-z_][A-Za-z0-9_.]*\s*[;{]|import\s+|from\s+\S+\s+import\b|package\s+)",
                 active_code,
                 re.M,
             )
@@ -742,14 +742,17 @@ class StarterFidelityEngine:
         active_no_strings = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', "", active_code)
         is_truncated_braces = (not is_python) and (active_no_strings.count("{") > active_no_strings.count("}"))
 
-        # Spring Boot / multi-component Java classes with `package` are full module classes, not bare snippets
-        is_java_package_component = bool(lang == "java" and re.search(r"^\s*package\s+[a-zA-Z0-9_\.]+;", active_code, re.M))
+        # Spring Boot / ASP.NET modules with explicit package/namespace declarations are full modules, not bare snippets
+        is_java_package_component = bool(
+            (lang == "java" and re.search(r"^\s*package\s+[a-zA-Z0-9_\.]+;", active_code, re.M))
+            or (lang in ("csharp", "cs") and re.search(r"^\s*namespace\s+[A-Za-z0-9_.]+", active_code, re.M))
+        )
 
         is_partial_harness = bool(
             not has_entrypoint
             and not is_truncated_braces
             and not is_java_package_component
-            and (has_callable_or_class or bool(commented_types) or has_todo_hint)
+            and (has_callable_or_class or bool(commented_types))
         )
 
         leading_comments = cls._extract_leading_comments(starter_code, is_python=is_python)

@@ -33,6 +33,8 @@ function detectCodeLanguage(code: string, fileName?: string): string {
   if (fileName) {
     const fn = fileName.toLowerCase();
     if (fn.endsWith('.java')) return 'Java';
+    if (fn.endsWith('.cs')) return 'C#';
+    if (fn.endsWith('.csproj')) return 'XML';
     if (fn.endsWith('.py')) return 'Python';
     if (fn.endsWith('.cpp') || fn.endsWith('.cc') || fn.endsWith('.cxx') || fn.endsWith('.hpp')) return 'C++';
     if (fn.endsWith('.c') || fn.endsWith('.h')) return 'C';
@@ -48,6 +50,13 @@ function detectCodeLanguage(code: string, fileName?: string): string {
   }
   const clean = code.trim();
   if (!clean) return 'Text';
+  if (
+    /\busing\s+System\b|\bnamespace\s+[A-Z][A-Za-z0-9_.]+\s*[;{]|\[ApiController\]|\bConsole\.WriteLine\b|\bWebApplication\.CreateBuilder\b/.test(
+      clean
+    )
+  ) {
+    return 'C#';
+  }
   if (
     /package\s+[a-zA-Z0-9_.]+;|import\s+java\.|import\s+org\.springframework\.|@Service|@RestController|@SpringBootApplication|@Component|@Autowired|@Test|public\s+class\s+|System\.out\.println|public\s+static\s+void\s+main/i.test(
       clean

@@ -8,6 +8,7 @@ export const SUPPORTED_LANGUAGES = [
   { id: 'c', label: 'C', ext: 'c' },
   { id: 'javascript', label: 'JavaScript', ext: 'js' },
   { id: 'go', label: 'Go', ext: 'go' },
+  { id: 'csharp', label: 'C#', ext: 'cs' },
 ];
 
 interface LanguageSelectorProps {
