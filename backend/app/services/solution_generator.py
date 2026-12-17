@@ -12,7 +12,11 @@ from typing import Any, AsyncIterator, Dict, Optional, Tuple
 from fastapi import Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
-from app.ai.parsers.response_parser import parse_structured_response
+from app.ai.parsers.response_parser import (
+    extract_code_block,
+    parse_structured_response,
+    strip_wrapped_code_fence,
+)
 from app.ai.provider import AIProvider
 from app.ai.provider_manager import ProviderManager
 from app.ai.openrouter_provider import is_free_openrouter_model
@@ -287,6 +291,11 @@ class SolutionGeneratorService:
                 problem.starter_code, language=problem.selected_language
             )["is_partial_harness"]
 
+        solution.code = strip_wrapped_code_fence(solution.code)
+        if solution.workspace_files:
+            for wf in solution.workspace_files:
+                wf.code = strip_wrapped_code_fence(wf.code)
+
         solution.code = StarterFidelityEngine.heal_missing_assets(
             solution.code,
             problem.starter_code or "",
@@ -508,13 +517,7 @@ class SolutionGeneratorService:
     @classmethod
     def _extract_code(cls, text: str) -> str:
         """Extracts clean source code from markdown code fences or plain text."""
-        if not text:
-            return ""
-        match = re.search(r"```(?:java|cpp|python|c|javascript|typescript)?\s*(.*?)\s*```", text, re.DOTALL)
-        if match:
-            return match.group(1).strip()
-        lines = [l for l in text.split("\n") if not l.strip().startswith("```")]
-        return "\n".join(lines).strip()
+        return extract_code_block(text)
 
     @classmethod
     async def generate_multifile_solution(
@@ -777,6 +780,7 @@ class SolutionGeneratorService:
             event_name="code_optimized",
         )
 
+        optimization.improved_code = strip_wrapped_code_fence(optimization.improved_code)
         optimization.improved_code = StarterFidelityEngine.enforce_harness_fidelity(
             optimization.improved_code,
             request.existing_code,
@@ -883,6 +887,7 @@ class SolutionGeneratorService:
             event_name="code_debugged",
         )
 
+        fix_response.fixed_code = strip_wrapped_code_fence(fix_response.fixed_code)
         fix_response.fixed_code = StarterFidelityEngine.enforce_harness_fidelity(
             fix_response.fixed_code,
             request.current_code,

@@ -5,6 +5,7 @@ Generates targeted, synchronized code patches across multiple project files pres
 
 import re
 from typing import Dict, List, Optional
+from app.ai.parsers.response_parser import extract_code_block
 from app.core.logging import get_logger
 from app.services.project_agent.patch_engine import PatchEngine
 
@@ -17,10 +18,7 @@ class CodeGenerator:
     @staticmethod
     def _extract_code_block(raw_text: str) -> str:
         """Extracts code from markdown fences if returned by LLM."""
-        if not raw_text:
-            return ""
-        match = re.search(r"```(?:[a-zA-Z0-9_+-]*)\n(.*?)```", raw_text, re.DOTALL)
-        return match.group(1).strip() if match else raw_text.strip()
+        return extract_code_block(raw_text)
 
     @classmethod
     def generate_patches_for_task(

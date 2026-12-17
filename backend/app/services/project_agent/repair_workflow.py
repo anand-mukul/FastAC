@@ -5,6 +5,7 @@ Parses compiler / test failure output, diagnoses root cause, and generates targe
 
 import re
 from typing import Dict, List, Optional
+from app.ai.parsers.response_parser import extract_code_block
 from app.core.logging import get_logger
 from app.services.project_agent.patch_engine import PatchEngine
 
@@ -176,8 +177,7 @@ class RepairWorkflow:
                 feature_name="project_intelligence",
                 event_name="code_debugged",
             )
-            match = re.search(r"```(?:[a-zA-Z0-9_+-]*)\n(.*?)```", raw, re.DOTALL)
-            candidate = match.group(1).strip() if match else raw.strip()
+            candidate = extract_code_block(raw)
             if candidate and len(candidate) >= 15 and "Mock Explanation" not in candidate:
                 diff = PatchEngine.generate_unified_diff(file_content, candidate, file_path)
                 return {

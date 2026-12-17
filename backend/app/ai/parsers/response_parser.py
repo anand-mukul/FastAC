@@ -112,6 +112,60 @@ def repair_json_string(text: str) -> str:
     return s
 
 
+_OPENING_CODE_FENCE_RE = re.compile(r"(?:^|\r?\n)[ \t]*```[^\r\n]*(?:\r?\n|$)")
+_CLOSING_CODE_FENCE_RE = re.compile(r"(?:\r?\n|^)[ \t]*```[ \t]*(?=\r?\n|$)")
+_TRAILING_INLINE_FENCE_RE = re.compile(r"```[ \t]*$")
+
+
+def extract_code_block(raw_text: str) -> str:
+    """
+    Extracts source code cleanly from markdown fences of ANY language tag
+    (including `javascript`, `typescript`, `css`, `c++`, `python3`, `tsx`, etc.),
+    avoiding partial prefix matches like matching `java` out of `javascript`.
+    """
+    if not raw_text:
+        return ""
+    text = str(raw_text).strip()
+    if not text:
+        return ""
+
+    open_match = _OPENING_CODE_FENCE_RE.search(text)
+    if open_match:
+        remainder = text[open_match.end():]
+        closing_matches = list(_CLOSING_CODE_FENCE_RE.finditer(remainder))
+        if len(closing_matches) == 1:
+            return remainder[:closing_matches[0].start()].strip()
+        if len(closing_matches) > 1:
+            for m in reversed(closing_matches):
+                tail = remainder[m.end():].strip()
+                if not tail or re.match(r"^(?:EXPLANATION|CONTRACTS)\s*:", tail, re.IGNORECASE):
+                    return remainder[:m.start()].strip()
+            return remainder[:closing_matches[0].start()].strip()
+
+        inline_end = _TRAILING_INLINE_FENCE_RE.search(remainder)
+        if inline_end:
+            return remainder[:inline_end.start()].strip()
+        return remainder.strip()
+
+    # Handle single-line bare fenced snippet like "``` import x from 'y'; ```"
+    single_line = re.match(r"^[ \t]*```[ \t]+(.+?)[ \t]*```[ \t]*$", text)
+    if single_line:
+        return single_line.group(1).strip()
+
+    # Strip any stray standalone fence lines if present
+    lines = [ln for ln in text.splitlines() if not ln.strip().startswith("```")]
+    return "\n".join(lines).strip()
+
+
+def strip_wrapped_code_fence(code: str) -> str:
+    """Unwraps outer markdown code fences only when code itself starts with an opening fence line."""
+    if not code:
+        return code
+    if re.match(r"^[ \t]*```", code):
+        return extract_code_block(code)
+    return code
+
+
 def extract_json_string(raw_text: str) -> str:
     """
     Strips markdown code fences and isolates JSON payload from raw LLM output.

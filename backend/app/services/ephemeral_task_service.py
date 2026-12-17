@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 from typing import Any, Dict, List, Optional, Tuple
+from app.ai.parsers.response_parser import extract_code_block
 from app.ai.provider import AIProvider
 from app.core.logging import get_logger, format_exception_detail
 from app.core.security import (
@@ -217,13 +218,9 @@ class EphemeralTaskService:
     @classmethod
     def _parse_file_output(cls, raw: str, target_file: str) -> Tuple[str, str, Dict[str, Any]]:
         """Extracts code block, explanation, and new contract declarations."""
-        # 1. Extract code block
-        code_match = re.search(r"```[a-zA-Z0-9_-]*\s*\n(.*?)\n```", raw, re.DOTALL)
-        if code_match:
-            code = code_match.group(1).strip()
-        else:
-            # Fallback: strip markdown fences
-            code = raw.replace("```", "").strip()
+        # 1. Extract code block cleanly across all languages without partial tag leaks
+        code_section = re.split(r"\r?\n(?:EXPLANATION|CONTRACTS)\s*:", raw, maxsplit=1, flags=re.IGNORECASE)[0]
+        code = extract_code_block(code_section)
 
         # 2. Extract explanation
         exp_match = re.search(r"EXPLANATION:\s*(.+)", raw, re.IGNORECASE)
