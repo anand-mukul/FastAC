@@ -14,9 +14,8 @@
   "host_permissions": [
     "https://*.codechef.com/*",
     "https://codechef.com/*",
-    "https://*.fastac.dev/*",
-    "https://fastac.dev/*",
-    "https://*.onrender.com/*",
+    "https://fastac.vercel.app/*",
+    "https://fastac.onrender.com/*",
     "http://127.0.0.1:8000/*",
     "http://localhost:8000/*",
     "http://localhost:3000/*",
@@ -56,9 +55,7 @@
         "https://codechef.com/*",
         "http://localhost:3000/*",
         "http://127.0.0.1:3000/*",
-        "https://*.fastac.dev/*",
-    "https://fastac.dev/*",
-        "https://*.onrender.com/*"
+        "https://fastac.vercel.app/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle",

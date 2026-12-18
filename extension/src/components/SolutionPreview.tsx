@@ -63,7 +63,7 @@ export const SolutionPreview: React.FC<SolutionPreviewProps> = ({
   targetFilename = null,
   problemName = null,
   multiFileEntries,
-  isMultiFileProblem = false,
+  isMultiFileProblem: _isMultiFileProblem = false,
   algorithm,
   complexity,
   edgeCases,
@@ -142,7 +142,7 @@ export const SolutionPreview: React.FC<SolutionPreviewProps> = ({
       ? targetFilename.trim().split(/[\\/]/).pop() || null
       : null;
   const inferredFile = inferTargetFilename(code || '', language);
-  const isMultiFile = Boolean(isMultiFileProblem || (multiFileEntries && multiFileEntries.length >= 2));
+  const isMultiFile = Boolean(multiFileEntries && multiFileEntries.length >= 2);
   const resolvedSingleFilename = code
     ? resolveSingleFilename({
         code,
@@ -158,13 +158,11 @@ export const SolutionPreview: React.FC<SolutionPreviewProps> = ({
     if (!code && (!multiFileEntries || multiFileEntries.length === 0)) return;
     try {
       const filesForArchive =
-        isMultiFile && (!multiFileEntries || multiFileEntries.length === 0) && code
-          ? [{ filename: resolvedSingleFilename || 'solution.txt', content: code }]
-          : multiFileEntries;
+        multiFileEntries && multiFileEntries.length > 0 ? multiFileEntries : undefined;
 
       const result = downloadSolution({
         code,
-        files: isMultiFile ? filesForArchive : undefined,
+        files: filesForArchive,
         language,
         targetFilename: explicitBaseName,
         problemName,

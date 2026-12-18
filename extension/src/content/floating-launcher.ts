@@ -1437,7 +1437,7 @@ export class FloatingLauncher {
             }
           }
 
-          // Mark session completed if not cancelled
+          // Mark session completed if not cancelled and sync edited-only files to SidePanel snapshot
           if (this.isBusy) {
             try {
               chrome.storage.local.get(['fastac_multifile_session_v1'], (st) => {
@@ -1448,6 +1448,26 @@ export class FloatingLauncher {
                 }
               });
             } catch {}
+
+            const editedFilesOnly: Record<string, string> = {};
+            for (const key of completedFileKeys) {
+              if (completedFilesContext[key] && completedFilesContext[key].trim()) {
+                editedFilesOnly[key] = completedFilesContext[key];
+              }
+            }
+            const firstEdited = Object.entries(editedFilesOnly)[0];
+            if (firstEdited) {
+              await this.persistPanelSolutionSnapshot(
+                problem,
+                firstEdited[1],
+                lang,
+                firstEdited[0],
+                undefined,
+                editedFilesOnly,
+                activeProvider,
+                activeModel
+              );
+            }
           }
 
           // Stage 3: Release and Purge Ephemeral Memory Context Session
@@ -1547,6 +1567,36 @@ export class FloatingLauncher {
                         ) {
                           const fixedCode = fixRes.data.fixed_code;
                           completedFilesContext[matchedTarget] = fixedCode;
+                          completedFileKeys.add(matchedTarget);
+                          try {
+                            chrome.storage.local.get(['fastac_multifile_session_v1'], (st) => {
+                              const sess = st?.fastac_multifile_session_v1;
+                              if (sess && Array.isArray(sess.files)) {
+                                const entry = sess.files.find((f: any) => f.filename === matchedTarget);
+                                if (entry) {
+                                  entry.status = 'completed';
+                                  entry.code = fixedCode;
+                                }
+                                chrome.storage.local.set({ fastac_multifile_session_v1: sess });
+                              }
+                            });
+                          } catch {}
+                          const fixedEditedOnly: Record<string, string> = {};
+                          for (const key of completedFileKeys) {
+                            if (completedFilesContext[key] && completedFilesContext[key].trim()) {
+                              fixedEditedOnly[key] = completedFilesContext[key];
+                            }
+                          }
+                          await this.persistPanelSolutionSnapshot(
+                            problem,
+                            fixedCode,
+                            lang,
+                            matchedTarget,
+                            undefined,
+                            fixedEditedOnly,
+                            activeProvider,
+                            activeModel
+                          );
                           const switchedFix = await this.switchTabOnPage(matchedTarget);
                           if (!switchedFix) await this.openFileOnPage(matchedTarget);
                           await new Promise((r) => setTimeout(r, 300));

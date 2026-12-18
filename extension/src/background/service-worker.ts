@@ -46,18 +46,12 @@ function getTrustedApiOrigins(): Set<string> {
 
   if (isProdBuild) {
     origins.add('https://fastac.onrender.com');
-    origins.add('https://api.fastac.dev');
-    origins.add('https://api.fastac.in');
-    origins.add('https://fastac.dev');
-    origins.add('https://fastac.in');
+    origins.add('https://fastac.vercel.app');
   } else if (origins.size === 0) {
     origins.add('http://localhost:8000');
     origins.add('http://127.0.0.1:8000');
     origins.add('https://fastac.onrender.com');
-    origins.add('https://api.fastac.dev');
-    origins.add('https://api.fastac.in');
-    origins.add('https://fastac.dev');
-    origins.add('https://fastac.in');
+    origins.add('https://fastac.vercel.app');
   }
 
   return origins;

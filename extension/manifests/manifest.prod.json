@@ -14,10 +14,8 @@
   "host_permissions": [
     "https://*.codechef.com/*",
     "https://codechef.com/*",
-    "https://*.fastac.dev/*",
-    "https://fastac.dev/*",
-    "https://*.fastac.in/*",
-    "https://fastac.in/*"
+    "https://fastac.vercel.app/*",
+    "https://fastac.onrender.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
@@ -51,10 +49,7 @@
       "matches": [
         "https://*.codechef.com/*",
         "https://codechef.com/*",
-        "https://*.fastac.dev/*",
-        "https://fastac.dev/*",
-        "https://*.fastac.in/*",
-        "https://fastac.in/*"
+        "https://fastac.vercel.app/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle",

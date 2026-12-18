@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     # Security & CORS
     ALLOWED_ORIGINS: str = Field(
-        default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,https://fastac.dev,https://app.fastac.dev,https://fastac.in",
+        default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,https://fastac.vercel.app,https://fastac.onrender.com",
         description="Comma-separated allowed CORS origins",
     )
     ALLOWED_EXTENSION_IDS: Optional[str] = Field(
@@ -264,13 +264,21 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> List[str]:
+        import urllib.parse
         if not self.ALLOWED_ORIGINS:
-            return ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://127.0.0.1:3000"]
-        origins = [
-            orig.strip()
-            for orig in self.ALLOWED_ORIGINS.split(",")
-            if orig.strip() and orig.strip() != "chrome-extension://*"
-        ]
+            origins = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://127.0.0.1:3000"]
+        else:
+            origins = [
+                orig.strip()
+                for orig in self.ALLOWED_ORIGINS.split(",")
+                if orig.strip() and orig.strip() != "chrome-extension://*"
+            ]
+        if self.FRONTEND_URL:
+            parsed = urllib.parse.urlsplit(self.FRONTEND_URL.strip())
+            if parsed.scheme in ("http", "https") and parsed.netloc:
+                fe_origin = f"{parsed.scheme}://{parsed.netloc}"
+                if fe_origin not in origins:
+                    origins.append(fe_origin)
         return origins
 
     @property
@@ -296,6 +304,9 @@ class Settings(BaseSettings):
     def resolve_provider_credentials(self) -> "Settings":
         env = self.ENVIRONMENT.lower().strip()
         if env == "production":
+            if self.FRONTEND_URL == "http://localhost:3000":
+                self.FRONTEND_URL = "https://fastac.vercel.app"
+
             default_secret = "fastac-phase6-super-secret-jwt-key-change-in-production-min32chars"
             if not self.JWT_SECRET_KEY or self.JWT_SECRET_KEY == default_secret or len(self.JWT_SECRET_KEY) < 32:
                 raise ValueError("JWT_SECRET_KEY must be set to a strong 32+ character secret in production.")

@@ -356,7 +356,7 @@ export default function AdminSettingsPage() {
           <div className="space-y-1.5">
             <label className="font-medium text-foreground">Download / Update ZIP URL</label>
             <Input
-              placeholder="https://your-app.vercel.app/downloads/fastac-extension.zip"
+              placeholder="https://fastac.vercel.app/downloads/fastac-extension.zip"
               value={otaDownloadUrl}
               onChange={(e) => setOtaDownloadUrl(e.target.value)}
               className="text-xs"

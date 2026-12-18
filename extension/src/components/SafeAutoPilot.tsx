@@ -297,20 +297,26 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
         );
 
         if (result.success && Object.keys(result.completedFiles).length > 0) {
-          const mergedFiles: Record<string, string> = {
-            ...workspaceFiles,
-            ...result.completedFiles,
-          };
-          const firstKey = Object.keys(result.completedFiles)[0] || Object.keys(mergedFiles)[0];
-          generatedCode = (firstKey ? mergedFiles[firstKey] : '') || '';
-          setMultiFileResults(mergedFiles);
+          const editedFiles: Record<string, string> = {};
+          for (const [fn, content] of Object.entries(result.completedFiles)) {
+            if (fn && typeof content === 'string' && content.trim()) {
+              editedFiles[fn] = content;
+            }
+          }
+          const editedEntries = Object.entries(editedFiles);
+          const firstEntry = editedEntries[0];
+          generatedCode = firstEntry?.[1] || '';
+          setMultiFileResults(editedEntries.length >= 2 ? editedFiles : null);
           setActiveCode(generatedCode);
+          if (firstEntry?.[0]) {
+            setActiveTargetFile(firstEntry[0]);
+          }
           if (currentProblemKey) {
             await SolutionSessionService.saveSnapshot({
               problemKey: currentProblemKey,
               problemCode: problemContext.problemCode,
               problemTitle: problemContext.problemTitle,
-              targetFilename: firstKey || activeFilePath || activeFileName || null,
+              targetFilename: firstEntry?.[0] || activeFilePath || activeFileName || null,
               source: 'autopilot',
               solution: {
                 success: true,
@@ -330,11 +336,11 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
                 provider: providerOverride || 'managed',
                 model: 'default',
               },
-              completedFiles: mergedFiles,
+              completedFiles: editedFiles,
               timestamp: Date.now(),
             });
           }
-          addLog(`Completed ${Object.keys(result.completedFiles).length} editable project file(s)`);
+          addLog(`Completed ${editedEntries.length} editable project file(s)`);
           setCurrentStep('VERIFIED');
           setStatusMessage('All project files updated in workspace. Review and run tests.');
           setIsAutonomousRunning(false);

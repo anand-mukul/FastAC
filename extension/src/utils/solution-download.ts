@@ -334,8 +334,8 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
 }
 
 /**
- * Merges solved files from a multi-file session (and companion read-only workspace files
- * that are not currently unsolved placeholders) for ZIP packaging.
+ * Collects ONLY edited/generated files from a multi-file session (and explicit backend
+ * `workspace_files` responses) for ZIP packaging, excluding untouched read-only/starter files.
  */
 export function buildMultiFileDownloadEntries(
   session?: MultiFileSessionLike | null,
@@ -348,43 +348,9 @@ export function buildMultiFileDownloadEntries(
     return { rel, relKey: rel.toLowerCase(), base, baseKey: base.toLowerCase() };
   };
 
-  const pendingRelKeys = new Set<string>();
-  const pendingBaseKeys = new Set<string>();
-  const solvedRelKeys = new Set<string>();
-  const solvedBaseKeys = new Set<string>();
-
-  if (session && Array.isArray(session.files)) {
-    for (const f of session.files) {
-      const fn = (f.filename || '').trim();
-      if (!fn) continue;
-      const { relKey, baseKey } = relToParts(fn);
-      if (f.code && f.code.trim()) {
-        solvedRelKeys.add(relKey);
-        solvedBaseKeys.add(baseKey);
-      } else {
-        pendingRelKeys.add(relKey);
-        pendingBaseKeys.add(baseKey);
-      }
-    }
-  }
-
-  // 1. Include read-only / companion workspace files from initial_files (excluding unsolved stubs)
-  if (session?.initial_files && typeof session.initial_files === 'object') {
-    for (const [fn, content] of Object.entries(session.initial_files)) {
-      if (!fn || fn.toLowerCase() === 'main' || typeof content !== 'string' || !content.trim()) {
-        continue;
-      }
-      const { rel, relKey, baseKey } = relToParts(fn);
-      if ((pendingRelKeys.has(relKey) || pendingBaseKeys.has(baseKey)) && !solvedRelKeys.has(relKey) && !solvedBaseKeys.has(baseKey)) {
-        continue;
-      }
-      merged.set(relKey, { filename: rel, content });
-    }
-  }
-
   const upsertSolvedEntry = (rawName: string, code: string) => {
+    if (!rawName || rawName.toLowerCase() === 'main' || !code.trim()) return;
     const { rel, relKey, baseKey } = relToParts(rawName);
-    // Replace any matching initial_files starter copy whether keyed by full path or basename
     if (merged.has(relKey)) {
       merged.set(relKey, { filename: rel, content: code });
       return;
@@ -399,7 +365,7 @@ export function buildMultiFileDownloadEntries(
     merged.set(relKey, { filename: rel, content: code });
   };
 
-  // 2. Overlay solved session files (AI-generated implementations override starter files).
+  // 1. Include solved/edited session files (never untouched initial_files)
   if (session && Array.isArray(session.files)) {
     for (const f of session.files) {
       const fn = (f.filename || '').trim();
@@ -408,7 +374,7 @@ export function buildMultiFileDownloadEntries(
     }
   }
 
-  // 3. Overlay explicit backend `workspace_files` payload entries if present.
+  // 2. Overlay explicit backend `workspace_files` payload entries if present.
   if (Array.isArray(workspaceFilesResponse)) {
     for (const wf of workspaceFilesResponse) {
       const fn = (wf?.filename || '').trim();

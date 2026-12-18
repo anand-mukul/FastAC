@@ -107,7 +107,7 @@ export function getDefaultWebPortalUrl(): string {
   const isProd = typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.PROD);
   const raw =
     (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_WEB_PORTAL_URL) ||
-    (isProd ? 'https://fastac.dev' : 'http://localhost:3000');
+    (isProd ? 'https://fastac.vercel.app' : 'http://localhost:3000');
   return String(raw).replace(/\/$/, '');
 }
 

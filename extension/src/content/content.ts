@@ -303,9 +303,13 @@ function isValidJWT(token: string): boolean {
   }
 
   // --- BI-DIRECTIONAL AUTH SYNCHRONIZATION BRIDGE (Web <-> Extension) ---
-  const defaultPortalFallback = (import.meta as any).env?.PROD ? 'https://fastac.dev' : 'http://localhost:3000';
+  const defaultPortalFallback = (import.meta as any).env?.PROD ? 'https://fastac.vercel.app' : 'http://localhost:3000';
   const configuredPortalUrl = (import.meta as any).env?.VITE_WEB_PORTAL_URL || defaultPortalFallback;
   const TRUSTED_PORTAL_ORIGINS = new Set<string>();
+
+  if ((import.meta as any).env?.PROD) {
+    TRUSTED_PORTAL_ORIGINS.add('https://fastac.vercel.app');
+  }
 
   try {
     TRUSTED_PORTAL_ORIGINS.add(new URL(configuredPortalUrl).origin);

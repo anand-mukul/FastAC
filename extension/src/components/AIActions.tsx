@@ -30,7 +30,7 @@ import { ClipboardManager } from '../clipboard/clipboard-manager';
 import { StorageService } from '../services/storage';
 import {
   buildMultiFileDownloadEntries,
-  downloadMultiFileZip,
+  downloadSolution,
 } from '../utils/solution-download';
 import {
   buildCompactWorkspaceContext,
@@ -266,21 +266,26 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
   const handleDownloadMultiFileZip = () => {
     if (multiFileDownloadEntries.length === 0) {
-      onNotify('Generate at least one file before downloading ZIP', true);
+      onNotify('Generate at least one file before downloading', true);
       return;
     }
     try {
-      const result = downloadMultiFileZip({
+      const result = downloadSolution({
         files: multiFileDownloadEntries,
+        language: multiFileSession?.selected_language || selectedLanguage,
         problemName:
           multiFileSession?.problem_title ||
           problemContext?.problemCode ||
           problemContext?.problemTitle ||
           'fastac-project',
       });
-      onNotify(`Downloaded ${result.filename} (${result.fileCount} files)`);
+      onNotify(
+        result.mode === 'zip'
+          ? `Downloaded ${result.filename} (${result.fileCount} edited files)`
+          : `Downloaded ${result.filename}`
+      );
     } catch (err: any) {
-      onNotify(err?.message || 'Failed to create ZIP archive', true);
+      onNotify(err?.message || 'Failed to download solution', true);
     }
   };
 
@@ -1263,12 +1268,17 @@ export const AIActions: React.FC<AIActionsProps> = ({
                     type="button"
                     onClick={handleDownloadMultiFileZip}
                     className="fa-btn-secondary w-full py-1.5 px-2.5 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 border border-indigo-500/25 flex items-center justify-center gap-1.5 cursor-pointer"
-                    title="Download solved project files as a ZIP archive"
+                    title={
+                      multiFileDownloadEntries.length >= 2
+                        ? 'Download edited project files as a ZIP archive'
+                        : 'Download solved file'
+                    }
                   >
                     <Download className="w-3.5 h-3.5 text-indigo-400" />
                     <span>
-                      Download Project ZIP ({completedMultiCount}/{multiFileSession.files.length}{' '}
-                      {multiFileSession.files.length === 1 ? 'file' : 'files'})
+                      {multiFileDownloadEntries.length >= 2
+                        ? `Download Project ZIP (${multiFileDownloadEntries.length} ${multiFileDownloadEntries.length === 1 ? 'file' : 'files'})`
+                        : `Download Solved File (${multiFileDownloadEntries[0].filename.split('/').pop() || 'file'})`}
                     </span>
                   </button>
                 )}
