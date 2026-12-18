@@ -319,9 +319,8 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
   const handleUpgradePlan = async (plan: SubscriptionPlan) => {
     setCheckoutLoading(plan.id);
     try {
-      const order = await AuthService.createOrder(plan.id, appliedCoupon || undefined);
       const webUrl = AuthService.getWebPortalUrl();
-      let checkoutUrl = `${webUrl}/pricing?order_id=${encodeURIComponent(order.order_id)}&plan_id=${encodeURIComponent(plan.id)}`;
+      let checkoutUrl = `${webUrl}/pricing?plan_id=${encodeURIComponent(plan.id)}&checkout=1`;
       if (appliedCoupon) {
         checkoutUrl += `&coupon=${encodeURIComponent(appliedCoupon)}`;
       }

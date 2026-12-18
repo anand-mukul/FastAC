@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   paymentsApi,
+  subscriptionApi,
   SubscriptionSummary,
   parseErrorMessage,
   PLAN_FREE,
@@ -57,6 +58,8 @@ interface PricingTableProps {
   currentSub?: SubscriptionSummary | null;
   onSuccess?: () => void;
   initialCoupon?: string;
+  initialPlanId?: string;
+  autoCheckout?: boolean;
 }
 
 interface SandboxOrder {
@@ -73,20 +76,40 @@ function loadRazorpayScript(): Promise<boolean> {
     if (typeof window === "undefined") return resolve(false);
     if ((window as any).Razorpay) return resolve(true);
 
-    const existing = document.querySelector(
+    const existing = document.querySelector<HTMLScriptElement>(
       'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
     );
     if (existing) {
-      existing.addEventListener("load", () => resolve(true));
-      existing.addEventListener("error", () => resolve(false));
-      return;
+      if (existing.dataset.loaded === "true") {
+        return resolve(Boolean((window as any).Razorpay));
+      }
+      if (existing.dataset.failed === "true") {
+        existing.remove();
+      } else {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok && Boolean((window as any).Razorpay));
+        };
+        existing.addEventListener("load", () => finish(true), { once: true });
+        existing.addEventListener("error", () => finish(false), { once: true });
+        setTimeout(() => finish(Boolean((window as any).Razorpay)), 6000);
+        return;
+      }
     }
 
     const script = document.createElement("script");
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
     script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
+    script.onload = () => {
+      script.dataset.loaded = "true";
+      resolve(true);
+    };
+    script.onerror = () => {
+      script.dataset.failed = "true";
+      resolve(false);
+    };
     document.body.appendChild(script);
   });
 }
@@ -95,6 +118,8 @@ export function PricingTable({
   currentSub,
   onSuccess,
   initialCoupon,
+  initialPlanId,
+  autoCheckout = false,
 }: PricingTableProps) {
   const router = useRouter();
   const { user } = useAuth();
@@ -105,6 +130,7 @@ export function PricingTable({
   const [showComparison, setShowComparison] = useState(false);
   const [sandboxOrder, setSandboxOrder] = useState<SandboxOrder | null>(null);
   const [isSimulatingPayment, setIsSimulatingPayment] = useState(false);
+  const autoLaunchedRef = useRef(false);
 
   useEffect(() => {
     loadRazorpayScript();
@@ -224,11 +250,33 @@ export function PricingTable({
         }
       }
     } catch (err) {
-      toast.error(parseErrorMessage(err, "Failed to initiate pass checkout."));
+      const msg = parseErrorMessage(err, "Failed to initiate pass checkout.");
+      if (couponCode.trim() && msg.toLowerCase().includes("100% free pass")) {
+        try {
+          const redeemRes = await subscriptionApi.redeemPromo(couponCode.trim(), planId);
+          toast.success(redeemRes.message || "Promotional pass activated!");
+          if (onSuccess) onSuccess();
+          window.location.reload();
+          return;
+        } catch (redeemErr) {
+          toast.error(parseErrorMessage(redeemErr, "Failed to redeem promotional pass."));
+          return;
+        }
+      }
+      toast.error(msg);
     } finally {
       setLoadingPlan(null);
     }
   };
+
+  useEffect(() => {
+    if (!autoCheckout || !initialPlanId || !user || autoLaunchedRef.current) return;
+    if (initialPlanId === PLAN_CORE_PASS || initialPlanId === PLAN_AUTOPILOT_PASS) {
+      autoLaunchedRef.current = true;
+      void handleCheckout(initialPlanId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoCheckout, initialPlanId, user]);
 
   const handleSandboxSimulate = async () => {
     if (!sandboxOrder) return;

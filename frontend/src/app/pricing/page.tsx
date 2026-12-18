@@ -67,6 +67,8 @@ function PricingContent() {
   const { user } = useAuth();
   const searchParams = useSearchParams();
   const initialCoupon = (searchParams.get("coupon") || searchParams.get("coupon_code") || "").toUpperCase();
+  const initialPlanId = (searchParams.get("plan_id") || "").toUpperCase();
+  const autoCheckout = searchParams.get("checkout") === "1";
 
   return (
     <div className="min-h-screen bg-[#08090a] text-zinc-100 flex flex-col font-sans selection:bg-zinc-800 selection:text-white relative">
@@ -154,7 +156,11 @@ function PricingContent() {
         </div>
 
         {/* Pricing Table Component */}
-        <PricingTable initialCoupon={initialCoupon} />
+        <PricingTable
+          initialCoupon={initialCoupon}
+          initialPlanId={initialPlanId}
+          autoCheckout={autoCheckout}
+        />
 
         {/* 3 Core Highlights (Linear Elevated Cards) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 w-full">

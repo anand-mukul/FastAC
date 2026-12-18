@@ -75,12 +75,15 @@ async def handle_razorpay_webhook(
     request: Request,
     db: AsyncSession = Depends(get_db),
     x_razorpay_signature: Optional[str] = Header(default=None, alias="X-Razorpay-Signature"),
+    x_razorpay_event_id: Optional[str] = Header(default=None, alias="X-Razorpay-Event-Id"),
 ):
     """
     Ingests and processes Razorpay webhooks idempotently with raw HMAC signature verification.
     """
     raw_body = await request.body()
-    return await PaymentService.process_webhook(db, raw_body, x_razorpay_signature)
+    return await PaymentService.process_webhook(
+        db, raw_body, x_razorpay_signature, event_id_header=x_razorpay_event_id
+    )
 
 
 @router.get("/history", response_model=List[PaymentHistoryItem])

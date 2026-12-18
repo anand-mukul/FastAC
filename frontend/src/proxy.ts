@@ -44,8 +44,8 @@ export function proxy(request: NextRequest) {
       "img-src 'self' data: https:",
       "font-src 'self' data: https:",
       "style-src 'self' 'unsafe-inline' https:",
-      "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://accounts.google.com",
-      "frame-src https://api.razorpay.com https://checkout.razorpay.com https://accounts.google.com",
+      "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://*.razorpay.com https://accounts.google.com",
+      "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com https://accounts.google.com",
       "connect-src 'self' https: http://127.0.0.1:8000 http://localhost:8000",
     ].join("; "),
   );

@@ -752,6 +752,18 @@ export const subscriptionApi = {
       method: 'POST',
     });
   },
+
+  async redeemPromo(code: string, planId?: string) {
+    return fetchWithAuth<{
+      success: boolean;
+      message: string;
+      plan_name: string;
+      duration_days: number;
+    }>('/api/subscription/redeem-promo', {
+      method: 'POST',
+      body: JSON.stringify({ code, plan_id: planId || 'PLAN_AUTOPILOT_PASS' }),
+    });
+  },
 };
 
 // ----------------- Devices API -----------------

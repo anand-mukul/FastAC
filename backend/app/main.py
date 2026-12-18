@@ -204,6 +204,7 @@ app.add_middleware(
         "X-FastAC-Model",
         "X-FastAC-Provider",
         "X-Metrics-Token",
+        "X-Razorpay-Event-Id",
         "X-Razorpay-Signature",
         "X-Request-ID",
         "X-Requested-With",

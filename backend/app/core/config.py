@@ -282,6 +282,32 @@ class Settings(BaseSettings):
         return origins
 
     @property
+    def is_razorpay_configured(self) -> bool:
+        """True only when non-placeholder Razorpay Key ID and Key Secret are configured."""
+        key_id = (self.RAZORPAY_KEY_ID or "").strip()
+        key_sec = (self.RAZORPAY_KEY_SECRET or "").strip()
+        if not key_id or not key_sec:
+            return False
+        if not key_id.startswith(("rzp_test_", "rzp_live_")):
+            return False
+        lower_id = key_id.lower()
+        lower_sec = key_sec.lower()
+        blocked_markers = ("_your_", "your_razorpay_", "fastac_sandbox", "fastac_dummy", "placeholder", "dummy")
+        if any(m in lower_id for m in blocked_markers) or any(m in lower_sec for m in blocked_markers):
+            return False
+        return True
+
+    @property
+    def is_razorpay_webhook_configured(self) -> bool:
+        """True when a non-placeholder Razorpay webhook secret is configured."""
+        sec = (self.RAZORPAY_WEBHOOK_SECRET or "").strip()
+        if not sec:
+            return False
+        lower_sec = sec.lower()
+        blocked_markers = ("your_razorpay_", "dummy", "placeholder")
+        return not any(m in lower_sec for m in blocked_markers)
+
+    @property
     def extension_origin_regex(self) -> str:
         """Pins Chrome Extension origins to configured IDs in production when provided."""
         import re as _re
@@ -311,20 +337,8 @@ class Settings(BaseSettings):
             if not self.JWT_SECRET_KEY or self.JWT_SECRET_KEY == default_secret or len(self.JWT_SECRET_KEY) < 32:
                 raise ValueError("JWT_SECRET_KEY must be set to a strong 32+ character secret in production.")
 
-            dummy_rzp_values = {
-                "rzp_test_fastac_sandbox_id",
-                "rzp_test_fastac_dummy_secret",
-                "rzp_webhook_secret_dummy_12345",
-            }
-            if (
-                not self.RAZORPAY_KEY_ID
-                or self.RAZORPAY_KEY_ID in dummy_rzp_values
-                or not self.RAZORPAY_KEY_SECRET
-                or self.RAZORPAY_KEY_SECRET in dummy_rzp_values
-                or not self.RAZORPAY_WEBHOOK_SECRET
-                or self.RAZORPAY_WEBHOOK_SECRET in dummy_rzp_values
-            ):
-                raise ValueError("Live Razorpay credentials and webhook secret must be configured in production.")
+            if not self.is_razorpay_configured or not self.is_razorpay_webhook_configured:
+                raise ValueError("Valid Razorpay credentials and webhook secret must be configured in production.")
 
         provider = self.AI_PROVIDER.lower().strip()
         # Keep each provider's API key isolated; only map AI_MODEL when explicitly unset

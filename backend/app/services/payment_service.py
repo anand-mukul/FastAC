@@ -3,6 +3,7 @@ FastAC — Razorpay Payment & Webhook Integration Service
 Enforces server-calculated pricing, HMAC SHA-256 signature verification, and idempotent webhook processing.
 """
 
+import asyncio
 import hmac
 import hashlib
 import json
@@ -76,13 +77,19 @@ class PaymentService:
             discount_paise = validation["discount_paise"]
             final_price = validation["final_price"]
             applied_code = validation["code"]
+            if validation.get("is_free") or final_price <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Promo code '{applied_code}' grants a 100% free pass. Redeem it directly without Razorpay checkout.",
+                )
+            # Razorpay strictly requires order amount >= 100 paise (₹1 INR)
+            if 0 < final_price < 100:
+                final_price = 100
+                discount_paise = max(0, plan.price - final_price)
 
         # Generate order identifier (fail-closed in production; test mock order allowed only in non-production)
         is_prod = (settings.ENVIRONMENT or "").lower().strip() == "production"
-        has_live_rzp = bool(
-            settings.RAZORPAY_KEY_ID
-            and not settings.RAZORPAY_KEY_ID.startswith("rzp_test_fastac_sandbox")
-        )
+        has_live_rzp = settings.ENVIRONMENT != "test" and settings.is_razorpay_configured
         if is_prod and not has_live_rzp:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -100,7 +107,10 @@ class PaymentService:
                     "receipt": f"rcpt_{user.id[:8]}_{int(datetime.now().timestamp())}",
                     "notes": {"user_id": user.id, "plan_id": plan.id, "coupon": applied_code or ""},
                 }
-                rzp_order = client.order.create(data=order_payload)
+                rzp_order = await asyncio.wait_for(
+                    asyncio.to_thread(client.order.create, data=order_payload),
+                    timeout=15.0,
+                )
                 order_id = rzp_order["id"]
             except Exception as e:
                 if is_prod:
@@ -269,14 +279,25 @@ class PaymentService:
 
     @classmethod
     async def process_webhook(
-        cls, db: AsyncSession, raw_body: bytes, signature_header: Optional[str]
+        cls,
+        db: AsyncSession,
+        raw_body: bytes,
+        signature_header: Optional[str],
+        event_id_header: Optional[str] = None,
     ) -> WebhookProcessingResult:
         """
         Processes Razorpay incoming webhooks idempotently:
-        1. Verifies HMAC signature on raw body.
-        2. Deduplicates event by event_id.
+        1. Verifies HMAC signature on raw body against RAZORPAY_WEBHOOK_SECRET.
+        2. Deduplicates event using X-Razorpay-Event-Id header (Razorpay standard) or body fallback.
         3. Updates payment and subscription states in an atomic transaction.
         """
+        is_prod = (settings.ENVIRONMENT or "").lower().strip() == "production"
+        if is_prod and not settings.is_razorpay_webhook_configured:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Razorpay webhook secret is not configured.",
+            )
+
         if not signature_header:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -301,8 +322,21 @@ class PaymentService:
         except Exception:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Malformed webhook JSON.")
 
-        event_id = payload.get("event_id") or payload.get("id") or str(uuid.uuid4())
         event_type = payload.get("event", "unknown")
+        payload_root = payload.get("payload", {}) or {}
+        payload_entity = (payload_root.get("payment") or {}).get("entity", {}) or {}
+        order_entity = (payload_root.get("order") or {}).get("entity", {}) or {}
+        order_id = payload_entity.get("order_id") or order_entity.get("id")
+        payment_id = payload_entity.get("id")
+
+        # Razorpay delivers unique event ID in X-Razorpay-Event-Id HTTP header; fall back deterministically
+        raw_hdr_id = (event_id_header or "").strip()
+        event_id = (
+            raw_hdr_id
+            or payload.get("event_id")
+            or payload.get("id")
+            or f"rzp:{event_type}:{payment_id or order_id or hashlib.sha256(raw_body).hexdigest()[:16]}"
+        )
 
         # IDEMPOTENCY CHECK: Check if event_id has already been processed
         event_query = select(WebhookEvent).where(WebhookEvent.event_id == event_id)
@@ -333,27 +367,24 @@ class PaymentService:
 
         # Handle specific events
         now = utc_now()
-        payload_entity = payload.get("payload", {}).get("payment", {}).get("entity", {})
-        order_id = payload_entity.get("order_id")
-        payment_id = payload_entity.get("id")
 
-        if event_type == "payment.captured" and order_id:
+        if event_type in ("payment.captured", "order.paid") and order_id:
             pay_q = select(Payment).where(Payment.provider_order_id == order_id).with_for_update()
             pay_res = await db.execute(pay_q)
             pay_rec = pay_res.scalars().first()
             if pay_rec and (pay_rec.payment_status or "").upper() != PaymentStatus.CAPTURED.value:
                 pay_rec.payment_status = PaymentStatus.CAPTURED.value
-                pay_rec.provider_payment_id = payment_id
+                pay_rec.provider_payment_id = payment_id or pay_rec.provider_payment_id
                 pay_rec.verified_at = now
                 await cls._record_coupon_redemption_once(db, pay_rec)
-                notes = payload_entity.get("notes", {}) or {}
+                notes = payload_entity.get("notes") or order_entity.get("notes") or {}
                 authoritative_plan_id = pay_rec.plan_id or notes.get("plan_id") or "PLAN_CORE_PASS"
                 sub = await SubscriptionService.activate_subscription(
                     db,
                     user_id=pay_rec.user_id,
                     plan_id=authoritative_plan_id,
                     provider="razorpay",
-                    provider_sub_id=f"sub_{payment_id}" if payment_id else None,
+                    provider_sub_id=f"sub_{payment_id or order_id}",
                 )
                 pay_rec.subscription_id = sub.id
 

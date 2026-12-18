@@ -1083,6 +1083,7 @@ async def refund_payment(
     Executes a verified refund on an individual payment (calling Razorpay SDK when live).
     Enforces mandatory administrative reason and updates subscription entitlements. Audited.
     """
+    import asyncio
     from app.core.config import settings
 
     pay_q = select(Payment).where(Payment.id == payment_id)
@@ -1100,9 +1101,7 @@ async def refund_payment(
     provider_refund_id = None
     is_live_razorpay = (
         settings.ENVIRONMENT != "test"
-        and settings.RAZORPAY_KEY_ID
-        and settings.RAZORPAY_KEY_SECRET
-        and not settings.RAZORPAY_KEY_ID.startswith("rzp_test_fastac_sandbox")
+        and settings.is_razorpay_configured
         and pay.provider_payment_id
         and not pay.provider_payment_id.startswith("pay_sandbox_")
     )
@@ -1110,13 +1109,17 @@ async def refund_payment(
         try:
             import razorpay
             client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
-            refund_resp = client.payment.refund(
-                pay.provider_payment_id,
-                {
-                    "amount": refund_amount,
-                    "speed": "normal",
-                    "notes": {"reason": payload.reason, "admin_id": admin.id},
-                },
+            refund_resp = await asyncio.wait_for(
+                asyncio.to_thread(
+                    client.payment.refund,
+                    pay.provider_payment_id,
+                    {
+                        "amount": refund_amount,
+                        "speed": "normal",
+                        "notes": {"reason": payload.reason, "admin_id": admin.id},
+                    },
+                ),
+                timeout=15.0,
             )
             provider_refund_id = refund_resp.get("id")
         except Exception as exc:
