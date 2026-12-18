@@ -1,244 +1,152 @@
 import React from "react";
 import Link from "next/link";
-import { Sparkles, ArrowLeft, Scale, AlertCircle, CheckCircle2, ChevronRight } from "lucide-react";
+import { Scale, CheckCircle2, AlertCircle } from "lucide-react";
 import type { Metadata } from "next";
+import { PublicPolicyShell, SUPPORT_EMAIL } from "@/components/public/policy-layout";
 
 export const metadata: Metadata = {
   title: "Terms of Service & Conditions — FastAC",
   description:
-    "Official FastAC Terms of Service, platform usage guidelines, sprint pass terms, and developer fair-use policies.",
+    "Official FastAC Terms & Conditions covering digital Sprint Pass licensing, transparent INR pricing, intellectual property ownership, and fair use.",
 };
 
 const sections = [
   { id: "sec-1", title: "01. Acceptance of Terms" },
-  { id: "sec-2", title: "02. License Grant & Quotas" },
-  { id: "sec-3", title: "03. Sprint Passes & Billing" },
+  { id: "sec-2", title: "02. Digital Service & Quotas" },
+  { id: "sec-3", title: "03. Sprint Passes & Payment Terms" },
   { id: "sec-4", title: "04. Acceptable Use & Conduct" },
   { id: "sec-5", title: "05. Intellectual Property" },
-  { id: "sec-6", title: "06. Liability & Disclaimer" },
-  { id: "sec-7", title: "07. Governing Law & Contact" },
+  { id: "sec-6", title: "06. Liability & Service Availability" },
+  { id: "sec-7", title: "07. Amendments & Contact" },
 ];
 
 export default function TermsPage() {
-  const lastUpdated = "November 10, 2026";
+  const lastUpdated = "December 18, 2026";
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
-      {/* Header */}
-      <header className="h-16 border-b border-white/[0.08] px-6 lg:px-12 flex items-center justify-between sticky top-0 bg-zinc-950/85 backdrop-blur-md z-30">
-        <Link href="/" className="flex items-center gap-2.5 group">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/20 group-hover:scale-105 transition">
-            <Sparkles className="w-4 h-4" />
-          </div>
-          <span className="font-semibold text-sm tracking-tight text-white">FastAC</span>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">
-            TERMS
-          </span>
-        </Link>
-
-        <div className="flex items-center gap-4">
-          <Link
-            href="/privacy"
-            className="text-xs text-zinc-400 hover:text-white transition hidden sm:inline"
-          >
-            Privacy Policy
-          </Link>
-          <Link
-            href="/refund"
-            className="text-xs text-zinc-400 hover:text-white transition hidden sm:inline"
-          >
-            Refund Policy
-          </Link>
-          <Link
-            href="/"
-            className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white text-xs font-medium flex items-center gap-1.5 border border-white/[0.08] transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Home</span>
-          </Link>
-        </div>
-      </header>
-
-      {/* Main Content Layout */}
-      <main className="flex-1 py-14 px-6 lg:px-12 max-w-6xl mx-auto w-full">
-        {/* Title Block */}
-        <div className="space-y-3 pb-8 border-b border-white/[0.08] max-w-4xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded bg-zinc-900 border border-zinc-800 text-indigo-400 text-xs font-mono">
-            <Scale className="w-3.5 h-3.5" />
-            <span>Developer Terms of Agreement</span>
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
-            Terms of Service &amp; Conditions
-          </h1>
-          <p className="text-xs text-zinc-400 font-mono">
-            Last Updated: {lastUpdated} • Applicable to Web Portal &amp; Chromium Extension
-          </p>
-        </div>
-
-        {/* Policy Highlights */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 my-8 max-w-4xl">
-          <div className="p-4 rounded-xl bg-zinc-900/40 border border-white/[0.08] space-y-1.5">
-            <div className="flex items-center gap-2 text-indigo-400 text-xs font-semibold">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <span>Full Ownership of Generated Code</span>
+    <PublicPolicyShell
+      badgeLabel="Terms"
+      kickerIcon={<Scale className="w-3.5 h-3.5" />}
+      kickerText="Developer Terms of Agreement"
+      title="Terms of Service &amp; Conditions"
+      subtitle={`Last Updated: ${lastUpdated} • Applicable to Web Portal & Chromium Extension`}
+      sections={sections}
+      highlights={
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="p-4 rounded-xl bg-zinc-900/45 border border-zinc-800/80 space-y-1.5">
+            <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>100% Ownership of Your Code</span>
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              You own all intellectual property rights to the source code generated, refactored, or synthesized by FastAC.
+              You retain full intellectual property ownership over all code, implementations, and project outputs produced while using FastAC.
             </p>
           </div>
 
-          <div className="p-4 rounded-xl bg-zinc-900/40 border border-white/[0.08] space-y-1.5">
+          <div className="p-4 rounded-xl bg-zinc-900/45 border border-zinc-800/80 space-y-1.5">
             <div className="flex items-center gap-2 text-amber-400 text-xs font-semibold">
               <AlertCircle className="w-4 h-4" />
-              <span>Fair Use in Contests</span>
+              <span>One-Time Sprint Passes</span>
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Users must comply with individual contest rules and institutional honor codes when participating in evaluated tests.
+              All paid tiers activate instantly after Razorpay confirmation for fixed durations with zero recurring card auto-debits.
             </p>
           </div>
         </div>
+      }
+    >
+      <section id="sec-1" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">01.</span>
+          Acceptance of Terms
+        </h2>
+        <p>
+          By creating an account on <span className="font-mono text-zinc-100">https://fastac.vercel.app</span>, installing the FastAC browser extension, or purchasing a digital Sprint Pass, you agree to comply with these Terms of Service &amp; Conditions along with our{" "}
+          <Link href="/privacy" className="text-zinc-200 underline underline-offset-4 decoration-zinc-700 hover:text-white">Privacy Policy</Link>,{" "}
+          <Link href="/refund" className="text-zinc-200 underline underline-offset-4 decoration-zinc-700 hover:text-white">Cancellation &amp; Refund Policy</Link>, and{" "}
+          <Link href="/shipping" className="text-zinc-200 underline underline-offset-4 decoration-zinc-700 hover:text-white">Delivery Policy</Link>.
+        </p>
+      </section>
 
-        {/* Two-Column Editorial Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 pt-4">
-          {/* Sticky Table of Contents Sidebar */}
-          <aside className="lg:col-span-4 hidden lg:block">
-            <div className="sticky top-24 space-y-3 p-4 rounded-xl bg-zinc-900/30 border border-white/[0.06] text-xs">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400 font-semibold block">
-                Table of Contents
-              </span>
-              <nav className="space-y-1.5">
-                {sections.map((s) => (
-                  <a
-                    key={s.id}
-                    href={`#${s.id}`}
-                    className="flex items-center justify-between text-zinc-400 hover:text-white transition py-1 text-[11px]"
-                  >
-                    <span>{s.title}</span>
-                    <ChevronRight className="w-3 h-3 text-zinc-600" />
-                  </a>
-                ))}
-              </nav>
-            </div>
-          </aside>
+      <section id="sec-2" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">02.</span>
+          Digital Platform Description &amp; Plan Quotas
+        </h2>
+        <p>
+          FastAC grants you a limited, non-exclusive, non-transferable, revocable digital license for individual software engineering and learning workflows strictly within active plan limits:
+        </p>
+        <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
+          <li><strong>Free Tier (₹0):</strong> 5 AI problem-solving requests/day, 1 registered Chromium device.</li>
+          <li><strong>Core Pass (₹21):</strong> 25 AI problem-solving requests/day, 1 registered browser device, 24-hour digital validity window.</li>
+          <li><strong>AutoPilot Pass (₹61):</strong> 100 AI requests/day plus unlimited personal BYOK dispatches, up to 3 registered devices, 7-day (168-hour) digital validity window.</li>
+        </ul>
+      </section>
 
-          {/* Policy Text Column */}
-          <div className="lg:col-span-8 space-y-10 text-xs text-zinc-300 leading-relaxed">
-            <section id="sec-1" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">01.</span>
-                Acceptance of Terms
-              </h2>
-              <p>
-                By creating an account, installing the FastAC Chrome extension, or purchasing a Sprint Pass on the FastAC platform, you agree to be bound by these Terms of Service. If you do not agree to these terms, you must not access or use the software.
-              </p>
-            </section>
+      <section id="sec-3" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">03.</span>
+          Sprint Passes &amp; Payment Terms
+        </h2>
+        <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
+          <li>All paid Sprint Passes are fixed-term digital access passes (24 hours for Core Pass; 7 days for AutoPilot Pass) activated electronically upon payment confirmation.</li>
+          <li>FastAC does <strong>not</strong> create standing recurring mandates or automatically debit your payment method upon expiry.</li>
+          <li>Payments are processed securely via Razorpay in Indian Rupees (INR / ₹) via UPI, Credit/Debit Cards, NetBanking, or supported Wallets inclusive of applicable taxes.</li>
+          <li>Upon expiration, accounts automatically revert cleanly to the Free Tier with zero cancellation penalties.</li>
+        </ul>
+      </section>
 
-            <section id="sec-2" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">02.</span>
-                Platform Description &amp; License Grant
-              </h2>
-              <p>
-                FastAC grants you a limited, non-exclusive, non-transferable, revocable license to use the FastAC platform and browser extension for personal or internal software development purposes, strictly in accordance with your active plan quotas:
-              </p>
-              <ul className="list-disc pl-5 space-y-1 text-zinc-300">
-                <li><strong>Free Community Tier:</strong> 5 AI problem-solving requests/day, 1 registered browser device.</li>
-                <li><strong>Core Pass:</strong> 25 AI problem-solving requests/day, 1 registered browser device, 24-hour validity.</li>
-                <li><strong>AutoPilot Pass:</strong> 100 AI problem-solving requests/day (unlimited with BYOK), 3 registered browser devices, 7-day validity.</li>
-              </ul>
-            </section>
+      <section id="sec-4" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">04.</span>
+          Acceptable Use &amp; Conduct
+        </h2>
+        <p>When using FastAC, you agree not to:</p>
+        <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
+          <li>Reverse-engineer, decompile, resell, or redistribute platform APIs, extension packages, or verification harnesses.</li>
+          <li>Share authentication credentials, session tokens, or device slots to circumvent plan limits.</li>
+          <li>Launch automated scraping, bot floods, or abusive traffic against backend endpoints.</li>
+          <li>Use the software in violation of third-party evaluation rules, academic policies, or contest honor codes where automated assistance is prohibited.</li>
+        </ul>
+      </section>
 
-            <section id="sec-3" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">03.</span>
-                Sprint Passes &amp; Payment Terms
-              </h2>
-              <p>
-                FastAC operates on a modern <strong>Sprint Pass</strong> billing model rather than automated recurring debits:
-              </p>
-              <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
-                <li>Sprint Passes are one-time fixed duration access windows (24 hours for Core Pass, 7 days for AutoPilot Pass).</li>
-                <li>We do <strong>not</strong> enroll your card in automated monthly renewals or standing mandates.</li>
-                <li>All payments are securely processed via Razorpay in INR (₹) inclusive of applicable taxes.</li>
-                <li>Upon pass expiration, your account gracefully transitions back to the Free Community Tier without service disruption or penalty fees.</li>
-              </ul>
-            </section>
+      <section id="sec-5" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">05.</span>
+          Intellectual Property
+        </h2>
+        <p>
+          The FastAC brand, user interface, orchestrator engine, and extension software remain the intellectual property of FastAC. You retain 100% ownership over all user-authored prompts and AI-synthesized source code generated for your projects.
+        </p>
+      </section>
 
-            <section id="sec-4" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">04.</span>
-                Acceptable Use &amp; Code of Conduct
-              </h2>
-              <p>You agree NOT to:</p>
-              <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
-                <li>Attempt to reverse-engineer, decompile, or intercept proprietary AST parsing and EPC-PFS algorithms.</li>
-                <li>Share session tokens, handoff codes, or proxy endpoints with unauthorized third parties to bypass device limits.</li>
-                <li>Execute automated denial-of-service, rapid-fire bot scraping, or malicious scripts against FastAC backend APIs.</li>
-                <li>Violate applicable platform honor codes, contest rules, or employment evaluation guidelines where AI assistance is expressly prohibited.</li>
-              </ul>
-            </section>
+      <section id="sec-6" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">06.</span>
+          Service Warranty &amp; Limitation of Liability
+        </h2>
+        <p>
+          FastAC is provided digitally on an &quot;as is&quot; and &quot;as available&quot; basis. While AST verification harnesses check syntax and structure, developers remain responsible for reviewing generated code prior to submission or deployment. Total aggregate liability for any claim arising out of platform use is strictly limited to the amount paid by you for the active Sprint Pass transaction in question.
+        </p>
+      </section>
 
-            <section id="sec-5" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">05.</span>
-                Intellectual Property
-              </h2>
-              <p>
-                FastAC claims zero intellectual property or ownership rights over the code snippets, algorithmic solutions, and project files generated through the companion. All output produced during your usage remains entirely your intellectual property.
-              </p>
-            </section>
-
-            <section id="sec-6" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">06.</span>
-                Warranty Disclaimer &amp; Limitation of Liability
-              </h2>
-              <p>
-                The platform and extension are provided &quot;as is&quot; without warranties of any kind, whether express or implied. FastAC does not warrant that solution outputs will achieve 100% acceptance scores on all arbitrary competitive benchmarks or that execution will be uninterrupted. In no event shall FastAC be liable for indirect, incidental, or consequential damages exceeding the amount paid for your current pass.
-              </p>
-            </section>
-
-            <section id="sec-7" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">07.</span>
-                Governing Law &amp; Contact Us
-              </h2>
-              <p>
-                These Terms shall be governed by and construed in accordance with the laws of India. Any disputes arising under these Terms shall be subject to the exclusive jurisdiction of the competent courts in India.
-              </p>
-              <div className="p-3.5 rounded-lg bg-zinc-900 border border-white/[0.08] font-mono text-xs text-indigo-300">
-                legal@fastac.dev • FastAC Platform Compliance
-              </div>
-            </section>
-          </div>
-        </div>
-      </main>
-
-      {/* Footer with Generous Breathing Room */}
-      <footer className="border-t border-zinc-800/80 pt-16 pb-28 sm:pb-36 px-6 lg:px-12 flex flex-col sm:flex-row items-center justify-between text-xs sm:text-sm text-zinc-400 gap-6 mt-16">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-white">FastAC</span>
-          <span>•</span>
-          <span>Autonomous in-editor companion</span>
-        </div>
-        <div className="flex flex-wrap items-center justify-center gap-6 text-xs sm:text-sm text-zinc-400">
-          <Link href="/" className="hover:text-white transition">
-            Home
-          </Link>
-          <Link href="/privacy" className="hover:text-white transition">
-            Privacy Policy
-          </Link>
-          <Link href="/refund" className="hover:text-white transition">
-            Cancellation &amp; Refund
-          </Link>
-          <Link href="/pricing" className="hover:text-white transition">
-            Pricing
+      <section id="sec-7" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">07.</span>
+          Updates &amp; Contact Information
+        </h2>
+        <p>
+          We may update these Terms from time to time; updated versions take effect immediately upon publication on this page. For legal notices, billing questions, or compliance requests, contact our digital support team:
+        </p>
+        <div className="p-4 rounded-xl bg-zinc-900/70 border border-zinc-800 font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-zinc-100 underline underline-offset-4 decoration-zinc-600 hover:text-white">
+            {SUPPORT_EMAIL}
+          </a>
+          <Link href="/contact" className="text-zinc-400 hover:text-white transition">
+            Contact Us →
           </Link>
         </div>
-        <div className="text-zinc-500 text-xs">
-          © {new Date().getFullYear()} FastAC. All rights reserved.
-        </div>
-      </footer>
-    </div>
+      </section>
+    </PublicPolicyShell>
   );
 }

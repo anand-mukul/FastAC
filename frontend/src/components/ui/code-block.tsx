@@ -1,8 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Check, Copy, Terminal } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+import { Check, Copy } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface CodeBlockProps {
@@ -12,6 +11,68 @@ export interface CodeBlockProps {
   showLineNumbers?: boolean;
   highlightLines?: number[];
   className?: string;
+}
+
+const KEYWORD_REGEX =
+  /\b(using|namespace|class|struct|template|typename|public|private|static|void|int|long|bool|auto|const|return|if|else|for|while|break|continue|new|import|from|export|async|await|def|lambda|SELECT|FROM|WHERE|JOIN|LEFT|ORDER|BY|GROUP|AS|ON)\b|#include\b|#pragma\b/g;
+const STRING_OR_COMMENT_REGEX =
+  /(\/\/.*$|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|--.*$)/gm;
+
+function highlightLine(line: string): React.ReactNode {
+  const segments: { text: string; type: "plain" | "comment" | "string" | "keyword" }[] = [];
+  let cursor = 0;
+
+  const commentOrStringMatches = Array.from(line.matchAll(STRING_OR_COMMENT_REGEX));
+  for (const match of commentOrStringMatches) {
+    const idx = match.index ?? 0;
+    if (idx > cursor) {
+      segments.push({ text: line.slice(cursor, idx), type: "plain" });
+    }
+    const token = match[0];
+    const isComment =
+      token.startsWith("//") || token.startsWith("/*") || token.startsWith("--");
+    segments.push({ text: token, type: isComment ? "comment" : "string" });
+    cursor = idx + token.length;
+  }
+  if (cursor < line.length) {
+    segments.push({ text: line.slice(cursor), type: "plain" });
+  }
+
+  return segments.map((seg, i) => {
+    if (seg.type === "comment") {
+      return (
+        <span key={i} className="text-zinc-500">
+          {seg.text}
+        </span>
+      );
+    }
+    if (seg.type === "string") {
+      return (
+        <span key={i} className="text-zinc-300">
+          {seg.text}
+        </span>
+      );
+    }
+
+    const parts: React.ReactNode[] = [];
+    let kwCursor = 0;
+    for (const kwMatch of seg.text.matchAll(KEYWORD_REGEX)) {
+      const idx = kwMatch.index ?? 0;
+      if (idx > kwCursor) {
+        parts.push(seg.text.slice(kwCursor, idx));
+      }
+      parts.push(
+        <span key={`${i}-${idx}`} className="text-zinc-100 font-medium">
+          {kwMatch[0]}
+        </span>
+      );
+      kwCursor = idx + kwMatch[0].length;
+    }
+    if (kwCursor < seg.text.length) {
+      parts.push(seg.text.slice(kwCursor));
+    }
+    return <React.Fragment key={i}>{parts}</React.Fragment>;
+  });
 }
 
 export function CodeBlock({
@@ -24,124 +85,52 @@ export function CodeBlock({
 }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
 
-  const lines = code.trim().split("\n");
-
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Fallback
+      // Ignore clipboard failures in restricted environments
     }
   };
 
-  // Syntax highlighting helper for competitive programming tokens
-  const highlightLine = (line: string) => {
-    // Comments
-    if (line.trim().startsWith("//") || line.trim().startsWith("#")) {
-      return <span className="text-zinc-500 italic">{line}</span>;
-    }
-
-    // Replace keywords, types, strings with colored tokens
-    const parts = line.split(/(\b(?:struct|class|public|static|void|int|long|double|bool|if|else|while|for|return|import|include|def|import|from|in)\b|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+\b)/g);
-
-    return parts.map((part, i) => {
-      if (/^(struct|class|public|static|void|int|long|double|bool|if|else|while|for|return|import|include|def|from|in)$/.test(part)) {
-        return (
-          <span key={i} className="text-indigo-400 font-semibold">
-            {part}
-          </span>
-        );
-      }
-      if (/^"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'$/.test(part)) {
-        return (
-          <span key={i} className="text-emerald-400">
-            {part}
-          </span>
-        );
-      }
-      if (/^\d+$/.test(part)) {
-        return (
-          <span key={i} className="text-amber-400">
-            {part}
-          </span>
-        );
-      }
-      if (part.includes("cout") || part.includes("cin") || part.includes("System.out") || part.includes("sys.stdout") || part.includes("print")) {
-        return (
-          <span key={i} className="text-sky-300">
-            {part}
-          </span>
-        );
-      }
-      return <span key={i}>{part}</span>;
-    });
-  };
+  const lines = code.trimEnd().split("\n");
 
   return (
     <div
       className={cn(
-        "rounded-2xl border border-zinc-800/80 bg-zinc-950 shadow-2xl overflow-hidden font-mono text-xs text-zinc-300",
+        "rounded-lg border border-zinc-800 bg-[#0d0d10] overflow-hidden font-mono text-xs text-zinc-400",
         className
       )}
     >
-      {/* Header bar */}
-      <div className="h-10 px-4 bg-zinc-900/70 border-b border-zinc-800/80 flex items-center justify-between backdrop-blur-md">
-        <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-zinc-700/80 inline-block" />
-            <span className="w-2.5 h-2.5 rounded-full bg-zinc-700/80 inline-block" />
-            <span className="w-2.5 h-2.5 rounded-full bg-zinc-700/80 inline-block" />
-          </div>
-          {filename && (
-            <div className="flex items-center gap-1.5 pl-2 text-zinc-400 text-[11px] font-medium">
-              <Terminal className="w-3 h-3 text-indigo-400" />
-              <span>{filename}</span>
-            </div>
+      <div className="flex items-center justify-between px-3.5 py-2 border-b border-zinc-800/80 bg-zinc-900/50">
+        <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+          <span className="text-zinc-300">{filename || `solution.${language}`}</span>
+          <span className="text-zinc-600">&middot;</span>
+          <span className="uppercase text-[10px] text-zinc-500">{language}</span>
+        </div>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-100 transition-colors px-1.5 py-0.5 rounded cursor-pointer"
+          aria-label="Copy snippet"
+        >
+          {copied ? (
+            <>
+              <Check className="w-3 h-3 text-zinc-200" />
+              <span className="text-zinc-200">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="w-3 h-3" />
+              <span>Copy</span>
+            </>
           )}
-        </div>
-
-        <div className="flex items-center gap-3">
-          <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-zinc-800/80 text-zinc-400 border border-zinc-700/50">
-            {language}
-          </span>
-          <button
-            onClick={handleCopy}
-            className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
-            aria-label="Copy code"
-          >
-            <AnimatePresence mode="wait" initial={false}>
-              {copied ? (
-                <motion.div
-                  key="check"
-                  initial={{ scale: 0.8, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0.8, opacity: 0 }}
-                  className="flex items-center gap-1 text-emerald-400"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span className="text-[10px]">Copied</span>
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="copy"
-                  initial={{ scale: 0.8, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0.8, opacity: 0 }}
-                  className="flex items-center gap-1"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span className="text-[10px]">Copy</span>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </button>
-        </div>
+        </button>
       </div>
 
-      {/* Code body */}
-      <div className="p-4 overflow-x-auto text-xs leading-relaxed selection:bg-indigo-500/30 selection:text-white">
+      <div className="p-3.5 overflow-x-auto text-[11.5px] leading-relaxed">
         <table className="w-full border-collapse">
           <tbody>
             {lines.map((line, idx) => {
@@ -151,16 +140,15 @@ export function CodeBlock({
                 <tr
                   key={idx}
                   className={cn(
-                    "hover:bg-white/[0.02] transition-colors",
-                    isHighlighted && "bg-indigo-500/10 border-l-2 border-indigo-500"
+                    isHighlighted && "bg-zinc-800/50 border-l-2 border-zinc-400"
                   )}
                 >
                   {showLineNumbers && (
-                    <td className="w-8 pr-4 text-right text-[11px] text-zinc-600 select-none font-mono align-top">
+                    <td className="w-7 pr-3.5 text-right text-[11px] text-zinc-600 select-none align-top tabular-nums">
                       {lineNum}
                     </td>
                   )}
-                  <td className="whitespace-pre font-mono text-[11px] text-zinc-300">
+                  <td className="whitespace-pre text-zinc-300">
                     {highlightLine(line)}
                   </td>
                 </tr>
@@ -172,4 +160,3 @@ export function CodeBlock({
     </div>
   );
 }
-

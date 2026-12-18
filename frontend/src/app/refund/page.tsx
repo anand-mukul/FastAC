@@ -1,12 +1,13 @@
 import React from "react";
 import Link from "next/link";
-import { Sparkles, ArrowLeft, RotateCcw, Clock, ShieldCheck, CheckCircle2, ChevronRight } from "lucide-react";
+import { RotateCcw, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
+import { PublicPolicyShell, SUPPORT_EMAIL } from "@/components/public/policy-layout";
 
 export const metadata: Metadata = {
   title: "Cancellation & Refund Policy — FastAC",
   description:
-    "Official FastAC Cancellation & Refund Policy. Understand our zero auto-debit guarantee, refund eligibility, and Razorpay settlement timelines.",
+    "Official FastAC Cancellation & Refund Policy. Clear one-time Sprint Pass terms, 24-hour unused pass refund protection, and 5-7 business day Razorpay settlement.",
 };
 
 const sections = [
@@ -14,231 +15,144 @@ const sections = [
   { id: "sec-2", title: "02. Cancellation Policy" },
   { id: "sec-3", title: "03. Refund Eligibility" },
   { id: "sec-4", title: "04. Non-Refundable Cases" },
-  { id: "sec-5", title: "05. Refund Process & Settlement" },
+  { id: "sec-5", title: "05. Refund Request & Timeline" },
 ];
 
 export default function RefundPage() {
-  const lastUpdated = "November 10, 2026";
+  const lastUpdated = "December 18, 2026";
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
-      {/* Header */}
-      <header className="h-16 border-b border-white/[0.08] px-6 lg:px-12 flex items-center justify-between sticky top-0 bg-zinc-950/85 backdrop-blur-md z-30">
-        <Link href="/" className="flex items-center gap-2.5 group">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/20 group-hover:scale-105 transition">
-            <Sparkles className="w-4 h-4" />
-          </div>
-          <span className="font-semibold text-sm tracking-tight text-white">FastAC</span>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">
-            REFUND
-          </span>
-        </Link>
-
-        <div className="flex items-center gap-4">
-          <Link
-            href="/privacy"
-            className="text-xs text-zinc-400 hover:text-white transition hidden sm:inline"
-          >
-            Privacy Policy
-          </Link>
-          <Link
-            href="/terms"
-            className="text-xs text-zinc-400 hover:text-white transition hidden sm:inline"
-          >
-            Terms of Service
-          </Link>
-          <Link
-            href="/"
-            className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white text-xs font-medium flex items-center gap-1.5 border border-white/[0.08] transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Home</span>
-          </Link>
-        </div>
-      </header>
-
-      {/* Main Content Layout */}
-      <main className="flex-1 py-14 px-6 lg:px-12 max-w-6xl mx-auto w-full">
-        {/* Title Block */}
-        <div className="space-y-3 pb-8 border-b border-white/[0.08] max-w-4xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded bg-zinc-900 border border-zinc-800 text-emerald-400 text-xs font-mono">
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Customer-First Refund Protection</span>
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
-            Cancellation &amp; Refund Policy
-          </h1>
-          <p className="text-xs text-zinc-400 font-mono">
-            Last Updated: {lastUpdated} • Razorpay Verified Guidelines
-          </p>
-        </div>
-
-        {/* 3 Core Guarantees */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 my-8 max-w-4xl">
-          <div className="p-4 rounded-xl bg-zinc-900/40 border border-white/[0.08] space-y-1.5">
+    <PublicPolicyShell
+      badgeLabel="Refunds"
+      kickerIcon={<RotateCcw className="w-3.5 h-3.5" />}
+      kickerColorClass="text-emerald-400"
+      kickerText="Customer-First Refund Protection"
+      title="Cancellation &amp; Refund Policy"
+      subtitle={`Last Updated: ${lastUpdated} • Transparent Digital Pass Billing Policy`}
+      sections={sections}
+      highlights={
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="p-4 rounded-xl bg-zinc-900/45 border border-zinc-800/80 space-y-1.5">
             <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold">
               <CheckCircle2 className="w-4 h-4" />
-              <span>No Auto-Debits</span>
+              <span>Zero Auto-Debits</span>
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Passes are strictly one-time payments. Your card will NEVER be charged automatically on renewal.
+              Every pass is a one-time payment. Your card or UPI handle is never enrolled in recurring auto-renewals.
             </p>
           </div>
 
-          <div className="p-4 rounded-xl bg-zinc-900/40 border border-white/[0.08] space-y-1.5">
-            <div className="flex items-center gap-2 text-indigo-400 text-xs font-semibold">
+          <div className="p-4 rounded-xl bg-zinc-900/45 border border-zinc-800/80 space-y-1.5">
+            <div className="flex items-center gap-2 text-zinc-200 text-xs font-medium">
               <Clock className="w-4 h-4" />
-              <span>24-Hour Review Window</span>
+              <span>24-Hour Request Window</span>
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              If you experience technical issues and have 0 solves consumed, full refunds are issued with zero hassle.
+              Full refunds are honored within 24 hours for unactivated webhook errors or unused passes with 0 solves consumed.
             </p>
           </div>
 
-          <div className="p-4 rounded-xl bg-zinc-900/40 border border-white/[0.08] space-y-1.5">
-            <div className="flex items-center gap-2 text-purple-400 text-xs font-semibold">
+          <div className="p-4 rounded-xl bg-zinc-900/45 border border-zinc-800/80 space-y-1.5">
+            <div className="flex items-center gap-2 text-zinc-200 text-xs font-medium">
               <ShieldCheck className="w-4 h-4" />
-              <span>5–7 Day Bank Settlement</span>
+              <span>5–7 Business Day Credit</span>
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Approved refunds are credited directly back to your source account via Razorpay within 5–7 business days.
+              Approved refunds are processed immediately via Razorpay and credit back to the original source in 5–7 business days.
             </p>
           </div>
         </div>
+      }
+    >
+      <section id="sec-1" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">01.</span>
+          Sprint Pass Billing Overview
+        </h2>
+        <p>
+          FastAC offers transparent, fixed-duration <strong>Sprint Passes</strong> priced clearly in Indian Rupees (INR / ₹):
+        </p>
+        <ul className="list-disc pl-5 space-y-1 text-zinc-300">
+          <li><strong>Core Pass (₹21):</strong> 24 hours of instant digital access.</li>
+          <li><strong>AutoPilot Pass (₹61):</strong> 7 days (168 hours) of full digital access including BYOK &amp; Multi-File Orchestration.</li>
+        </ul>
+        <p>
+          Because purchases are single one-time transactions rather than auto-renewing subscriptions, there are no hidden renewals or cancellation fees.
+        </p>
+      </section>
 
-        {/* Two-Column Editorial Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 pt-4">
-          {/* Sticky Table of Contents Sidebar */}
-          <aside className="lg:col-span-4 hidden lg:block">
-            <div className="sticky top-24 space-y-3 p-4 rounded-xl bg-zinc-900/30 border border-white/[0.06] text-xs">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400 font-semibold block">
-                Table of Contents
-              </span>
-              <nav className="space-y-1.5">
-                {sections.map((s) => (
-                  <a
-                    key={s.id}
-                    href={`#${s.id}`}
-                    className="flex items-center justify-between text-zinc-400 hover:text-white transition py-1 text-[11px]"
-                  >
-                    <span>{s.title}</span>
-                    <ChevronRight className="w-3 h-3 text-zinc-600" />
-                  </a>
-                ))}
-              </nav>
-            </div>
-          </aside>
+      <section id="sec-2" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">02.</span>
+          Cancellation Policy
+        </h2>
+        <p>
+          No advance cancellation is required to prevent future billing—your pass automatically expires at the end of its 24-hour or 7-day window and your account returns safely to the Free Tier.
+        </p>
+        <p>
+          You can also end an active pass anytime inside{" "}
+          <Link href="/dashboard/subscription" className="text-zinc-200 underline underline-offset-4 decoration-zinc-700 hover:text-white">
+            Dashboard Subscription Settings
+          </Link>{" "}
+          or unlink devices directly from Device Management.
+        </p>
+      </section>
 
-          {/* Policy Text Column */}
-          <div className="lg:col-span-8 space-y-10 text-xs text-zinc-300 leading-relaxed">
-            <section id="sec-1" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">01.</span>
-                Subscription &amp; Pass Model Overview
-              </h2>
-              <p>
-                At FastAC, we reject deceptive auto-renewal tactics. All paid access is structured as fixed-duration <strong>Sprint Passes</strong>:
-              </p>
-              <ul className="list-disc pl-5 space-y-1 text-zinc-300">
-                <li><strong>Core Pass (₹21):</strong> 24-hour access window.</li>
-                <li><strong>AutoPilot Pass (₹61):</strong> 7-day (168-hour) access window.</li>
-              </ul>
-              <p>
-                Because our passes are one-time purchases and do not enroll you in an automatic recurring subscription, you never have to worry about surprise charges after your pass expires.
-              </p>
-            </section>
+      <section id="sec-3" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">03.</span>
+          Refund Eligibility
+        </h2>
+        <p>We issue 100% refunds in the following verified cases:</p>
+        <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
+          <li>
+            <strong className="text-white">Payment Debit Without Activation / Duplicate Charge:</strong> If an amount was debited via Razorpay and your pass failed to activate, or a duplicate transaction occurred for the same pass, we immediately activate your pass or refund the duplicate/unfulfilled charge in full.
+          </li>
+          <li>
+            <strong className="text-white">Accidental Purchase With Zero Usage:</strong> If purchased mistakenly and <strong>0 AI solves</strong> have been consumed, a full refund may be requested within 24 hours of payment.
+          </li>
+          <li>
+            <strong className="text-white">Extended Service Outage:</strong> If a verified FastAC backend outage disrupts availability for over 4 consecutive hours during your active pass period, you qualify for a full refund or pass extension.
+          </li>
+        </ul>
+      </section>
 
-            <section id="sec-2" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">02.</span>
-                Cancellation Policy
-              </h2>
-              <p>
-                You do not need to submit a formal cancellation request to stop future payments. Once your active pass validity expires, your account automatically returns to the Free Community Tier without any action required.
-              </p>
-              <p>
-                If you wish to terminate an active pass immediately or revoke device access, you can do so at any time directly through your <Link href="/dashboard/subscription" className="text-indigo-400 underline">Dashboard Subscription</Link> panel.
-              </p>
-            </section>
+      <section id="sec-4" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">04.</span>
+          Non-Refundable Cases
+        </h2>
+        <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
+          <li>Passes whose 24-hour or 7-day validity window has already elapsed after active usage.</li>
+          <li>Accounts that have already consumed multiple paid AI generation or optimization requests under the active pass.</li>
+          <li>Accounts terminated for Terms of Service violations (abuse, scraping, reverse engineering).</li>
+        </ul>
+      </section>
 
-            <section id="sec-3" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">03.</span>
-                Refund Eligibility
-              </h2>
-              <p>We provide full refunds under the following circumstances:</p>
-              <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
-                <li>
-                  <strong className="text-white">Payment Gateway / Webhook Errors:</strong> If payment was debited from your bank or card via Razorpay, but your pass failed to activate on the platform due to an API timeout, we will activate the pass or refund 100% of the transaction upon verification.
-                </li>
-                <li>
-                  <strong className="text-white">Unused Pass Window (24 Hours):</strong> If you purchase a pass by mistake and have consumed <strong>zero (0) AI solves</strong>, you may request a 100% refund within 24 hours of purchase.
-                </li>
-                <li>
-                  <strong className="text-white">Platform Downtime:</strong> In the event of a verified FastAC backend outage lasting longer than 4 consecutive hours during your active pass validity, you may receive a full refund or an equivalent pass extension.
-                </li>
-              </ul>
-            </section>
-
-            <section id="sec-4" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">04.</span>
-                Non-Refundable Circumstances
-              </h2>
-              <p>Refunds cannot be granted in the following scenarios:</p>
-              <ul className="list-disc pl-5 space-y-1.5 text-zinc-300">
-                <li>The pass validity period has naturally expired after active usage.</li>
-                <li>Multiple AI solves have already been consumed and processed.</li>
-                <li>Account suspension or termination due to violation of our Terms of Service (such as reverse engineering or automated API abuse).</li>
-              </ul>
-            </section>
-
-            <section id="sec-5" className="space-y-3 scroll-mt-24">
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-white/[0.06] pb-2">
-                <span className="text-indigo-400 font-mono text-xs">05.</span>
-                How to Request a Refund
-              </h2>
-              <p>
-                To initiate a refund, please send an email to our support team with your transaction details:
-              </p>
-              <div className="p-4 rounded-xl bg-zinc-900 border border-white/[0.08] space-y-2 font-mono text-xs text-zinc-300">
-                <div><strong>Email:</strong> <span className="text-indigo-300">support@fastac.dev</span></div>
-                <div><strong>Subject Line:</strong> Refund Request - [Your Registered Email]</div>
-                <div><strong>Required Info:</strong> Razorpay Payment ID or Order Reference ID, date of payment, and brief description of issue.</div>
-              </div>
-              <p>
-                Our finance team reviews all requests within <strong>24 business hours</strong>. Once approved, Razorpay credits the funds back to your original source within <strong>5–7 business days</strong> depending on your bank&apos;s settlement schedule.
-              </p>
-            </section>
+      <section id="sec-5" className="space-y-3 scroll-mt-24">
+        <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2 border-b border-zinc-800/80 pb-2">
+          <span className="text-zinc-500 font-mono text-xs tabular-nums">05.</span>
+          How to Request a Refund &amp; Settlement Timeline
+        </h2>
+        <p>Email our support desk with your Razorpay transaction details:</p>
+        <div className="p-4 rounded-xl bg-zinc-900/70 border border-zinc-800 space-y-2 font-mono text-xs text-zinc-300">
+          <div>
+            <strong>Support Email:</strong>{" "}
+            <a href={`mailto:${SUPPORT_EMAIL}`} className="text-zinc-100 underline underline-offset-4 decoration-zinc-600 hover:text-white">
+              {SUPPORT_EMAIL}
+            </a>
+          </div>
+          <div>
+            <strong>Subject:</strong> Refund Request - [Your Account Email]
+          </div>
+          <div>
+            <strong>Include:</strong> Razorpay Order ID (<span className="text-zinc-400">order_...</span>) or Payment ID (<span className="text-zinc-400">pay_...</span>), payment date, and issue summary.
           </div>
         </div>
-      </main>
-
-      {/* Footer with Generous Breathing Room */}
-      <footer className="border-t border-zinc-800/80 pt-16 pb-28 sm:pb-36 px-6 lg:px-12 flex flex-col sm:flex-row items-center justify-between text-xs sm:text-sm text-zinc-400 gap-6 mt-16">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-white">FastAC</span>
-          <span>•</span>
-          <span>Autonomous in-editor companion</span>
-        </div>
-        <div className="flex flex-wrap items-center justify-center gap-6 text-xs sm:text-sm text-zinc-400">
-          <Link href="/" className="hover:text-white transition">
-            Home
-          </Link>
-          <Link href="/privacy" className="hover:text-white transition">
-            Privacy Policy
-          </Link>
-          <Link href="/terms" className="hover:text-white transition">
-            Terms of Service
-          </Link>
-          <Link href="/pricing" className="hover:text-white transition">
-            Pricing
-          </Link>
-        </div>
-        <div className="text-zinc-500 text-xs">
-          © {new Date().getFullYear()} FastAC. All rights reserved.
-        </div>
-      </footer>
-    </div>
+        <p>
+          All refund requests are reviewed within <strong>24 business hours</strong>. Once approved through Razorpay, refunds credit back to the original UPI account, card, or bank within <strong>5–7 business days</strong> depending on bank settlement timelines.
+        </p>
+      </section>
+    </PublicPolicyShell>
   );
 }

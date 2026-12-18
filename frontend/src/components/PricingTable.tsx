@@ -229,8 +229,18 @@ export function PricingTable({
       try {
         const rzp = new (window as any).Razorpay(options);
         rzp.on("payment.failed", function (resp: any) {
+          const err = resp?.error || {};
+          console.warn("[FastAC] Razorpay payment.failed:", {
+            code: err.code,
+            source: err.source,
+            step: err.step,
+            reason: err.reason,
+            description: err.description,
+            order_id: err.metadata?.order_id,
+            payment_id: err.metadata?.payment_id,
+          });
           toast.error(
-            resp?.error?.description || "Payment was declined or failed. Please try another method."
+            err.description || "Payment was declined or failed. Please try another payment method."
           );
         });
         rzp.open();
@@ -324,8 +334,8 @@ export function PricingTable({
     <div className="w-full max-w-6xl mx-auto space-y-8 font-sans">
       {/* Top Controls: Guarantee Bar & Coupon Input using Component Library */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 w-full">
-        <div className="flex items-center gap-2.5 text-xs text-muted-foreground bg-card border border-border px-3.5 py-2 rounded-xl shadow-2xs">
-          <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+        <div className="flex items-center gap-2.5 text-xs text-zinc-400 bg-zinc-900/40 border border-zinc-800 px-3.5 py-2 rounded-lg">
+          <ShieldCheck className="w-4 h-4 text-zinc-300 shrink-0" />
           <span>
             <strong className="text-foreground font-semibold">Transparent Sprint Passes:</strong> Pay only when you compete. Zero automated recurring debits.
           </span>
@@ -339,7 +349,7 @@ export function PricingTable({
               placeholder="COUPON CODE"
               value={couponCode}
               onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-              className="pl-8 text-xs font-mono uppercase h-9 rounded-xl bg-card border-border"
+              className="pl-8 text-xs font-mono uppercase placeholder:normal-case h-9 rounded-lg bg-card border-border"
             />
           </div>
           {couponCode && (
@@ -347,7 +357,7 @@ export function PricingTable({
               variant="outline"
               size="sm"
               onClick={() => setCouponCode("")}
-              className="h-9 text-[10px] font-mono text-emerald-500 border-emerald-500/30 hover:bg-emerald-500/10 shrink-0"
+              className="h-9 text-[10px] font-mono text-zinc-200 border-zinc-700 hover:bg-zinc-800 shrink-0"
             >
               Applied ✓
             </Button>
@@ -362,7 +372,7 @@ export function PricingTable({
           <div>
             <CardHeader className="space-y-3 pb-4">
               <div className="flex items-center justify-between h-7">
-                <Badge variant="outline" className="font-mono text-[10px] uppercase">
+                <Badge variant="outline" className="font-mono text-[11px]">
                   Community Tier
                 </Badge>
                 {isCurrentPlan(PLAN_FREE) && (
@@ -411,19 +421,19 @@ export function PricingTable({
               {/* Feature Checklist */}
               <ul className="space-y-3 text-xs pt-1">
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>5 daily algorithmic solves</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>Smart Clipboard with 1-click paste</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>Standard C++, Java, Python templates</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>1 paired Chromium extension device</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-muted-foreground">
@@ -454,11 +464,11 @@ export function PricingTable({
           <div>
             <CardHeader className="space-y-3 pb-4">
               <div className="flex items-center justify-between h-7">
-                <Badge variant="outline" className="font-mono text-[10px] uppercase text-zinc-300 border-zinc-800">
+                <Badge variant="outline" className="font-mono text-[11px] text-zinc-300 border-zinc-800">
                   Sprint Pass (24h)
                 </Badge>
                 {isCurrentPlan(PLAN_CORE_PASS) ? (
-                  <Badge variant="default" className="font-mono text-[10px] bg-emerald-500 text-white">
+                  <Badge variant="secondary" className="font-mono text-[10px] bg-zinc-100 text-zinc-950">
                     Active Pass
                   </Badge>
                 ) : (
@@ -507,23 +517,23 @@ export function PricingTable({
               {/* Feature Checklist */}
               <ul className="space-y-3 text-xs pt-1">
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>25 high-speed AI solves (24h)</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>Indentation-safe Monaco injection</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>Fast I/O templates (Zero TLE)</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>1 paired Chromium extension device</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-foreground">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>Code Optimizer &amp; Error Debugger</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-muted-foreground">
@@ -557,14 +567,14 @@ export function PricingTable({
         </Card>
 
         {/* Tier 3: Paid Plan 2: AutoPilot Pass (₹61 / 7 days) — Linear Style Elevated Card */}
-        <Card className="flex flex-col justify-between border-zinc-700 bg-zinc-900/60 shadow-xl ring-1 ring-white/10 transition-all">
+        <Card className="flex flex-col justify-between border-zinc-700 bg-zinc-900/50 transition-colors">
           <div>
             <CardHeader className="space-y-3 pb-4">
               <div className="flex items-center justify-between h-7">
-                <Badge variant="outline" className="font-mono text-[10px] uppercase text-zinc-200 border-zinc-700 bg-zinc-800/80">
+                <Badge variant="outline" className="font-mono text-[11px] text-zinc-200 border-zinc-700 bg-zinc-800/80">
                   7-Day AutoPilot
                 </Badge>
-                <span className="font-mono text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                <span className="font-mono text-[10px] text-zinc-200 bg-zinc-800 px-2 py-0.5 rounded border border-zinc-700">
                   Save 58%
                 </span>
               </div>
@@ -611,27 +621,27 @@ export function PricingTable({
               {/* Feature Checklist */}
               <ul className="space-y-3 text-xs pt-1">
                 <li className="flex items-center gap-2.5 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>100 req/day + <strong>Unlimited BYOK</strong></span>
                 </li>
                 <li className="flex items-center gap-2.5 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>1-Click Monaco AST code injection</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>EPC-PFS Multi-File Project Synthesis</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>3 Devices (Desktop &amp; Laptop)</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>Full 1-Click Autonomous Solve &amp; Test Loop</span>
                 </li>
                 <li className="flex items-center gap-2.5 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <Check className="w-4 h-4 text-zinc-300 shrink-0" />
                   <span>Personal OpenAI, Claude, Gemini, DeepSeek &amp; OpenRouter Keys</span>
                 </li>
               </ul>
@@ -690,7 +700,7 @@ export function PricingTable({
                   <TableHead className="p-3.5 text-muted-foreground font-medium">Capability</TableHead>
                   <TableHead className="p-3.5 text-foreground font-semibold">Free Tier</TableHead>
                   <TableHead className="p-3.5 text-primary font-semibold">Core Pass (₹21)</TableHead>
-                  <TableHead className="p-3.5 text-purple-400 font-semibold">AutoPilot Pass (₹61)</TableHead>
+                  <TableHead className="p-3.5 text-zinc-100 font-semibold">AutoPilot Pass (₹61)</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className="text-xs">
@@ -698,61 +708,61 @@ export function PricingTable({
                   <TableCell className="p-3.5 text-muted-foreground">Validity Period</TableCell>
                   <TableCell className="p-3.5 font-mono">Continuous</TableCell>
                   <TableCell className="p-3.5 font-mono font-medium text-primary">24 Hours</TableCell>
-                  <TableCell className="p-3.5 font-mono font-medium text-purple-400">7 Days (168 Hours)</TableCell>
+                  <TableCell className="p-3.5 font-mono font-medium text-zinc-100">7 Days (168 Hours)</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">Effective Daily Cost</TableCell>
                   <TableCell className="p-3.5 font-mono">₹0 / day</TableCell>
                   <TableCell className="p-3.5 font-mono">₹21 / day</TableCell>
-                  <TableCell className="p-3.5 font-mono font-bold text-emerald-500">~₹8.70 / day (Save 58%)</TableCell>
+                  <TableCell className="p-3.5 font-mono font-medium text-zinc-200">~₹8.70 / day (Save 58%)</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">AI Quota / Day</TableCell>
                   <TableCell className="p-3.5 font-mono">5 solves</TableCell>
                   <TableCell className="p-3.5 font-mono">25 solves</TableCell>
-                  <TableCell className="p-3.5 font-mono font-bold text-purple-400">100 / day (Unlimited BYOK)</TableCell>
+                  <TableCell className="p-3.5 font-mono font-medium text-zinc-100">100 / day (Unlimited BYOK)</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">Registered Devices</TableCell>
                   <TableCell className="p-3.5 font-mono">1 Device</TableCell>
                   <TableCell className="p-3.5 font-mono">1 Device</TableCell>
-                  <TableCell className="p-3.5 font-mono font-bold text-purple-400">3 Devices</TableCell>
+                  <TableCell className="p-3.5 font-mono font-medium text-zinc-100">3 Devices</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">Monaco Injection Safety</TableCell>
                   <TableCell className="p-3.5">Basic Clipboard</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ Indentation-Safe</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ 1-Click Auto-Pilot</TableCell>
+                  <TableCell className="p-3.5 text-zinc-200 font-medium">✓ Indentation-Safe</TableCell>
+                  <TableCell className="p-3.5 text-zinc-200 font-medium">✓ 1-Click Auto-Pilot</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">EPC-PFS Multi-File Projects</TableCell>
                   <TableCell className="p-3.5 text-muted-foreground font-mono">—</TableCell>
                   <TableCell className="p-3.5 text-muted-foreground">Single File</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ Full Multi-File Synthesis</TableCell>
+                  <TableCell className="p-3.5 text-zinc-200 font-medium">✓ Full Multi-File Synthesis</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">Bring Your Own Key (BYOK)</TableCell>
                   <TableCell className="p-3.5 text-muted-foreground font-mono">—</TableCell>
                   <TableCell className="p-3.5 text-muted-foreground font-mono">—</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ OpenAI, Claude, Gemini, DeepSeek, OpenRouter</TableCell>
+                  <TableCell className="p-3.5 text-zinc-200 font-medium">✓ OpenAI, Claude, Gemini, DeepSeek, OpenRouter</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">Code Optimizer &amp; Error Fix</TableCell>
                   <TableCell className="p-3.5 text-muted-foreground font-mono">—</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ Included</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-medium">✓ Included</TableCell>
+                  <TableCell className="p-3.5 text-zinc-200 font-medium">✓ Included</TableCell>
+                  <TableCell className="p-3.5 text-zinc-200 font-medium">✓ Included</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">Autonomous Practice Loop</TableCell>
                   <TableCell className="p-3.5 text-muted-foreground">Manual Copy</TableCell>
                   <TableCell className="p-3.5 text-primary font-medium">In-Panel 1-Click Replace</TableCell>
-                  <TableCell className="p-3.5 text-purple-400 font-bold">✓ Full Floating AutoPilot</TableCell>
+                  <TableCell className="p-3.5 text-zinc-100 font-semibold">✓ Full Floating AutoPilot</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="p-3.5 text-muted-foreground">Auto-Renewal / Auto-Debit</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-mono">None</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-mono">None (One-time)</TableCell>
-                  <TableCell className="p-3.5 text-emerald-500 font-mono">None (One-time)</TableCell>
+                  <TableCell className="p-3.5 text-zinc-300 font-mono">None</TableCell>
+                  <TableCell className="p-3.5 text-zinc-300 font-mono">None (One-time)</TableCell>
+                  <TableCell className="p-3.5 text-zinc-300 font-mono">None (One-time)</TableCell>
                 </TableRow>
               </TableBody>
             </Table>
@@ -765,11 +775,11 @@ export function PricingTable({
         <DialogContent className="max-w-md sm:rounded-2xl p-0 overflow-hidden">
           <DialogHeader className="p-6 pb-4 border-b border-border bg-muted/30">
             <div className="flex items-center gap-2 mb-2 font-mono text-[11px]">
-              <Badge variant="outline" className="border-amber-500/40 text-amber-500 font-semibold">
+              <Badge variant="outline" className="border-zinc-700 text-zinc-300 font-medium">
                 DEVELOPER SANDBOX GATEWAY
               </Badge>
               <span className="text-muted-foreground">•</span>
-              <span className="text-primary font-mono">TEST MODE</span>
+              <span className="text-primary font-mono">Test mode</span>
             </div>
             <DialogTitle className="text-lg font-bold">
               Complete {sandboxOrder?.planName}
@@ -787,7 +797,7 @@ export function PricingTable({
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Transaction Amount</span>
-                <span className="font-mono font-bold text-emerald-500 text-sm">
+                <span className="font-mono font-semibold text-zinc-100 text-sm">
                   ₹{((sandboxOrder?.amount || 0) / 100).toFixed(0)}
                 </span>
               </div>
@@ -819,7 +829,7 @@ export function PricingTable({
                 </>
               ) : (
                 <>
-                  <Zap className="w-4 h-4 text-amber-300 fill-amber-300" />
+                  <ArrowRight className="w-4 h-4" />
                   <span>Simulate Verified Payment (Instant Activation)</span>
                 </>
               )}

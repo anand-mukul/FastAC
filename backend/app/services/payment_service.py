@@ -103,8 +103,9 @@ class PaymentService:
                 client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
                 order_payload = {
                     "amount": final_price,
-                    "currency": plan.currency,
+                    "currency": (plan.currency or "INR").upper(),
                     "receipt": f"rcpt_{user.id[:8]}_{int(datetime.now().timestamp())}",
+                    "payment_capture": True,
                     "notes": {"user_id": user.id, "plan_id": plan.id, "coupon": applied_code or ""},
                 }
                 rzp_order = await asyncio.wait_for(

@@ -1,23 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
-import {
-  Download,
-  Check,
-  Copy,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
-import { ChromeIcon } from "@/components/ui/icons";
+import { Download, Copy, Check, ArrowDownToLine } from "lucide-react";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { toast } from "sonner";
 
 interface ExtensionModalProps {
   children?: React.ReactNode;
@@ -31,158 +24,123 @@ export function ExtensionModal({
   triggerVariant = "default",
 }: ExtensionModalProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [isOpen, setIsOpen] = useState(false);
 
-  const handleCopyChromeUrl = () => {
+  const handleCopyExtensionsUrl = () => {
     navigator.clipboard.writeText("chrome://extensions");
     setCopiedUrl(true);
-    toast.success("Copied 'chrome://extensions' to clipboard!");
-    setTimeout(() => setCopiedUrl(false), 2500);
-  };
-
-  const handleDownload = () => {
-    toast.success("Downloading FastAC Extension (Production Build)...");
+    setTimeout(() => setCopiedUrl(false), 2000);
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <DialogTrigger asChild>
-        {children ? (
-          children
-        ) : (
-          <Button
-            variant={triggerVariant}
-            className={triggerClassName || "gap-2 font-medium shadow-md"}
-          >
-            <ChromeIcon className="w-4 h-4 text-amber-400" />
-            <span>Download Extension</span>
-          </Button>
-        )}
-      </DialogTrigger>
-
-      <DialogContent className="max-w-xl bg-zinc-950/95 border border-zinc-800 text-zinc-100 backdrop-blur-xl p-0 overflow-hidden sm:rounded-2xl">
-        {/* Header Ribbon */}
-        <div className="bg-zinc-900/80 px-6 pt-6 pb-5 border-b border-zinc-800/80">
-          <div className="flex items-center gap-2 mb-2 font-mono text-[11px] text-zinc-400">
-            <span className="uppercase tracking-wider text-indigo-400">
-              MANIFEST V3
-            </span>
-            <span className="text-zinc-600">•</span>
-            <span className="text-emerald-400">
-              CODECHEF IN-EDITOR COMPANION
-            </span>
+    <Dialog>
+      <DialogTrigger
+        render={
+          children ? (
+            (children as React.ReactElement)
+          ) : (
+            <Button variant={triggerVariant} className={triggerClassName}>
+              <Download className="w-4 h-4 mr-2" />
+              Get Extension
+            </Button>
+          )
+        }
+      />
+      <DialogContent className="sm:max-w-lg bg-[#0d0d10] border-zinc-800 text-zinc-100 shadow-none">
+        <DialogHeader className="pb-3 border-b border-zinc-800/80 text-left">
+          <div className="text-xs font-mono text-zinc-500">
+            Manifest V3 &middot; v1.0.0
           </div>
-
-          <DialogTitle className="text-xl sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-md shadow-indigo-600/30">
-              <ChromeIcon className="w-5 h-5 text-white" />
-            </div>
-            <span>Install FastAC Extension</span>
+          <DialogTitle className="text-lg font-semibold text-zinc-50 mt-1">
+            Install the FastAC Chrome Extension
           </DialogTitle>
-
-          <DialogDescription className="text-xs text-zinc-400 mt-1 leading-relaxed">
-            Autonomous 1-click in-editor solving engineered for CodeChef practice problems and CS labs.
+          <DialogDescription className="text-zinc-400 text-xs mt-1">
+            Works in Google Chrome, Brave, Edge, and Arc for CodeChef Practice and Cloud Labs.
           </DialogDescription>
-        </div>
+        </DialogHeader>
 
-        {/* Content Body */}
-        <div className="p-6 space-y-5">
-          {/* Direct Download Box */}
-          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="space-y-0.5 text-center sm:text-left">
-              <div className="text-xs font-semibold text-white flex items-center justify-center sm:justify-start gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Ready-to-Load Chrome Extension</span>
+        <div className="space-y-4 pt-3">
+          {/* Primary Download Row */}
+          <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-medium text-zinc-100 font-mono">
+                fastac-extension.zip
               </div>
               <p className="text-[11px] text-zinc-400">
-                Direct unpacked MV3 bundle • Zero dependencies required
+                Pre-built Chromium extension bundle ready for unpacked loading.
               </p>
             </div>
-
             <a
               href="/downloads/fastac-extension.zip"
               download="fastac-extension.zip"
-              onClick={handleDownload}
-              className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition active:scale-95 shadow-md shadow-indigo-600/30 shrink-0"
+              className="h-9 px-3.5 rounded-md bg-zinc-50 hover:bg-white text-zinc-950 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
             >
-              <Download className="w-4 h-4" />
-              <span>Download Extension (.ZIP)</span>
+              <ArrowDownToLine className="w-3.5 h-3.5" />
+              Download ZIP
             </a>
           </div>
 
-          {/* 3 Step Installation Flow */}
-          <div className="space-y-3 pt-1">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 font-semibold block">
-              3-Step Installation Guide (Under 30 Seconds)
-            </span>
+          {/* Setup Steps */}
+          <div className="space-y-2.5">
+            <p className="text-xs font-medium text-zinc-400">
+              Setup instructions
+            </p>
 
-            <div className="space-y-2.5 text-xs">
-              {/* Step 1 */}
-              <div className="flex items-start gap-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800/80">
-                <div className="w-6 h-6 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center font-mono text-[11px] font-bold shrink-0 mt-0.5">
-                  1
-                </div>
-                <div className="space-y-0.5">
-                  <span className="font-semibold text-white">Extract the downloaded ZIP</span>
-                  <p className="text-[11px] text-zinc-400">
-                    Unzip <code className="text-indigo-300 font-mono">fastac-extension.zip</code> anywhere on your computer (e.g. your Documents or Dev folder).
+            <div className="divide-y divide-zinc-800/80 rounded-lg border border-zinc-800 bg-zinc-950/60 text-xs">
+              <div className="p-3 flex items-start gap-3">
+                <span className="font-mono text-[11px] text-zinc-500 tabular-nums pt-0.5">
+                  01
+                </span>
+                <div>
+                  <div className="font-medium text-zinc-200">Extract the archive</div>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Unzip <code className="font-mono text-zinc-200">fastac-extension.zip</code> to a permanent folder on your computer.
                   </p>
                 </div>
               </div>
 
-              {/* Step 2 */}
-              <div className="flex items-start gap-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800/80">
-                <div className="w-6 h-6 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center font-mono text-[11px] font-bold shrink-0 mt-0.5">
-                  2
-                </div>
-                <div className="space-y-1.5 flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">Open Chrome Extensions</span>
+              <div className="p-3 flex items-start gap-3">
+                <span className="font-mono text-[11px] text-zinc-500 tabular-nums pt-0.5">
+                  02
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-zinc-200">
+                      Enable Developer mode
+                    </span>
                     <button
-                      onClick={handleCopyChromeUrl}
-                      className="inline-flex items-center gap-1 text-[10px] font-mono text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 transition cursor-pointer"
+                      type="button"
+                      onClick={handleCopyExtensionsUrl}
+                      className="inline-flex items-center gap-1 text-[11px] font-mono text-zinc-300 hover:text-white bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded transition-colors cursor-pointer"
                     >
                       {copiedUrl ? (
                         <>
-                          <Check className="w-3 h-3 text-emerald-400" />
-                          <span>Copied!</span>
+                          <Check className="w-3 h-3" /> Copied
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy chrome://extensions</span>
+                          <Copy className="w-3 h-3" /> chrome://extensions
                         </>
                       )}
                     </button>
                   </div>
-                  <p className="text-[11px] text-zinc-400">
-                    Paste <code className="text-indigo-300 font-mono">chrome://extensions</code> in your address bar and toggle on <strong className="text-zinc-200">Developer mode</strong> in the top-right corner.
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Open <code className="font-mono text-zinc-200">chrome://extensions</code> in your browser and toggle <strong className="font-medium text-zinc-200">Developer mode</strong> on.
                   </p>
                 </div>
               </div>
 
-              {/* Step 3 */}
-              <div className="flex items-start gap-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800/80">
-                <div className="w-6 h-6 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center font-mono text-[11px] font-bold shrink-0 mt-0.5">
-                  3
-                </div>
-                <div className="space-y-0.5">
-                  <span className="font-semibold text-white">Click &quot;Load unpacked&quot;</span>
-                  <p className="text-[11px] text-zinc-400">
-                    Click the <strong className="text-zinc-200">Load unpacked</strong> button on the top-left and select the unzipped FastAC folder. FastAC is now live on <code className="text-indigo-300 font-mono">codechef.com</code>!
+              <div className="p-3 flex items-start gap-3">
+                <span className="font-mono text-[11px] text-zinc-500 tabular-nums pt-0.5">
+                  03
+                </span>
+                <div>
+                  <div className="font-medium text-zinc-200">Load unpacked folder</div>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Click <strong className="font-medium text-zinc-200">Load unpacked</strong>, select the extracted folder, and open any CodeChef problem page.
                   </p>
                 </div>
               </div>
             </div>
-          </div>
-
-          {/* Pairing & Security Note */}
-          <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-400">
-            <div className="flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Manifest V3 verified • CodeChef Practice &amp; Cloud Labs</span>
-            </div>
-            <span className="text-zinc-500 font-mono">Chrome • Brave • Edge</span>
           </div>
         </div>
       </DialogContent>
