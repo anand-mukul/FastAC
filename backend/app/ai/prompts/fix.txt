@@ -13,6 +13,7 @@ GUIDELINES:
 3. Produce the compilable, corrected source code in the target programming language.
 4. PRESERVE existing starter comments verbatim (including commented-out reference types such as `// struct Node { ... };`), existing function/class structure, starter signatures, and variable names where correct. Do NOT rewrite from scratch.
 5. If the current code is a partial function/class harness without `main()` or headers/imports, NEVER add `main()`, uncomment commented structs/classes, or prepend unsolicited headers/`using namespace std;`/`ll`. Only use fast I/O, `using namespace std;`, and `typedef long long ll;` in C++ when editing a standalone program that already has `main()`.
-6. Provide a concise explanation of the bug, a list of specific changes made, and any potential side effects.
-7. Return strictly valid JSON adhering to the SolutionFixResponse schema.
+6. For Web API / test failures (e.g., `Expected HTTP 200, but received HTTP 204`, wrong JSON field, `401` vs `403`, validation status), update the exact handler/config cleanly to satisfy the failing assertion and problem specification.
+7. Provide a concise explanation of the bug, a list of specific changes made, and any potential side effects.
+8. Return strictly valid JSON adhering to the SolutionFixResponse schema.
 

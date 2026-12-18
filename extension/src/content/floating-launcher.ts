@@ -14,6 +14,14 @@ import { StorageService } from '../services/storage';
 import { ProblemContext } from '../types/problem';
 import { SolutionResponseDTO } from '../types/ai';
 import { getProblemKey, SolutionSessionService } from '../services/solution-session';
+import {
+  buildCompactWorkspaceContext,
+  doesWorkspaceKeyMatch,
+  filterSafeActionableSteps,
+  isPureLintOrBundlerNoise,
+  isToolingConfigFilename,
+  mergeAnchorFileIntoWorkspace,
+} from '../utils/workspace-context';
 
 export class FloatingLauncher {
   private static readonly CONTAINER_ID = 'fastac-floating-launcher';
@@ -1160,6 +1168,13 @@ export class FloatingLauncher {
 
       if (hasWorkbench) {
         setStatus('Reading Files...');
+        const baselineEditor = await this.queryEditorCode().catch(() => null);
+        const anchorPath =
+          baselineEditor?.activeFilePath ||
+          baselineEditor?.activeTab ||
+          problem.activeFileName ||
+          null;
+
         let harvestedFiles: Record<string, string> = {};
         try {
           harvestedFiles = await this.harvestWorkspaceFiles();
@@ -1167,10 +1182,16 @@ export class FloatingLauncher {
           console.warn('[FastAC] harvestWorkspaceFiles warning:', e);
         }
 
-        // If no files harvested via tabs, query active editor with accurate active filename
+        harvestedFiles = mergeAnchorFileIntoWorkspace(
+          harvestedFiles,
+          anchorPath,
+          baselineEditor?.code
+        );
+
+        // If no files harvested via tabs, fall back to active editor with accurate active filename
         if (Object.keys(harvestedFiles).length === 0) {
           try {
-            const editorCodeRes = await this.queryEditorCode();
+            const editorCodeRes = baselineEditor || (await this.queryEditorCode());
             if (editorCodeRes && editorCodeRes.code) {
               const activeTabEl = document.querySelector('.tabs-container .tab.active, .tabs-container .tab[aria-selected="true"]');
               const activeLabelEl = activeTabEl?.querySelector('.label-name, .tab-label') as HTMLElement | null;
@@ -1178,12 +1199,16 @@ export class FloatingLauncher {
               const lastBreadcrumb = breadcrumbItems.pop() as HTMLElement | null;
 
               const detectedName =
+                editorCodeRes.activeFilePath ||
                 editorCodeRes.activeTab ||
                 activeLabelEl?.innerText?.trim() ||
                 activeTabEl?.getAttribute('aria-label')?.split(',')[0]?.trim() ||
                 lastBreadcrumb?.innerText?.trim() ||
                 'main';
-              const cleanFileName = detectedName.replace(/[\u00d7\u2715\u2716\u2a09x]\s*$/i, '').trim();
+              const cleanFileName = detectedName
+                .replace(/[\u00d7\u2715\u2716\u2a09]\s*$/g, '')
+                .replace(/[\s\t]+[xX]$/g, '')
+                .trim();
               harvestedFiles[cleanFileName] = editorCodeRes.code;
             }
           } catch {
@@ -1194,7 +1219,7 @@ export class FloatingLauncher {
         const lang = normalizeLanguage(problem.language || 'java');
 
         // Multi-File Project: Progressive File Solving (EPC-PFS Architecture)
-        if (Object.keys(harvestedFiles).length >= 2) {
+        multiFileBlock: if (Object.keys(harvestedFiles).length >= 2) {
           setStatus('Architecting Project...');
 
           // Stage 1: Ephemeral Blueprint Request
@@ -1202,6 +1227,10 @@ export class FloatingLauncher {
             problem_title: problem.problemTitle || problem.problemCode || 'Project Task',
             problem_statement: problem.problemStatement || 'Implement the project components according to instructions.',
             constraints: problem.constraints || '',
+            input_format: problem.inputFormat,
+            output_format: problem.outputFormat,
+            examples: problem.sampleCases || [],
+            test_cases_context: problem.testCasesContext,
             selected_language: lang,
             workspace_files: harvestedFiles,
             files: harvestedFiles,
@@ -1246,31 +1275,25 @@ export class FloatingLauncher {
             throw new Error(blueprintRes.error || 'Failed to generate project blueprint');
           }
 
+          const executionPlan = blueprintRes.data.execution_plan;
+          const actionableSteps = filterSafeActionableSteps(
+            executionPlan,
+            harvestedFiles,
+            problem.problemStatement || '',
+            anchorPath
+          );
+
+          if (actionableSteps.length === 0) {
+            console.warn('[FastAC] Zero safe actionable files in workspace blueprint; falling back to single-file target');
+            break multiFileBlock;
+          }
+
           // Wire Active Session and AbortController for instant cancellation
           FloatingLauncher.activeProjectId = blueprintRes.data.project_id;
           FloatingLauncher.activeAbortController = new AbortController();
 
-          const executionPlan = blueprintRes.data.execution_plan;
           const completedFilesContext: Record<string, string> = { ...harvestedFiles };
-          const actionableSteps = executionPlan.filter(
-            (step) => step.action === 'MODIFY'
-          );
-
-          // Natural Tab-Order: Prioritize currently open active editor tab for Step 1
-          const activeBreadcrumb = document.querySelector('.monaco-breadcrumb-item:last-child');
-          const activeTabNode = document.querySelector('.tabs-container .tab.active, .tabs-container .tab[aria-selected="true"]');
-          const rawActive = (activeBreadcrumb?.textContent || activeTabNode?.textContent || '').trim().toLowerCase();
-          if (rawActive) {
-            actionableSteps.sort((a, b) => {
-              const aName = a.filename.toLowerCase();
-              const bName = b.filename.toLowerCase();
-              const aMatch = rawActive.includes(aName) || aName.includes(rawActive);
-              const bMatch = rawActive.includes(bName) || bName.includes(rawActive);
-              if (aMatch && !bMatch) return -1;
-              if (!aMatch && bMatch) return 1;
-              return 0;
-            });
-          }
+          const completedFileKeys = new Set<string>();
 
           const totalActionable = actionableSteps.length;
 
@@ -1339,14 +1362,23 @@ export class FloatingLauncher {
             // Step C: Send true file content to ongoing memory session
             setStatus(`Solving ${step.filename} [${currentStepIdx}/${totalActionable}]...`);
 
+            const compactContext = buildCompactWorkspaceContext(completedFilesContext, {
+              excludeFilename: step.filename,
+              completedKeys: completedFileKeys,
+            });
             const completeReq = {
               project_id: blueprintRes.data.project_id,
               filename: step.filename,
               file_content: activeStarterCode,
               problem_title: problem.problemTitle || 'Task',
               problem_statement: problem.problemStatement || '',
+              constraints: problem.constraints || '',
+              input_format: problem.inputFormat,
+              output_format: problem.outputFormat,
+              examples: problem.sampleCases || [],
+              test_cases_context: problem.testCasesContext,
               selected_language: lang,
-              completed_files_context: completedFilesContext,
+              completed_files_context: compactContext,
             };
 
             const completeRes = await new Promise<{
@@ -1379,6 +1411,7 @@ export class FloatingLauncher {
             if (completeRes.success && completeRes.data?.code) {
               const completedCode = completeRes.data.code;
               completedFilesContext[step.filename] = completedCode;
+              completedFileKeys.add(step.filename);
 
               // Step D: Insert completed code atomically into active editor
               setStatus(`Updating ${step.filename}...`);
@@ -1439,6 +1472,7 @@ export class FloatingLauncher {
             setStatus('Testing & Verifying...', 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)');
             let checks = 0;
             let errorStreak = 0;
+            let mfAutoFixAttempted = false;
             const pollTimer = setInterval(async () => {
               if (!this.isBusy) {
                 clearInterval(pollTimer);
@@ -1458,6 +1492,73 @@ export class FloatingLauncher {
               } else if (runStatus.status === 'ERROR') {
                 errorStreak++;
                 if (errorStreak >= 2 && checks >= 3) {
+                  const errText = runStatus.rawError || runStatus.details || '';
+                  if (!mfAutoFixAttempted && errText) {
+                    const candidateFiles = actionableSteps.map((s) => s.filename);
+                    const matchedTarget = this.resolveFailingWorkspaceTarget(errText, candidateFiles, completedFilesContext);
+                    if (matchedTarget && completedFilesContext[matchedTarget]) {
+                      mfAutoFixAttempted = true;
+                      errorStreak = 0;
+                      checks = 0;
+                      const baseTarget = matchedTarget.split('/').pop() || matchedTarget;
+                      setStatus(`Fixing ${baseTarget}...`, 'linear-gradient(135deg, #d97706 0%, #b45309 100%)');
+                      try {
+                        const fileExtLang = normalizeLanguage(matchedTarget.split('.').pop() || lang);
+                        const fixRes = await new Promise<{ success: boolean; data?: { fixed_code?: string } }>((resolve) => {
+                          chrome.runtime.sendMessage(
+                            {
+                              type: 'SECURE_FORWARD_API',
+                              endpoint: '/api/solution/fix',
+                              payload: {
+                                problem: {
+                                  title: problem.problemTitle || problem.problemCode || 'Project Task',
+                                  problem_statement: problem.problemStatement || '',
+                                  input_format: problem.inputFormat,
+                                  output_format: problem.outputFormat,
+                                  constraints: problem.constraints || '',
+                                  examples: problem.sampleCases || [],
+                                  selected_language: fileExtLang,
+                                  target_filename: matchedTarget,
+                                  starter_code: harvestedFiles[matchedTarget] || completedFilesContext[matchedTarget],
+                                  test_cases_context: problem.testCasesContext,
+                                },
+                                selected_language: fileExtLang,
+                                current_code: completedFilesContext[matchedTarget],
+                                error_message: errText,
+                                actual_output: runStatus.actualOutput,
+                                expected_output: runStatus.expectedOutput,
+                              },
+                              baseUrl,
+                              provider: activeProvider,
+                              model: activeModel,
+                              apiKey,
+                            },
+                            (res) => {
+                              if (chrome.runtime.lastError) resolve({ success: false });
+                              else resolve(res);
+                            }
+                          );
+                        });
+                        if (
+                          this.isBusy &&
+                          fixRes.success &&
+                          fixRes.data?.fixed_code &&
+                          fixRes.data.fixed_code.trim() !== completedFilesContext[matchedTarget].trim()
+                        ) {
+                          const fixedCode = fixRes.data.fixed_code;
+                          completedFilesContext[matchedTarget] = fixedCode;
+                          const switchedFix = await this.switchTabOnPage(matchedTarget);
+                          if (!switchedFix) await this.openFileOnPage(matchedTarget);
+                          await new Promise((r) => setTimeout(r, 300));
+                          await this.insertCodeIntoEditor(fixedCode, matchedTarget);
+                          await this.triggerRunOnPage();
+                          setStatus('Re-Testing Fix...', 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)');
+                          return;
+                        }
+                      } catch {}
+                    }
+                  }
+
                   clearInterval(pollTimer);
                   setStatus('⚠️ Error! Check Panel', 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)');
                   setTimeout(() => {
@@ -1495,7 +1596,22 @@ export class FloatingLauncher {
 
         // Single-file fallback inside Monaco
         setStatus('Solving Project...');
-        const activeTabName = Object.keys(harvestedFiles)[0] || problem.activeFileName || undefined;
+        const harvestedKeys = Object.keys(harvestedFiles);
+        const matchedAnchorKey =
+          (anchorPath && harvestedKeys.find((k) => doesWorkspaceKeyMatch(k, anchorPath))) ||
+          harvestedKeys.find((k) => !isToolingConfigFilename(k) && !isPureLintOrBundlerNoise(k)) ||
+          undefined;
+        const safeAnchorFallback =
+          anchorPath && !isToolingConfigFilename(anchorPath) && !isPureLintOrBundlerNoise(anchorPath)
+            ? anchorPath
+            : problem.activeFileName && !isToolingConfigFilename(problem.activeFileName)
+              ? problem.activeFileName
+              : undefined;
+        const activeTabName = matchedAnchorKey || safeAnchorFallback;
+        const fallbackStarterCode =
+          (matchedAnchorKey ? harvestedFiles[matchedAnchorKey] : undefined) ||
+          baselineEditor?.code ||
+          undefined;
         const payload = {
           title: problem.problemTitle || problem.problemCode || 'Project Task',
           problem_statement: problem.problemStatement || 'Complete the application according to instructions.',
@@ -1506,10 +1622,11 @@ export class FloatingLauncher {
           selected_language: lang,
           target_filename: activeTabName,
           language_dialect: problem.languageDialect,
-          starter_code: Object.values(harvestedFiles)[0] || undefined,
+          starter_code: fallbackStarterCode,
           workspace_files: Object.keys(harvestedFiles).length > 0 ? harvestedFiles : undefined,
           platform: 'codechef',
           problem_url: problem.url,
+          test_cases_context: problem.testCasesContext,
         };
 
         const response = await new Promise<{
@@ -1671,6 +1788,7 @@ export class FloatingLauncher {
         starter_code: starterCode || undefined,
         platform: 'codechef',
         problem_url: problem.url,
+        test_cases_context: problem.testCasesContext,
       };
 
       const response = await new Promise<{ success: boolean; data?: Partial<SolutionResponseDTO> & { code: string }; error?: string }>((resolve) => {
@@ -1826,8 +1944,18 @@ export class FloatingLauncher {
         setStatus('⚠️ AI timed out. Retry?', '#ef4444');
       } else if (errMessage.includes('503') || errMessage.includes('high demand') || errMessage.includes('busy')) {
         setStatus('⚠️ AI busy. Retry in 5s', 'linear-gradient(135deg, #d97706 0%, #b45309 100%)');
+      } else if (
+        errMessage.includes('Click once inside') ||
+        errMessage.includes('focus') ||
+        errMessage.includes('Active editor')
+      ) {
+        setStatus('⚠️ Click editor & Paste (Ctrl+V)', '#ef4444');
+        FloatingLauncher.showToast(`⚠️ ${errMessage}`, 'warning');
       } else {
-        setStatus(`⚠️ ${errMessage.slice(0, 18)}`, '#ef4444');
+        setStatus(`⚠️ ${errMessage}`, '#ef4444');
+        if (errMessage.length > 22) {
+          FloatingLauncher.showToast(`⚠️ ${errMessage}`, 'error');
+        }
       }
       FloatingLauncher.activeProjectId = null;
       FloatingLauncher.activeAbortController = null;
@@ -1840,20 +1968,58 @@ export class FloatingLauncher {
     }
   }
 
+  private static resolveFailingWorkspaceTarget(
+    errorText: string,
+    candidateFiles: string[],
+    fileContents: Record<string, string>
+  ): string | null {
+    if (!errorText || candidateFiles.length === 0) return null;
+    const lowerErr = errorText.toLowerCase();
+
+    // 1. Direct filename or class/stem mention in test error or compiler trace
+    const stemHits = candidateFiles.filter((fn) => {
+      const base = (fn.split('/').pop() || fn).toLowerCase();
+      const stem = base.replace(/\.[a-z0-9]+$/i, '');
+      return lowerErr.includes(base) || (stem.length >= 4 && lowerErr.includes(stem));
+    });
+    if (stemHits.length === 1) return stemHits[0];
+
+    // 2. Match failing HTTP endpoint path (e.g. /api/manage/remove/{id}) against controller/route code
+    const routeMatch = errorText.match(/\/api\/[A-Za-z0-9_/{}/-]+/);
+    if (routeMatch) {
+      const fullRoute = routeMatch[0].toLowerCase().replace(/\/\{[^}]+\}/g, '');
+      const segments = fullRoute.split('/').filter(Boolean);
+      const prefixes = [fullRoute, segments.length >= 2 ? `/${segments.slice(0, 2).join('/')}` : ''].filter(Boolean);
+      for (const prefix of prefixes) {
+        const routeHits = candidateFiles.filter((fn) => (fileContents[fn] || '').toLowerCase().includes(prefix));
+        if (routeHits.length === 1) return routeHits[0];
+        const ctrlHit = routeHits.find((fn) => /controller|route|endpoint|handler/i.test(fn));
+        if (ctrlHit) return ctrlHit;
+      }
+    }
+
+    return null;
+  }
+
   private static callBridge<T>(
     prefix: string,
     operation: string,
     payload: unknown,
     timeoutMs: number,
     onTimeout: (reject: (reason?: unknown) => void) => void,
-    mapData: (detail: { success: boolean; data?: T }) => T
+    mapData: (detail: { success: boolean; data?: T; error?: { code?: string; message?: string } | string }) => T
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       const nonce = this.generateNonce(prefix);
       let settled = false;
 
       const handler = (event: Event) => {
-        const customEvent = event as CustomEvent<{ nonce: string; success: boolean; data?: T }>;
+        const customEvent = event as CustomEvent<{
+          nonce: string;
+          success: boolean;
+          data?: T;
+          error?: { code?: string; message?: string } | string;
+        }>;
         if (customEvent.detail && customEvent.detail.nonce === nonce) {
           if (settled) return;
           settled = true;
@@ -1886,8 +2052,8 @@ export class FloatingLauncher {
   /**
    * Helper to query Ace editor value via DOM bridge
    */
-  private static queryEditorCode(): Promise<{ code: string; activeTab?: string | null }> {
-    return this.callBridge<{ code: string; activeTab?: string | null }>(
+  private static queryEditorCode(): Promise<{ code: string; activeTab?: string | null; activeFilePath?: string | null }> {
+    return this.callBridge<{ code: string; activeTab?: string | null; activeFilePath?: string | null }>(
       'fa_launcher',
       'GET_VALUE',
       undefined,
@@ -1901,7 +2067,7 @@ export class FloatingLauncher {
   }
 
   /**
-   * Helper to insert code into Ace editor via DOM bridge
+   * Helper to insert code into active editor via DOM bridge (with clipboard backup on failure)
    */
   private static insertCodeIntoEditor(code: string, targetFile?: string): Promise<boolean> {
     return this.callBridge<boolean>(
@@ -1909,10 +2075,16 @@ export class FloatingLauncher {
       'INSERT_CODE',
       { code, mode: 'replace', targetFile },
       12000,
-      (reject) => reject(new Error('Timeout inserting code')),
+      (reject) => {
+        navigator.clipboard?.writeText?.(code).catch(() => {});
+        reject(new Error('Timeout inserting code (copied to clipboard)'));
+      },
       (detail) => {
         if (detail.success) return true;
-        throw new Error('Failed inserting code into editor');
+        navigator.clipboard?.writeText?.(code).catch(() => {});
+        const dataErr = (detail.data as unknown as { error?: string } | undefined)?.error;
+        const bridgeErr = typeof detail.error === 'string' ? detail.error : detail.error?.message;
+        throw new Error(dataErr || bridgeErr || 'Failed inserting code into editor');
       }
     );
   }

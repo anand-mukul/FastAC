@@ -242,8 +242,24 @@ async function refreshAuthTokensSingleFlight(baseUrl: string): Promise<{
   return activeSwRefreshPromise;
 }
 
+let pendingCwsReload = false;
+
+function maybeApplyPendingExtensionUpdate(): void {
+  if (pendingCwsReload && activeRequests.size === 0 && chrome.runtime?.reload) {
+    pendingCwsReload = false;
+    console.info('[FastAC] Applying queued Chrome extension update cleanly...');
+    chrome.runtime.reload();
+  }
+}
+
 chrome.runtime.onInstalled.addListener((details) => {
   console.log('[FastAC] Installed/updated:', details.reason);
+
+  if (details.reason === 'update') {
+    chrome.storage?.local
+      ?.remove(['fastac_ota_config_v1', 'fastac_dismissed_update_ver_v1'])
+      .catch(() => {});
+  }
 
   // Enable sidepanel behavior where supported (Chrome 116+)
   if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
@@ -259,6 +275,15 @@ chrome.runtime.onInstalled.addListener((details) => {
     });
   }
 });
+
+// Forward-compatible Chrome Web Store / enterprise policy silent update handler
+if (chrome.runtime?.onUpdateAvailable) {
+  chrome.runtime.onUpdateAvailable.addListener((details) => {
+    console.info('[FastAC] Update downloaded by Chrome:', details.version);
+    pendingCwsReload = true;
+    maybeApplyPendingExtensionUpdate();
+  });
+}
 
 // Centralized Secure Message Dispatcher
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -475,6 +500,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: false, error: errMsg });
       } finally {
         activeRequests.delete(requestKey);
+        maybeApplyPendingExtensionUpdate();
       }
     })();
 

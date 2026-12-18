@@ -143,7 +143,9 @@ export class AceEditorAdapter extends BaseEditorAdapter {
       };
     }
 
-    const initialLength = editor.getValue().length;
+    const initialVal = editor.getValue();
+    const initialLength = initialVal.length;
+    const selectedBefore = typeof editor.getSelectedText === 'function' ? editor.getSelectedText() : '';
     editor.focus();
 
     try {
@@ -169,11 +171,10 @@ export class AceEditorAdapter extends BaseEditorAdapter {
       if (mode === 'replace') {
         verified = updatedVal === code;
       } else {
-        // For cursor insertion, document length should have grown by the inserted code's length
-        verified = updatedVal.length >= initialLength;
+        verified = updatedVal !== initialVal || selectedBefore === code || code.length === 0;
       }
 
-      if (!verified && updatedVal.length === initialLength && code.length > 0) {
+      if (!verified && updatedVal === initialVal && code.length > 0) {
         return {
           success: false,
           error: 'Editor content did not change after insertion attempt.',

@@ -73,17 +73,17 @@ export class CodeMirrorEditorAdapter extends BaseEditorAdapter {
 
   private findCM6View(root: Element): CM6View | null {
     const contentEl = root.querySelector('.cm-content');
-    const targets: (Element | null)[] = [contentEl, root];
+    const lineNodes = Array.from(root.querySelectorAll('.cm-line')).slice(0, 3);
+    const targets: (Element | null)[] = [contentEl, root, ...lineNodes];
 
     for (const target of targets) {
       if (!target) continue;
-      const anyTarget = target as unknown as Record<string, unknown>;
-      const cmViewObj = anyTarget.cmView as Record<string, unknown> | undefined;
-      if (cmViewObj && this.isCM6View(cmViewObj.view)) {
-        return cmViewObj.view;
-      }
-      if (this.isCM6View(cmViewObj)) {
-        return cmViewObj;
+      const anyTarget = target as unknown as Record<string, any>;
+      const cmViewObj = anyTarget.cmView as Record<string, any> | undefined;
+      if (cmViewObj) {
+        if (this.isCM6View(cmViewObj.view)) return cmViewObj.view;
+        if (this.isCM6View(cmViewObj.rootView?.view)) return cmViewObj.rootView.view;
+        if (this.isCM6View(cmViewObj)) return cmViewObj;
       }
 
       // Inspect own properties and symbols in case a wrapper stores the CM6 view under an internal key
@@ -93,11 +93,12 @@ export class CodeMirrorEditorAdapter extends BaseEditorAdapter {
           ...Object.getOwnPropertySymbols(target),
         ];
         for (const key of keys) {
-          const val = (target as unknown as Record<string | symbol, unknown>)[key];
+          const val = (target as unknown as Record<string | symbol, any>)[key];
           if (this.isCM6View(val)) return val;
           if (val && typeof val === 'object') {
-            const nested = (val as Record<string, unknown>).view;
-            if (this.isCM6View(nested)) return nested;
+            if (this.isCM6View(val.view)) return val.view;
+            if (this.isCM6View(val.rootView?.view)) return val.rootView.view;
+            if (this.isCM6View(val.editorView)) return val.editorView;
           }
         }
       } catch {
@@ -170,6 +171,72 @@ export class CodeMirrorEditorAdapter extends BaseEditorAdapter {
     }
 
     return this.readDomLines(root);
+  }
+
+  public async getFullValue(): Promise<string> {
+    const root = this.getRootElement();
+    if (!root) return '';
+
+    const cm6 = this.findCM6View(root);
+    if (cm6) {
+      try {
+        return cm6.state.doc.toString();
+      } catch {}
+    }
+
+    const cm5 = this.findCM5Instance(root);
+    if (cm5) {
+      try {
+        return cm5.getValue();
+      } catch {}
+    }
+
+    // Virtualized CodeMirror 6 DOM scroll-stitching fallback
+    const scroller = root.querySelector('.cm-scroller') as HTMLElement | null;
+    const fallback = this.readDomLines(root);
+    if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 4) {
+      return fallback;
+    }
+
+    const prevScrollTop = scroller.scrollTop;
+    const lineEntries = new Map<number, string>();
+    const waitFrame = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 35)));
+
+    try {
+      scroller.scrollTop = 0;
+      await waitFrame();
+      const scrollerRect = scroller.getBoundingClientRect();
+      const step = Math.max(120, Math.floor((scroller.clientHeight || 300) * 0.6));
+
+      for (let i = 0; i < 120; i++) {
+        const cm6Lines = Array.from(root.querySelectorAll('.cm-content .cm-line')) as HTMLElement[];
+        for (const el of cm6Lines) {
+          const rect = el.getBoundingClientRect();
+          const absTop = Math.round(scroller.scrollTop + (rect.top - scrollerRect.top));
+          const text = (el.textContent || '').replace(/\u200b/g, '');
+          if (!lineEntries.has(absTop)) {
+            lineEntries.set(absTop, text);
+          }
+        }
+        const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+        if (atBottom) break;
+        const prev = scroller.scrollTop;
+        scroller.scrollTop = Math.min(scroller.scrollHeight, scroller.scrollTop + step);
+        if (scroller.scrollTop === prev) break;
+        await waitFrame();
+      }
+    } finally {
+      scroller.scrollTop = prevScrollTop;
+    }
+
+    if (lineEntries.size > 0) {
+      const stitched = Array.from(lineEntries.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([, txt]) => txt)
+        .join('\n');
+      if (stitched.length >= fallback.length) return stitched;
+    }
+    return fallback;
   }
 
   focus(): void {
@@ -326,11 +393,17 @@ export class CodeMirrorEditorAdapter extends BaseEditorAdapter {
         contentEl.focus();
 
         const selection = window.getSelection();
-        if (mode === 'replace' && selection) {
-          const range = document.createRange();
-          range.selectNodeContents(contentEl);
-          selection.removeAllRanges();
-          selection.addRange(range);
+        if (mode === 'replace') {
+          let selectedAll = false;
+          try {
+            selectedAll = document.execCommand('selectAll', false);
+          } catch {}
+          if (!selectedAll && selection) {
+            const range = document.createRange();
+            range.selectNodeContents(contentEl);
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
         }
 
         const inserted = document.execCommand('insertText', false, code);

@@ -22,6 +22,7 @@ export interface ProblemRequestDTO {
   workspace_files?: Record<string, string>;
   platform?: string;
   problem_url?: string;
+  test_cases_context?: string;
 }
 
 export interface PotentialApproachDTO {

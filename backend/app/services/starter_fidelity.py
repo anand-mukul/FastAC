@@ -866,6 +866,188 @@ class StarterFidelityEngine:
 
         return updated
 
+    @staticmethod
+    def _find_java_package_spans(source: str) -> List[Tuple[int, int, str]]:
+        """
+        Finds exact character spans `(start, end, pkg_name)` for non-comment, non-string
+        `package <pkg>;` declarations in Java/Kotlin/Scala source.
+        """
+        if not source or "package" not in source:
+            return []
+
+        n = len(source)
+        # Build comment/string-masked copy preserving offsets 1:1
+        chars = list(source)
+        i = 0
+        in_line = False
+        in_block = False
+        in_str = False
+        in_char = False
+        in_text_block = False
+
+        while i < n:
+            ch = source[i]
+            nxt = source[i + 1] if i + 1 < n else ""
+            if in_line:
+                if ch == "\n":
+                    in_line = False
+                else:
+                    chars[i] = " "
+            elif in_block:
+                chars[i] = "\n" if ch == "\n" else " "
+                if ch == "*" and nxt == "/":
+                    if i + 1 < n:
+                        chars[i + 1] = " "
+                    in_block = False
+                    i += 1
+            elif in_text_block:
+                chars[i] = "\n" if ch == "\n" else " "
+                if source.startswith('"""', i):
+                    chars[i : i + 3] = [" ", " ", " "]
+                    in_text_block = False
+                    i += 2
+            elif in_str:
+                chars[i] = "\n" if ch == "\n" else " "
+                if ch == "\\" and i + 1 < n:
+                    chars[i + 1] = "\n" if source[i + 1] == "\n" else " "
+                    i += 1
+                elif ch == '"':
+                    in_str = False
+            elif in_char:
+                chars[i] = " "
+                if ch == "\\" and i + 1 < n:
+                    chars[i + 1] = " "
+                    i += 1
+                elif ch == "'":
+                    in_char = False
+            else:
+                if ch == "/" and nxt == "/":
+                    chars[i] = " "
+                    chars[i + 1] = " "
+                    in_line = True
+                    i += 1
+                elif ch == "/" and nxt == "*":
+                    chars[i] = " "
+                    chars[i + 1] = " "
+                    in_block = True
+                    i += 1
+                elif source.startswith('"""', i):
+                    chars[i : i + 3] = [" ", " ", " "]
+                    in_text_block = True
+                    i += 2
+                elif ch == '"':
+                    chars[i] = " "
+                    in_str = True
+                elif ch == "'":
+                    chars[i] = " "
+                    in_char = True
+            i += 1
+
+        masked = "".join(chars)
+        spans: List[Tuple[int, int, str]] = []
+        for m in re.finditer(r"^[ \t]*(package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;)", masked, re.MULTILINE):
+            spans.append((m.start(1), m.end(1), m.group(2)))
+        return spans
+
+    @classmethod
+    def extract_java_package(cls, source: str) -> str:
+        """Extracts the primary non-comment Java/Kotlin/Scala `package` declaration, or ''."""
+        spans = cls._find_java_package_spans(source or "")
+        return spans[0][2] if spans else ""
+
+    @staticmethod
+    def infer_java_package_from_path(filename: Optional[str]) -> str:
+        """
+        Infers canonical JVM package from relative source-root paths (`src/main/java/...`,
+        `src/test/java/...`, `app/...`, `lib/...`) or explicit reverse-DNS directories
+        (`com/example/demo/...`), returning '' for flat filenames.
+        """
+        if not filename:
+            return ""
+        norm = filename.replace("\\", "/").strip()
+        if not norm.lower().endswith((".java", ".kt", ".kts", ".scala")):
+            return ""
+        norm = re.sub(r"^(?:~|/home/[^/]+)/(?:workspace/)?", "", norm).lstrip("/")
+        m = re.search(
+            r"(?:src/(?:main|test)/(?:java|kotlin|scala)/|src/(?:java|kotlin|scala)/|app/|lib/)"
+            r"([A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*)/[^/]+$",
+            norm,
+        )
+        if m:
+            return m.group(1).replace("/", ".")
+        rev = re.match(
+            r"^((?:com|org|net|io|edu|gov|dev|app|in|co)/(?:[A-Za-z_][A-Za-z0-9_]*/)+)[^/]+$",
+            norm,
+        )
+        if rev:
+            return rev.group(1).rstrip("/").replace("/", ".")
+        return ""
+
+    @staticmethod
+    def _leading_header_comment_end(source: str) -> int:
+        """Returns character offset immediately after leading whitespace/comment blocks."""
+        n = len(source)
+        i = 0
+        while i < n:
+            while i < n and source[i] in " \t\r\n":
+                i += 1
+            if i + 1 < n and source[i] == "/" and source[i + 1] == "/":
+                nl = source.find("\n", i)
+                i = n if nl == -1 else nl + 1
+                continue
+            if i + 1 < n and source[i] == "/" and source[i + 1] == "*":
+                end = source.find("*/", i + 2)
+                if end == -1:
+                    break
+                i = end + 2
+                continue
+            break
+        return i
+
+    @classmethod
+    def enforce_java_package_contract(
+        cls,
+        generated_code: str,
+        target_filename: Optional[str] = None,
+        starter_code: str = "",
+        expected_package: Optional[str] = None,
+        allow_override_existing: bool = True,
+    ) -> str:
+        """
+        Ensures a Java compilation unit keeps its required `package <pkg>;` declaration:
+        - Never invents a package for standalone default-package CP files.
+        - Restores a dropped `package ...;` after any leading header comments (and deduplicates extras).
+        - Aligns mismatched non-test package declarations with canonical path/starter package.
+        """
+        if not generated_code or not generated_code.strip():
+            return generated_code
+
+        canonical_pkg = (
+            (expected_package or "").strip()
+            or cls.infer_java_package_from_path(target_filename)
+            or cls.extract_java_package(starter_code or "")
+        )
+        if not canonical_pkg:
+            return generated_code
+
+        spans = cls._find_java_package_spans(generated_code)
+        updated = generated_code
+        if spans:
+            # Remove duplicate package declarations from right to left first
+            for start, end, _ in sorted(spans[1:], key=lambda x: x[0], reverse=True):
+                updated = (updated[:start].rstrip() + "\n" + updated[end:].lstrip()).strip()
+            first_start, first_end, existing_pkg = spans[0]
+            if allow_override_existing and existing_pkg != canonical_pkg:
+                updated = f"{updated[:first_start]}package {canonical_pkg};{updated[first_end:]}"
+            return updated
+
+        insert_pos = cls._leading_header_comment_end(updated)
+        prefix = updated[:insert_pos].rstrip()
+        suffix = updated[insert_pos:].lstrip()
+        if prefix:
+            return f"{prefix}\n\npackage {canonical_pkg};\n\n{suffix}" if suffix else f"{prefix}\n\npackage {canonical_pkg};"
+        return f"package {canonical_pkg};\n\n{suffix}" if suffix else f"package {canonical_pkg};"
+
     @classmethod
     def enforce_harness_fidelity(
         cls,
@@ -873,12 +1055,14 @@ class StarterFidelityEngine:
         starter_code: Optional[str],
         language: str = "cpp",
         target_filename: Optional[str] = None,
+        expected_package: Optional[str] = None,
+        allow_override_existing_package: bool = True,
     ) -> str:
         """
         Deterministically protects partial-harness starter templates and compilation unit contracts
         when an upstream LLM injects main(), redefines commented helper structs, adds standalone
-        C++ headers/using directives, deletes substantive leading starter comments, or emits a
-        wrong Java public class name inside a named `.java` tab.
+        C++ headers/using directives, deletes substantive leading starter comments, drops Java
+        `package` declarations, or emits a wrong Java public class name inside a named `.java` tab.
         """
         if not generated_code:
             return generated_code
@@ -898,14 +1082,32 @@ class StarterFidelityEngine:
             cleaned = "\n".join(cleaned_lines).strip()
 
         if not starter_code or not starter_code.strip():
-            if lang == "java" and target_filename:
-                cleaned = cls.enforce_java_filename_contract(cleaned, target_filename, starter_code="")
+            if lang == "java":
+                if expected_package or target_filename:
+                    cleaned = cls.enforce_java_package_contract(
+                        cleaned,
+                        target_filename=target_filename,
+                        starter_code="",
+                        expected_package=expected_package,
+                        allow_override_existing=allow_override_existing_package,
+                    )
+                if target_filename:
+                    cleaned = cls.enforce_java_filename_contract(cleaned, target_filename, starter_code="")
             return cleaned
 
         meta = cls.analyze_starter_template(starter_code, language=language)
         if not meta["has_starter"]:
-            if lang == "java" and target_filename:
-                cleaned = cls.enforce_java_filename_contract(cleaned, target_filename, starter_code="")
+            if lang == "java":
+                if expected_package or target_filename:
+                    cleaned = cls.enforce_java_package_contract(
+                        cleaned,
+                        target_filename=target_filename,
+                        starter_code=starter_code,
+                        expected_package=expected_package,
+                        allow_override_existing=allow_override_existing_package,
+                    )
+                if target_filename:
+                    cleaned = cls.enforce_java_filename_contract(cleaned, target_filename, starter_code="")
             return cleaned
 
         if meta["is_partial_harness"]:
@@ -981,7 +1183,18 @@ class StarterFidelityEngine:
                 )
                 cleaned = cleaned.strip()
 
-        # 4. Restore starter's leading comment block (e.g. // struct Node { ... };) if stripped or abbreviated
+        # 4. Restore missing/altered Java package declaration before leading comment restoration
+        # so header comments stay above `package ...;` as in Spring Boot starter templates.
+        if lang == "java":
+            cleaned = cls.enforce_java_package_contract(
+                cleaned,
+                target_filename=target_filename,
+                starter_code=starter_code,
+                expected_package=expected_package,
+                allow_override_existing=allow_override_existing_package,
+            )
+
+        # 5. Restore starter's leading comment block (e.g. // struct Node { ... };) if stripped or abbreviated
         leading = meta["leading_comments"]
         if leading:
             leading_norm_lines = [ln.rstrip() for ln in leading.splitlines() if ln.strip()]
@@ -1377,6 +1590,11 @@ class StarterFidelityEngine:
                     f"     The active editor compilation unit is `{base}`. Any `public` top-level type MUST be named `{stem}`.\n"
                     f"     NEVER declare `public class Main` inside `{base}`; use `{stem}` (e.g. `class {stem}` or `public class {stem}`)."
                 )
+            path_pkg = cls.infer_java_package_from_path(filename)
+            if path_pkg:
+                directives.append(
+                    f"   - JAVA PACKAGE CONTRACT: Declared package MUST be `package {path_pkg};`. NEVER omit or alter it."
+                )
 
         if lang in ("sql", "mysql", "postgresql", "postgres", "sqlite", "sqlite3", "mssql", "oracle", "plsql"):
             dialect_label = language_dialect or ("Standard SQL / PostgreSQL" if lang == "sql" else lang.upper())
@@ -1473,6 +1691,13 @@ class StarterFidelityEngine:
                 "   - PARTIAL HARNESS MODE (NO main()): This starter code is a function/class-only harness without an entrypoint. "
                 "Complete ONLY the existing function/class preserving exact signatures. NEVER add int main(), public static void main, "
                 "if __name__ == '__main__', test harnesses, or stdin/stdout driver loops.\n"
+            )
+
+        starter_pkg = cls.extract_java_package(starter_code) if lang == "java" else ""
+        if starter_pkg and not cls.infer_java_package_from_path(filename):
+            directives.append(
+                f"   - PRESERVE JAVA PACKAGE DECLARATION: `{filename or 'this file'}` declares `package {starter_pkg};`. "
+                "Keep `package {pkg};` exact and NEVER drop it.".replace("{pkg}", starter_pkg)
             )
 
         starter_types = cls.extract_top_level_types(starter_code, language=language)

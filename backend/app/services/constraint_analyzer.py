@@ -4,7 +4,7 @@ Evaluates mathematical constraints and derives feasible computational complexity
 """
 
 import re
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 
 class ConstraintAnalyzer:
@@ -185,5 +185,169 @@ class ConstraintAnalyzer:
             "is_directed": is_directed,
             "is_dual_parent_tree": is_dual_parent_tree,
             "guidance": guidance,
+        }
+
+    @staticmethod
+    def compact_problem_statement(text: str, max_chars: int = 24000) -> str:
+        """
+        Preserves both head narrative and tail specifications (Required APIs, Sample I/O,
+        HTTP status tables, Expected Output) instead of slicing off trailing requirements.
+        """
+        if not text:
+            return ""
+        if len(text) <= max_chars:
+            return text
+        marker = "\n\n...[middle narrative trimmed; trailing requirements & test cases preserved]...\n\n"
+        usable = max(1000, max_chars - len(marker))
+        head_len = int(usable * 0.55)
+        tail_len = usable - head_len
+        head = text[:head_len]
+        tail = text[-tail_len:]
+        head_nl = head.rfind("\n")
+        if head_nl > int(head_len * 0.7):
+            head = head[:head_nl]
+        tail_nl = tail.find("\n")
+        if 0 <= tail_nl < int(tail_len * 0.2):
+            tail = tail[tail_nl + 1 :]
+        return f"{head.rstrip()}{marker}{tail.lstrip()}"
+
+    @classmethod
+    def extract_requirement_contract(
+        cls,
+        title: str = "",
+        statement: str = "",
+        constraints: str = "",
+        input_format: str = "",
+        output_format: str = "",
+        examples: Optional[Iterable[Any]] = None,
+        test_cases_context: str = "",
+        archetype: str = "",
+        language: str = "cpp",
+    ) -> Dict[str, Any]:
+        """
+        Deterministically distills explicit question demands, API/HTTP status contracts,
+        algorithmic/numeric invariants, and test expectations into high-priority directives
+        without problem-specific hardcoding.
+        """
+        stmt = statement or ""
+        cons = constraints or ""
+        in_fmt = input_format or ""
+        out_fmt = output_format or ""
+        tests_txt = test_cases_context or ""
+        ex_list = list(examples or [])
+
+        ex_lines: List[str] = []
+        for idx, eg in enumerate(ex_list[:8], 1):
+            in_val = str(getattr(eg, "input", None) or (eg.get("input", "") if isinstance(eg, dict) else "")).strip()
+            out_val = str(getattr(eg, "output", None) or (eg.get("output", "") if isinstance(eg, dict) else "")).strip()
+            if in_val or out_val:
+                ex_lines.append(f"  - Case {idx}: Input=`{in_val[:300]}` -> Expected=`{out_val[:300]}`")
+
+        combined_corpus = "\n".join(part for part in (title, stmt, cons, in_fmt, out_fmt, tests_txt) if part)
+        eff_arch = archetype or cls.classify_problem_archetype(
+            language=language, title=title, statement=stmt, constraints=cons
+        )
+
+        # 1. Extract explicit HTTP route & status code expectations universally
+        actual_mismatch_tail_re = re.compile(
+            r"(?:,|\bbut\b)\s*(?:received|got|actual(?:ly)?(?:\s+received)?|instead\s+of)\s+(?:http\s+)?(?:status\s+)?\d{3}\b[^;\n]*",
+            re.IGNORECASE,
+        )
+        route_specs: List[str] = []
+        seen_routes: Set[str] = set()
+        delete_statuses: Set[str] = set()
+        line_route_re = re.compile(
+            r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/[A-Za-z0-9_./{}:-]+)",
+            re.IGNORECASE,
+        )
+        status_re = re.compile(
+            r"(?:expected\s+http\s+|http\s+(?:status\s+)?|status\s*(?:code)?\s*[:=]?\s*|returns?\s+)"
+            r"(200|201|204|400|401|403|404|409|422|500)\b|\b(200\s+OK|201\s+Created|204\s+No\s+Content|401\s+Unauthorized|403\s+Forbidden|404\s+Not\s+Found|400\s+Bad\s+Request)\b",
+            re.IGNORECASE,
+        )
+        for line in combined_corpus.splitlines():
+            clean_ln = re.sub(r"\s+", " ", line).strip()
+            if not clean_ln or len(clean_ln) > 350:
+                continue
+            expected_only_ln = actual_mismatch_tail_re.sub("", clean_ln).strip()
+            rm = line_route_re.search(expected_only_ln)
+            if rm:
+                verb = rm.group(1).upper()
+                path = rm.group(2)
+                st_matches = [m.group(1) or m.group(2).split()[0] for m in status_re.finditer(expected_only_ln)]
+                if verb == "DELETE":
+                    for st in st_matches:
+                        delete_statuses.add(st)
+                    exp_m = re.search(r"expected\s+http\s+(200|201|204)", expected_only_ln, re.IGNORECASE)
+                    if exp_m:
+                        delete_statuses.add(exp_m.group(1))
+                spec = f"{verb} {path}" + (f" -> HTTP {'/'.join(dict.fromkeys(st_matches))}" if st_matches else "")
+                if spec not in seen_routes:
+                    seen_routes.add(spec)
+                    route_specs.append(f"  - {spec} (context: {clean_ln[:180]})")
+
+        if "DELETE" in combined_corpus.upper():
+            for blk_m in re.finditer(r"DELETE\b[^\n]{0,260}(?:\n[^\n]{0,160})?", combined_corpus, re.IGNORECASE):
+                blk = actual_mismatch_tail_re.sub("", blk_m.group(0))
+                for sm in re.finditer(r"(?:expected\s+http\s+|http\s+|status\s*[:=]?\s*)(200|204)\b|\b(200\s+OK|204\s+No\s+Content)\b", blk, re.IGNORECASE):
+                    code_val = sm.group(1) or sm.group(2).split()[0]
+                    delete_statuses.add(code_val)
+
+        directives: List[str] = [
+            "MANDATORY QUESTION DEMANDS & ACCEPTANCE CONTRACT (100% PRIORITY OVER FRAMEWORK DEFAULTS OR CODING HABITS):"
+        ]
+
+        is_api_context = eff_arch == "BACKEND_OOP" or bool(route_specs) or bool(
+            re.search(r"\b(?:HTTP\s*(?:200|201|204|401|403|404)|@RestController|@DeleteMapping|\[HttpDelete\]|Endpoint|REST\s+API)\b", combined_corpus, re.I)
+        )
+        if is_api_context:
+            if route_specs:
+                directives.append("- EXPLICIT ENDPOINT & STATUS REQUIREMENTS EXTRACTED FROM QUESTION/TESTS:")
+                directives.extend(route_specs[:16])
+            del_note = ""
+            if "200" in delete_statuses and "204" not in delete_statuses:
+                del_note = " Notice the question/tests explicitly demand HTTP `200` (OK) for DELETE (`ResponseEntity.ok(...)` / `Ok(...)` / `status(200)`) — NEVER return `204 No Content`!"
+            directives.append(
+                "- STRICT HTTP STATUS & AUTH DISCIPLINE: Never substitute framework habits for what tests ask."
+                " Return exact requested HTTP codes (`200` vs `201` vs `204`, `400` vs `404`). Do NOT default `DELETE` handlers to `204 No Content` unless `204` is explicitly requested — return `200 OK` when tests/statement expect `200` or leave success status open."
+                f"{del_note} Enforce `401 Unauthorized` for missing/invalid credentials vs `403 Forbidden` for insufficient roles/permissions."
+            )
+
+        if eff_arch == "ALGORITHMIC_CP":
+            budget = cls.evaluate_constraints(cons, language=language)
+            directives.append(f"- ALGORITHMIC COMPLEXITY TARGET: {budget['recommended_complexity']} ({budget['rationale']})")
+            cp_notes: List[str] = []
+            if re.search(r"10\^(?:9|1[0-8])|100000000[079]|998244353|\b64[- ]?bit\b", combined_corpus, re.I):
+                cp_notes.append("Use 64-bit integers (`long long` / `long`) for sums, products, and coordinates; apply stated modulo verbatim.")
+            if re.search(r"\bprecision\b|\bdecimal|\b10\^-\d|fixed\s*point", combined_corpus, re.I):
+                cp_notes.append("Format floating-point output to the exact precision demanded by the statement.")
+            if re.search(r"\blexicograph|\bsorted\b|\bascending\b|\bdescending\b|\btie[- ]?break", combined_corpus, re.I):
+                cp_notes.append("Preserve exact tie-breaking and sort ordering specified in the problem statement.")
+            if cp_notes:
+                directives.append("- CRITICAL CP INVARIANTS: " + " ".join(cp_notes))
+
+        if eff_arch == "SQL":
+            directives.append(
+                "- SQL CONTRACT: Match exact column names, aliases, join semantics (`LEFT`/`FULL OUTER JOIN` null preservation), and deterministic `ORDER BY` matching Expected Output row order."
+            )
+
+        if cons.strip():
+            directives.append(f"- EXPLICIT CONSTRAINTS SUMMARY: {cls.compact_problem_statement(cons.strip(), max_chars=1800)}")
+        if out_fmt.strip():
+            directives.append(f"- EXACT OUTPUT / RESPONSE EXPECTATION: {cls.compact_problem_statement(out_fmt.strip(), max_chars=1800)}")
+        if ex_lines:
+            directives.append("- SAMPLE CASES TO TRACE & SATISFY 100%:")
+            directives.extend(ex_lines)
+        if tests_txt.strip():
+            directives.append(
+                "- VISIBLE PLATFORM TESTS / FAILURE ASSERTIONS (MUST PASS EVERY CASE):\n"
+                + cls.compact_problem_statement(tests_txt.strip(), max_chars=4500)
+            )
+
+        return {
+            "archetype": eff_arch,
+            "prompt_block": "\n".join(directives),
+            "route_specs": route_specs,
+            "explicit_delete_statuses": sorted(delete_statuses),
         }
 

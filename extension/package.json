@@ -1,6 +1,6 @@
 {
   "name": "fastac-extension",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "FastAC — AI Coding Companion & Problem Solver for competitive programming and computer science labs.",
   "type": "module",
   "scripts": {

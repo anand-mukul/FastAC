@@ -8,6 +8,14 @@
 
 import { ExtensionMessagingService } from "./extension-messaging";
 import { FastACApiClient } from "./api";
+import {
+  buildCompactWorkspaceContext,
+  filterSafeActionableSteps,
+  isPureLintOrBundlerNoise,
+  isToolingConfigFilename,
+} from "../utils/workspace-context";
+import { MULTIFILE_SESSION_STORAGE_KEY } from "./solution-session";
+import { ExampleCaseDTO } from "../types/ai";
 
 // Stateful Multi-File Execution Interface
 export interface MultiFileState {
@@ -38,6 +46,7 @@ export type StepProgressCallback = (
 
 export class MultiFileProjectOrchestrator {
   private static activeAbortController: AbortController | null = null;
+  private static activeEphemeralProjectId: string | null = null;
 
   /**
    * Cancels active execution and instructs backend to purge task memory immediately
@@ -47,6 +56,13 @@ export class MultiFileProjectOrchestrator {
       this.activeAbortController.abort();
       this.activeAbortController = null;
     }
+    const targetEphemeralId = this.activeEphemeralProjectId;
+    this.activeEphemeralProjectId = null;
+    if (targetEphemeralId) {
+      try {
+        await FastACApiClient.request(`/api/projects/ephemeral/${targetEphemeralId}`, { method: "DELETE" }, 1);
+      } catch {}
+    }
     if (taskId) {
       try {
         await FastACApiClient.request(`/api/tasks/${taskId}`, { method: "DELETE" }, 1);
@@ -55,7 +71,7 @@ export class MultiFileProjectOrchestrator {
   }
 
   /**
-   * Executes the full LangGraph-driven multi-file solving workflow
+   * Executes the unified topological Blueprint + Contract-Aware multi-file solving workflow
    */
   public static async executeProjectWorkflow(
     problemTitle: string,
@@ -63,63 +79,171 @@ export class MultiFileProjectOrchestrator {
     files: Record<string, string>,
     providerOverride?: string,
     modelOverride?: string,
-    onProgress?: StepProgressCallback
+    onProgress?: StepProgressCallback,
+    selectedLanguage = "java",
+    problemKey?: string,
+    problemConstraints = "",
+    problemMeta?: {
+      inputFormat?: string;
+      outputFormat?: string;
+      examples?: ExampleCaseDTO[];
+      testCasesContext?: string;
+      anchorFileName?: string | null;
+    }
   ): Promise<{ success: boolean; completedFiles: Record<string, string>; summary: string; error?: string }> {
     this.activeAbortController = new AbortController();
     const signal = this.activeAbortController.signal;
 
     let currentTaskId = "";
+    let projectId = "";
 
     try {
-      // Step 1: Initialize Task Context
-      onProgress?.(0, Object.keys(files).length, "Workspace", "synthesizing", "Planning file order...");
+      // Stage 1: Analyze workspace & derive topological dependency plan (Models/Interfaces -> Repos -> Services -> Controllers)
+      onProgress?.(0, Object.keys(files).length, "Workspace", "synthesizing", "Architecting dependency plan...");
 
-      let dependencyOrder = Object.keys(files);
-      let totalSteps = dependencyOrder.length;
+      let actionableFiles: string[] = [];
+      let blueprintFramework = selectedLanguage || "project";
+      let planSteps: Array<{ step: number; filename: string; action: string; role: string; reason: string }> = [];
+      let blueprintSucceeded = false;
 
       try {
-        const initPromise = FastACApiClient.request<{
-          task_id: string;
-          target_framework: string;
-          dependency_order: string[];
-          total_steps: number;
+        const bpRes = await FastACApiClient.request<{
+          project_id: string;
+          framework: string;
+          primary_language: string;
           summary: string;
-        }>("/api/tasks/init", {
-          method: "POST",
-          body: JSON.stringify({
-            problem_title: problemTitle,
-            problem_statement: problemStatement,
-            files,
-            provider: providerOverride,
-            model: modelOverride,
-          }),
-        }, 1, providerOverride, "GENERATE");
-
-        const timeoutPromise = new Promise<null>((_, reject) =>
-          setTimeout(() => reject(new Error("Timeout initializing task")), 30000)
+          execution_plan: Array<{ step: number; filename: string; action: string; role: string; reason: string }>;
+        }>(
+          "/api/projects/ephemeral/blueprint",
+          {
+            method: "POST",
+            signal,
+            body: JSON.stringify({
+              problem_title: problemTitle,
+              problem_statement: problemStatement,
+              constraints: problemConstraints,
+              input_format: problemMeta?.inputFormat,
+              output_format: problemMeta?.outputFormat,
+              examples: problemMeta?.examples || [],
+              test_cases_context: problemMeta?.testCasesContext,
+              selected_language: selectedLanguage || "java",
+              workspace_files: files,
+              files,
+            }),
+          },
+          1,
+          providerOverride,
+          "GENERATE"
         );
 
-        const initRes = await Promise.race([initPromise, timeoutPromise]);
-        if (initRes && initRes.task_id) {
-          currentTaskId = initRes.task_id;
-          if (initRes.dependency_order && initRes.dependency_order.length > 0) {
-            dependencyOrder = initRes.dependency_order;
-            totalSteps = dependencyOrder.length;
-          }
+        if (bpRes?.execution_plan?.length) {
+          blueprintSucceeded = true;
+          projectId = bpRes.project_id;
+          this.activeEphemeralProjectId = projectId;
+          blueprintFramework = bpRes.framework || selectedLanguage || "project";
+          planSteps = bpRes.execution_plan;
+          actionableFiles = filterSafeActionableSteps(
+            bpRes.execution_plan,
+            files,
+            problemStatement,
+            problemMeta?.anchorFileName
+          ).map((s) => s.filename);
         }
-      } catch (initErr) {
-        console.warn("[MultiFile] Init fallback engaged:", initErr);
+      } catch (bpErr) {
+        console.warn("[MultiFile] Blueprint plan fallback engaged:", bpErr);
       }
 
-      const completedFiles: Record<string, string> = {};
+      if (actionableFiles.length === 0 && !blueprintSucceeded) {
+        // Fallback to /api/tasks/init dependency planner only when blueprint is unavailable
+        try {
+          const initRes = await FastACApiClient.request<{
+            task_id: string;
+            target_framework: string;
+            dependency_order: string[];
+          }>(
+            "/api/tasks/init",
+            {
+              method: "POST",
+              signal,
+              body: JSON.stringify({
+                problem_title: problemTitle,
+                problem_statement: problemStatement,
+                files,
+                provider: providerOverride,
+                model: modelOverride,
+              }),
+            },
+            1,
+            providerOverride,
+            "GENERATE"
+          );
+          if (initRes?.task_id) {
+            currentTaskId = initRes.task_id;
+            const candidateOrder = initRes.dependency_order?.length
+              ? initRes.dependency_order
+              : Object.keys(files);
+            actionableFiles = candidateOrder.filter(
+              (f) => !isToolingConfigFilename(f) && !isPureLintOrBundlerNoise(f)
+            );
+          }
+        } catch {
+          actionableFiles = Object.keys(files).filter(
+            (f) => !isToolingConfigFilename(f) && !isPureLintOrBundlerNoise(f)
+          );
+        }
+      }
 
-      // Step 2: Iterate sequentially through dependency order
+      if (actionableFiles.length === 0) {
+        return {
+          success: false,
+          completedFiles: {},
+          summary: "No editable source files detected in workspace.",
+          error: "NO_ACTIONABLE_MULTIFILE_TARGETS",
+        };
+      }
+
+      const totalSteps = actionableFiles.length;
+      const completedFiles: Record<string, string> = {};
+      const completedSet = new Set<string>();
+      const workingContext: Record<string, string> = { ...files };
+
+      // Sync persistent session state so Practice tab / ZIP downloader stay aligned
+      try {
+        if (typeof chrome !== "undefined" && chrome.storage?.local) {
+          chrome.storage.local.set({
+            [MULTIFILE_SESSION_STORAGE_KEY]: {
+              project_id: projectId || currentTaskId || "autopilot_session",
+              problem_key: problemKey,
+              problem_title: problemTitle,
+              problem_statement: problemStatement,
+              selected_language: selectedLanguage,
+              total_files: totalSteps,
+              status: "in_progress",
+              timestamp: Date.now(),
+              initial_files: { ...files },
+              files: actionableFiles.map((fn) => {
+                const stMeta = planSteps.find((s) => s.filename === fn);
+                return {
+                  filename: fn,
+                  role: stMeta?.role || "COMPONENT",
+                  action: stMeta?.action || "MODIFY",
+                  status: "pending",
+                  initial_code: files[fn] || "",
+                  code: "",
+                };
+              }),
+            },
+          });
+        }
+      } catch {}
+
+      // Stage 2: Execute step-by-step in strict dependency order
       for (let i = 0; i < totalSteps; i++) {
         if (signal.aborted) {
           throw new Error("Task execution cancelled by user.");
         }
 
-        const targetFile = dependencyOrder[i];
+        const targetFile = actionableFiles[i];
         onProgress?.(
           i + 1,
           totalSteps,
@@ -128,11 +252,80 @@ export class MultiFileProjectOrchestrator {
           `Writing ${targetFile} (${i + 1} of ${totalSteps})...`
         );
 
-        // A. Call backend to synthesize file
+        // Open/focus tab first so we can read unvirtualized live editor starter if needed
+        let switched = false;
+        try {
+          const swRes = await ExtensionMessagingService.switchTab(targetFile);
+          switched = Boolean(swRes?.success && swRes?.data?.switched);
+          if (!switched) {
+            const opRes = await ExtensionMessagingService.openFile(targetFile);
+            switched = Boolean(opRes?.success);
+          }
+        } catch (e) {
+          console.warn(`[MultiFile] Tab focus warning for ${targetFile}:`, e);
+        }
+        if (switched) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+
+        if (signal.aborted) throw new Error("Task execution cancelled by user.");
+
+        let starterCode = files[targetFile] || "";
+        if (!starterCode) {
+          try {
+            const edRes = await ExtensionMessagingService.getEditorCode();
+            if (edRes?.success && edRes?.data?.code) {
+              starterCode = edRes.data.code;
+            }
+          } catch {}
+        }
+
         let stepCode = "";
         let extractedContracts: Record<string, any> = {};
 
-        if (currentTaskId) {
+        if (projectId) {
+          try {
+            const compactCtx = buildCompactWorkspaceContext(workingContext, {
+              excludeFilename: targetFile,
+              completedKeys: completedSet,
+            });
+            const completeRes = await FastACApiClient.request<{
+              filename: string;
+              code: string;
+              explanation?: string;
+            }>(
+              "/api/projects/ephemeral/complete-file",
+              {
+                method: "POST",
+                signal,
+                body: JSON.stringify({
+                  project_id: projectId,
+                  filename: targetFile,
+                  file_content: starterCode,
+                  problem_title: problemTitle,
+                  problem_statement: problemStatement,
+                  constraints: problemConstraints,
+                  input_format: problemMeta?.inputFormat,
+                  output_format: problemMeta?.outputFormat,
+                  examples: problemMeta?.examples || [],
+                  test_cases_context: problemMeta?.testCasesContext,
+                  selected_language: selectedLanguage || "java",
+                  completed_files_context: compactCtx,
+                }),
+              },
+              2,
+              providerOverride,
+              "GENERATE"
+            );
+            if (completeRes?.code) {
+              stepCode = completeRes.code;
+            }
+          } catch (completeErr) {
+            console.warn(`[MultiFile] Complete-file error for ${targetFile}, checking fallback:`, completeErr);
+          }
+        }
+
+        if (!stepCode && currentTaskId) {
           try {
             const stepRes = await FastACApiClient.request<{
               task_id: string;
@@ -141,27 +334,32 @@ export class MultiFileProjectOrchestrator {
               code: string;
               explanation: string;
               extracted_contracts: Record<string, any>;
-            }>(`/api/tasks/${currentTaskId}/step`, {
-              method: "POST",
-              body: JSON.stringify({
-                task_id: currentTaskId,
-                step_index: i,
-                target_file: targetFile,
-                provider: providerOverride,
-                model: modelOverride,
-              }),
-            }, 2, providerOverride, "GENERATE");
-
-            if (stepRes && stepRes.code) {
+            }>(
+              `/api/tasks/${currentTaskId}/step`,
+              {
+                method: "POST",
+                signal,
+                body: JSON.stringify({
+                  task_id: currentTaskId,
+                  step_index: i,
+                  target_file: targetFile,
+                  provider: providerOverride,
+                  model: modelOverride,
+                }),
+              },
+              2,
+              providerOverride,
+              "GENERATE"
+            );
+            if (stepRes?.code) {
               stepCode = stepRes.code;
               extractedContracts = stepRes.extracted_contracts || {};
             }
           } catch (stepErr) {
-            console.warn(`[MultiFile] Step API error for ${targetFile}, trying direct fallback:`, stepErr);
+            console.warn(`[MultiFile] Step API fallback error for ${targetFile}:`, stepErr);
           }
         }
 
-        // Direct fallback if step API failed or no task_id
         if (!stepCode) {
           const lf = targetFile.toLowerCase();
           const fallbackLang =
@@ -176,13 +374,22 @@ export class MultiFileProjectOrchestrator {
             : lf.endsWith(".go") ? "go"
             : lf.endsWith(".c") ? "c"
             : "cpp";
-          const genRes = await FastACApiClient.generateSolution({
-            title: `${problemTitle} - ${targetFile}`,
-            problem_statement: `${problemStatement}\n\nTarget File to implement: ${targetFile}\nExisting Starter Code:\n${files[targetFile] || ""}`,
-            starter_code: files[targetFile] || undefined,
-            selected_language: fallbackLang,
-            target_filename: targetFile,
-          }, providerOverride);
+          const genRes = await FastACApiClient.generateSolution(
+            {
+              title: `${problemTitle} - ${targetFile}`,
+              problem_statement: `${problemStatement}\n\nTarget File to implement: ${targetFile}`,
+              input_format: problemMeta?.inputFormat,
+              output_format: problemMeta?.outputFormat,
+              constraints: problemConstraints,
+              examples: problemMeta?.examples || [],
+              test_cases_context: problemMeta?.testCasesContext,
+              starter_code: starterCode || undefined,
+              selected_language: fallbackLang,
+              target_filename: targetFile,
+            },
+            providerOverride,
+            signal
+          );
           stepCode = genRes.code;
         }
 
@@ -192,27 +399,6 @@ export class MultiFileProjectOrchestrator {
 
         if (signal.aborted) throw new Error("Task execution cancelled by user.");
 
-        // B. Switch tab in CodeChef Ace editor DOM
-        onProgress?.(
-          i + 1,
-          totalSteps,
-          targetFile,
-          "injecting",
-          `Switching editor tab to '${targetFile}'...`
-        );
-
-        try {
-          await ExtensionMessagingService.switchTab(targetFile);
-        } catch (e) {
-          console.warn(`[MultiFile] Tab switch warning for ${targetFile}:`, e);
-        }
-
-        // Buffer attachment settle delay
-        await new Promise((r) => setTimeout(r, 450));
-
-        if (signal.aborted) throw new Error("Task execution cancelled by user.");
-
-        // C. Inject code into Ace editor with preserved undo
         onProgress?.(
           i + 1,
           totalSteps,
@@ -232,24 +418,45 @@ export class MultiFileProjectOrchestrator {
         }
 
         completedFiles[targetFile] = stepCode;
+        workingContext[targetFile] = stepCode;
+        completedSet.add(targetFile);
 
-        // D. Commit step to backend memory if task active
+        // Sync completed step into storage
+        try {
+          if (typeof chrome !== "undefined" && chrome.storage?.local) {
+            chrome.storage.local.get([MULTIFILE_SESSION_STORAGE_KEY], (st) => {
+              const sess = st?.[MULTIFILE_SESSION_STORAGE_KEY];
+              if (sess && Array.isArray(sess.files)) {
+                const targetObj = sess.files.find((f: any) => f.filename === targetFile);
+                if (targetObj) {
+                  targetObj.status = "completed";
+                  targetObj.code = stepCode;
+                }
+                chrome.storage.local.set({ [MULTIFILE_SESSION_STORAGE_KEY]: sess });
+              }
+            });
+          }
+        } catch {}
+
         if (currentTaskId) {
           try {
-            await FastACApiClient.request(`/api/tasks/${currentTaskId}/commit`, {
-              method: "POST",
-              body: JSON.stringify({
-                task_id: currentTaskId,
-                step_index: i,
-                target_file: targetFile,
-                code: stepCode,
-                extracted_contracts: extractedContracts,
-              }),
-            }, 1);
+            await FastACApiClient.request(
+              `/api/tasks/${currentTaskId}/commit`,
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  task_id: currentTaskId,
+                  step_index: i,
+                  target_file: targetFile,
+                  code: stepCode,
+                  extracted_contracts: extractedContracts,
+                }),
+              },
+              1
+            );
           } catch {}
         }
 
-        // E. Cooldown delay for editor stabilization
         onProgress?.(
           i + 1,
           totalSteps,
@@ -257,24 +464,31 @@ export class MultiFileProjectOrchestrator {
           "settling",
           `Completed ${targetFile}...`
         );
-        await new Promise((r) => setTimeout(r, 800));
+        await new Promise((r) => setTimeout(r, 700));
       }
 
-      // Step 3: Complete & Clean Up
+      try {
+        if (typeof chrome !== "undefined" && chrome.storage?.local) {
+          chrome.storage.local.get([MULTIFILE_SESSION_STORAGE_KEY], (st) => {
+            const sess = st?.[MULTIFILE_SESSION_STORAGE_KEY];
+            if (sess) {
+              sess.status = "completed";
+              chrome.storage.local.set({ [MULTIFILE_SESSION_STORAGE_KEY]: sess });
+            }
+          });
+        }
+      } catch {}
+
       onProgress?.(totalSteps, totalSteps, "Workspace", "completed", "All files updated!");
-      if (currentTaskId) {
-        await this.abortCurrentTask(currentTaskId);
-      }
+      await this.abortCurrentTask(currentTaskId || undefined);
 
       return {
         success: true,
         completedFiles,
-        summary: `Successfully completed all ${totalSteps} project files.`,
+        summary: `Completed all ${totalSteps} ${blueprintFramework} actionable files with shared contract memory.`,
       };
     } catch (err: any) {
-      if (currentTaskId) {
-        await this.abortCurrentTask(currentTaskId);
-      }
+      await this.abortCurrentTask(currentTaskId || undefined);
       const msg = err instanceof Error ? err.message : String(err);
       onProgress?.(0, 0, "Error", "failed", msg);
       return {
@@ -285,6 +499,7 @@ export class MultiFileProjectOrchestrator {
       };
     } finally {
       this.activeAbortController = null;
+      this.activeEphemeralProjectId = null;
     }
   }
 }

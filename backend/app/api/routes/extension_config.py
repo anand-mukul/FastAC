@@ -132,11 +132,9 @@ async def sync_ota_cache_from_redis() -> None:
 
 
 async def seed_ota_cache(db: AsyncSession) -> None:
-    """Warms Redis and local OTA override cache during server startup."""
-    global _ota_override_cache, _ota_redis_synced_at
-    _ota_override_cache = (0.0, {})
-    _ota_redis_synced_at = 0.0
-    await _load_ota_overrides(db)
+    """Warms Redis and local OTA override cache directly from Postgres truth during server startup."""
+    parsed, is_enabled, _ = await load_ota_flag_record(db)
+    await invalidate_and_publish_ota_overrides(parsed, is_enabled=is_enabled)
 
 
 def get_cached_ota_version_gate() -> Tuple[str, str]:

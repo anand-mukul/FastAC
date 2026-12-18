@@ -713,6 +713,27 @@ export class PageDetector {
       }
     }
 
+    // 7. Passively extract mounted visible Tests / Test Results context without switching UI tabs
+    let testCasesContext: string | undefined;
+    try {
+      const testsPanel = document.querySelector('#vertical-tab-panel-1') as HTMLElement | null;
+      const altResults = document.querySelector('[class*="test-results" i], [class*="_testResults" i]') as HTMLElement | null;
+      const candidates = [testsPanel, altResults].filter(
+        (el): el is HTMLElement =>
+          Boolean(el && !el.hidden && (el.innerText || el.textContent || '').trim().length > 15)
+      );
+      if (candidates.length > 0) {
+        const cleaned = candidates
+          .map((el) => this.getCleanText(el))
+          .filter(Boolean)
+          .join('\n\n')
+          .trim();
+        if (cleaned && !/^(?:no tests? run yet|click run|running\.\.\.)$/i.test(cleaned)) {
+          testCasesContext = cleaned.slice(0, 6000);
+        }
+      }
+    } catch {}
+
     return {
       platform: 'CodeChef',
       problemCode,
@@ -732,6 +753,7 @@ export class PageDetector {
       outputFormat,
       constraints,
       sampleCases: sampleCases.length > 0 ? sampleCases : undefined,
+      testCasesContext,
       extractionSuccess,
     };
   }

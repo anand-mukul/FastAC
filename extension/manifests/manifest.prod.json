@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "FastAC — AI Coding Companion & Problem Solver",
   "short_name": "FastAC",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Smart algorithmic practice hints, in-editor integration, and natural coding companion for competitive programming and computer science labs.",
   "permissions": [
     "activeTab",

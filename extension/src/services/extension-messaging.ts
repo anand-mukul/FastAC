@@ -116,6 +116,10 @@ export class ExtensionMessagingService {
     return this.sendMessageToActiveTab({ type: 'SWITCH_TAB', payload: { fileName } });
   }
 
+  public static async openFile(fileName: string): Promise<MessageResponse<{ opened: boolean }>> {
+    return this.sendMessageToActiveTab({ type: 'OPEN_FILE', payload: { fileName } });
+  }
+
   public static async applyMultiFilePatch(
     files: Record<string, string>
   ): Promise<MessageResponse<{ success: boolean; updatedFiles: string[] }>> {

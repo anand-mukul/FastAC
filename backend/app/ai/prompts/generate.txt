@@ -36,7 +36,10 @@ CRITICAL INSTRUCTIONS:
    - For C: Use `#include <stdio.h>`, return 0 from `main(void)`.
    - For JavaScript: Read standard input synchronously via `fs.readFileSync(0, 'utf-8')`.
    - For Go: Package `main`, with `bufio.NewReader(os.Stdin)`.
-6. The generated code must handle all sample test cases and boundary conditions without runtime errors.
+6. REQUIREMENT, TEST-CASE & CONSTRAINT FIDELITY (OVERRIDES DEFAULTS & STYLE):
+   - Always treat every explicit requirement in the PROBLEM STATEMENT, CONSTRAINTS, SAMPLE CASES, and TEST EXPECTATIONS as non-negotiable acceptance criteria — they strictly outrank generic framework defaults or stylistic variety.
+   - For REST APIs / Web backends: match exact routes, HTTP methods, HTTP status codes (`200` vs `201` vs `204`, `401` vs `403`, `400`/`404`), request/response keys, and role/auth rules demanded by tests (never default `DELETE` to `204 No Content` if tests or specs expect `200 OK` or omit `204`).
+   - Trace all sample test cases, boundary inputs, numeric bounds (`long long`/`long`/modulo), and output ordering/formatting before emitting the final code.
 7. Provide a rigorous, mathematically justified time and space complexity analysis (e.g. O(N log N) time, O(N) auxiliary space).
 8. Output pure JSON adhering to the SolutionResponse schema.
 

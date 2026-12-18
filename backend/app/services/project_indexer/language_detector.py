@@ -4,6 +4,7 @@ Detects programming languages, build systems, and framework conventions (Spring 
 """
 
 import os
+import re
 from typing import Dict, List, Tuple
 
 
@@ -47,15 +48,28 @@ class LanguageDetector:
     """Infers programming language, framework conventions, and test file designations."""
 
     @staticmethod
+    def _clean_path_decorations(file_path: str) -> str:
+        clean = re.sub(
+            r"\s*[•·]\s*(?:\d+\s+(?:problems?|errors?|warnings?)\s+in\s+this\s+file|contains\s+emphasized\s+items|modified|readonly|untracked|ignored|deleted|added|renamed|git\b).*$",
+            "",
+            (file_path or "").strip(),
+            flags=re.IGNORECASE,
+        )
+        clean = re.sub(r",\s*(?:readonly|modified|pinned|preview)\s*$", "", clean, flags=re.IGNORECASE)
+        clean = re.sub(r"(\.[a-zA-Z0-9]{1,8})\s+\d+\+?\s*$", r"\1", clean)
+        return clean.strip()
+
+    @staticmethod
     def detect_language(file_path: str) -> str:
         """Returns normalized language name from file extension."""
-        _, ext = os.path.splitext(file_path.lower())
+        cleaned = LanguageDetector._clean_path_decorations(file_path)
+        _, ext = os.path.splitext(cleaned.lower())
         return EXTENSION_LANGUAGE_MAP.get(ext, "text")
 
     @staticmethod
     def is_test_file(file_path: str) -> bool:
         """Identifies if a file is an automated test based on directory and naming conventions."""
-        norm = file_path.replace("\\", "/").lower()
+        norm = LanguageDetector._clean_path_decorations(file_path).replace("\\", "/").lower()
         filename = os.path.basename(norm)
 
         # Directory conventions
@@ -89,7 +103,15 @@ class LanguageDetector:
         Returns:
             Tuple of (primary_language, framework, build_tool)
         """
-        norm_paths = [p.replace("\\", "/").lower() for p in file_paths]
+        norm_paths = [
+            re.sub(
+                r"\s*[•·]\s*(?:\d+\s+(?:problems?|errors?|warnings?)\s+in\s+this\s+file|contains\s+emphasized\s+items).*$",
+                "",
+                p.replace("\\", "/").lower(),
+                flags=re.IGNORECASE,
+            ).strip()
+            for p in file_paths
+        ]
         has_pom = any(p.endswith("pom.xml") for p in norm_paths)
         has_gradle = any(p.endswith("build.gradle") or p.endswith("build.gradle.kts") for p in norm_paths)
         has_java = any(p.endswith(".java") for p in norm_paths)
@@ -98,6 +120,7 @@ class LanguageDetector:
         has_pyproject = any(p.endswith("pyproject.toml") or p.endswith("requirements.txt") or p.endswith("setup.py") for p in norm_paths)
         has_py = any(p.endswith(".py") for p in norm_paths)
         has_package_json = any(p.endswith("package.json") for p in norm_paths)
+        has_tsconfig = any(p.endswith(("tsconfig.json", "tsconfig.app.json")) for p in norm_paths)
         has_react_files = any(p.endswith((".tsx", ".jsx")) or "vite.config" in p for p in norm_paths)
         has_ts = any(p.endswith((".ts", ".tsx")) for p in norm_paths)
         has_js = any(p.endswith((".js", ".jsx", ".mjs", ".cjs")) for p in norm_paths)
@@ -137,7 +160,7 @@ class LanguageDetector:
                 p.endswith(("server.js", "server.ts", "app.js")) for p in norm_paths
             ) and not has_html:
                 return ("typescript" if has_ts else "javascript"), "node-express", "npm"
-            if has_ts or has_package_json:
+            if has_ts or (has_tsconfig and not has_js):
                 return "typescript", "react", "npm"
             return "javascript", "react" if has_react_files else "node", "npm"
 

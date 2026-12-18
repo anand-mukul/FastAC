@@ -40,7 +40,7 @@ import { EditorOperation, InsertionMode } from '../types/editor';
   }, 2000);
 
   const MAX_BRIDGE_CODE_BYTES = 512 * 1024;
-  const MAX_BRIDGE_FILES = 50;
+  const MAX_BRIDGE_FILES = 75;
   const ALLOWED_BRIDGE_OPERATIONS = new Set([
     'GET_STATUS',
     'GET_EDITOR_STATUS',
@@ -204,8 +204,12 @@ import { EditorOperation, InsertionMode } from '../types/editor';
         case 'GET_EDITOR_CODE': {
           const adapter = editorManager.getActiveAdapter();
           const activeTab = adapter instanceof VsCodeWebAdapter ? adapter.getActiveTab() : null;
-          const code =
+          const activeFilePath =
             adapter instanceof VsCodeWebAdapter
+              ? adapter.getActiveBreadcrumbPath() || activeTab
+              : null;
+          const code =
+            adapter && typeof adapter.getFullValue === 'function'
               ? await adapter.getFullValue()
               : editorManager.getValue();
           const lines = code ? code.split('\n').length : 0;
@@ -214,6 +218,7 @@ import { EditorOperation, InsertionMode } from '../types/editor';
             lineCount: lines,
             charCount: code.length,
             activeTab,
+            activeFilePath,
           };
           success = true;
           break;
@@ -659,7 +664,7 @@ import { EditorOperation, InsertionMode } from '../types/editor';
           seenTestRows.add(row);
           failedCount++;
           const rowTxt = (row.textContent || '').replace(/\s+/g, ' ').trim();
-          if (rowTxt) failedNames.push(rowTxt.slice(0, 140));
+          if (rowTxt) failedNames.push(rowTxt.slice(0, 400));
         }
       }
       const seenPassRows = new Set<Element>();
@@ -782,7 +787,7 @@ import { EditorOperation, InsertionMode } from '../types/editor';
     const errorMatch = combinedDiagnostics.match(
       /(\[ERROR\][^\n]*|Exception in thread[^\n]*|SyntaxError:[^\n]*|TypeError:[^\n]*|ReferenceError:[^\n]*|Traceback[^\n]*|[^\n]*:\d+:\s*error:\s*[^\n]*|\berror:\s*[^\n]*)/i
     );
-    const rawError = errorMatch ? errorMatch[0].trim().slice(0, 350) : undefined;
+    const rawError = errorMatch ? errorMatch[0].trim().slice(0, 500) : undefined;
     const diff = extractActualAndExpectedDiff(outputText);
 
     if (
@@ -806,13 +811,13 @@ import { EditorOperation, InsertionMode } from '../types/editor';
     ) {
       const failedDesc =
         testStatusSummary.failedNames.length > 0
-          ? `Failed Tests: ${testStatusSummary.failedNames.join('; ')}`
+          ? `Failed Tests: ${testStatusSummary.failedNames.join('; ').slice(0, 1500)}`
           : undefined;
-      const bestError = rawError || failedDesc || 'Sample tests failed or compiler error detected';
+      const bestError = failedDesc || rawError || 'Sample tests failed or compiler error detected';
       return {
         status: 'ERROR',
         details: bestError,
-        rawError: bestError || diff.actualOutput || outputText.slice(-400) || undefined,
+        rawError: (failedDesc && rawError ? `${rawError}\n${failedDesc}` : bestError) || diff.actualOutput || outputText.slice(-600) || undefined,
         actualOutput: diff.actualOutput,
         expectedOutput: diff.expectedOutput,
       };

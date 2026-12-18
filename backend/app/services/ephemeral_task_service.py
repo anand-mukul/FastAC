@@ -46,94 +46,37 @@ class EphemeralTaskService:
         """
         file_list = list(files.keys())
 
-        # Fast heuristic ordering fallback
-        def _heuristic_rank(fname: str) -> int:
-            f = fname.lower()
-            base_cs = f.replace("\\", "/").split("/")[-1]
-            orig_base = fname.replace("\\", "/").split("/")[-1]
-            if (
-                "pom.xml" in f
-                or "package.json" in f
-                or "build.gradle" in f
-                or f.endswith((".csproj", ".sln"))
-                or base_cs.startswith("appsettings")
-            ):
-                return 1
-            if "model" in f or "entity" in f or "domain" in f or (f.endswith((".java", ".cs")) and not ("service" in f or "controller" in f or "repo" in f or "app" in f or base_cs == "program.cs")):
-                return 2
-            if base_cs.endswith(".cs") and re.match(r"^I[A-Z]", orig_base):
-                return 2
-            if "repo" in f or "dao" in f:
-                return 3
-            if "dto" in f or "payload" in f or "schema" in f:
-                return 4
-            if "service" in f:
-                return 5
-            if "controller" in f or "resource" in f or "route" in f or "endpoint" in f:
-                return 6
-            if "application" in f or "main" in f or "server" in f or base_cs in ("program.cs", "startup.cs"):
-                return 7
-            if "api" in f or "client" in f or "util" in f:
-                return 8
-            if "component" in f or "view" in f or f.endswith(".jsx") or f.endswith(".tsx"):
-                return 9
-            return 10
+        from app.services.multifile_resolver import (
+            classify_workspace_files,
+            is_pure_tooling_noise_file,
+            sort_workspace_files_topologically,
+        )
 
-        heuristic_order = sorted(file_list, key=_heuristic_rank)
+        heuristic_order = sort_workspace_files_topologically(files)
+        _, detected_fw, _ = LanguageDetector.detect_project_framework_and_build_tool(file_list)
+        resolved_fw = target_framework or (detected_fw if detected_fw != "generic" else "general")
 
-        # Filter out read-only infra/config files and pre-implemented non-TODO reference modules
-        # while keeping at least one actionable source file so SafeAutoPilot never overwrites boilerplate.
         def _filter_actionable_order(candidates: List[str]) -> List[str]:
-            stmt_low = (problem_statement or "").lower()
-            explicit_only = bool(
-                re.search(r"everything else is written for you|do not modify other|only modify|only edit", stmt_low)
+            classified = classify_workspace_files(
+                files=files,
+                problem_statement=problem_statement,
+                framework=resolved_fw,
+                ordered_files=candidates,
             )
-            meta = []
-            for fname in candidates:
-                fn_l = fname.lower()
-                fn_clean = os.path.basename(fn_l)
-                fcontent = files.get(fname, "") or ""
-                has_todo = bool(re.search(
-                    r"(?://|--|#)\s*(?:TODO|FIXME|XXX|Write|Complete|Fill|Implement|Add|Replace)\b|/\*\s*(?:TODO|FIXME|Write|Complete|Fill)",
-                    fcontent,
-                    re.IGNORECASE,
-                ))
-                has_blanks = bool(re.search(r"_{3,}|throw new (?:UnsupportedOperationException|NotImplementedException)", fcontent))
-                is_cfg = fn_clean.endswith((".properties", ".yml", ".yaml", ".csproj", ".sln")) or fn_clean in (
-                    "pom.xml", "package.json", "tsconfig.json", "build.gradle", "build.gradle.kts",
-                    ".gitignore", "settings.gradle", "vite.config.ts", "vite.config.js",
-                    "appsettings.json", "appsettings.development.json", "launchsettings.json",
-                )
-                mentioned = bool(re.search(
-                    rf"(?:in|edit|complete|implement|modify|update|fix)\s+(?:the\s+)?(?:file\s+)?[`'\"]?(?:[\w./\\-]+/)?{re.escape(fn_clean)}[`'\"]?",
-                    stmt_low,
-                ))
-                non_empty_code = sum(
-                    1 for ln in fcontent.splitlines() if ln.strip() and not ln.strip().startswith(("//", "#", "/*", "*"))
-                )
-                is_csharp_boot = fn_clean in ("program.cs", "startup.cs") and (
-                    "webapplication.createbuilder" in fcontent.lower() or "addcontrollers" in fcontent.lower()
-                )
-                meta.append((fname, is_cfg and not has_todo and not has_blanks, has_todo or has_blanks or mentioned, non_empty_code, is_csharp_boot))
+            return [s["filename"] for s in classified if s["action"] == "MODIFY"]
 
-            any_explicit = any((not is_cfg) and exp for _, is_cfg, exp, _, _ in meta)
-            has_cs_di = any((not is_cfg) and exp and fn.lower().endswith(".cs") and not is_boot for fn, is_cfg, exp, _, is_boot in meta)
-            filtered = []
-            for fn, is_cfg, exp, nlines, is_boot in meta:
-                if is_cfg:
-                    continue
-                if is_boot and has_cs_di:
-                    filtered.append(fn)
-                    continue
-                if any_explicit and not exp and (explicit_only or nlines >= 6):
-                    continue
-                filtered.append(fn)
-            if not filtered:
-                non_cfg = [fn for fn, is_cfg, _, _, _ in meta if not is_cfg]
-                filtered = non_cfg or list(candidates)
-            return filtered
+        actionable_heuristic = _filter_actionable_order(heuristic_order)
+        if len(actionable_heuristic) <= 1:
+            return (
+                resolved_fw,
+                actionable_heuristic,
+                f"Automated dependency sequence across {len(actionable_heuristic)} project files.",
+            )
 
-        # Prompt LLM to refine DAG ordering
+        # Prompt LLM to refine DAG ordering using ONLY non-tooling candidates (eliminates config token waste)
+        prompt_candidates = [
+            f for f in actionable_heuristic if not is_pure_tooling_noise_file(f)
+        ] or actionable_heuristic
         prompt_nonce = secrets.token_hex(4)
         safe_title = sanitize_untrusted_text(problem_title, max_chars=200)
         wrapped_spec = wrap_untrusted_prompt_data("PROBLEM SPECIFICATION", problem_statement, max_chars=2500, nonce=prompt_nonce)
@@ -142,14 +85,17 @@ class EphemeralTaskService:
             f"Analyze this multi-file competitive project task on CodeChef:\n\n"
             f"PROBLEM TITLE: {safe_title}\n"
             f"PROBLEM SPECIFICATION:\n{wrapped_spec}\n\n"
-            f"PROJECT FILES DISCOVERED IN WORKSPACE:\n"
-            + "\n".join(f"- {sanitize_untrusted_text(fname, max_chars=200)} (length: {len(content)} chars)" for fname, content in files.items())
+            f"ACTIONABLE SOURCE FILES IN WORKSPACE:\n"
+            + "\n".join(
+                f"- {sanitize_untrusted_text(fname, max_chars=200)} (length: {len(files.get(fname, ''))} chars)"
+                for fname in prompt_candidates
+            )
             + "\n\n"
             f"TASK: Determine the framework and optimal dependency implementation order so each file "
             f"builds upon previously implemented symbols.\n"
             f"Return JSON strictly with format:\n"
             f'{{"framework": "springboot|react|fullstack|general", "ordered_files": ["file1", "file2", ...], "summary": "Brief architectural plan"}}\n'
-            f"Ensure every discovered file is included in ordered_files."
+            f"Include only the listed source files in ordered_files."
         )
 
         try:
@@ -166,23 +112,18 @@ class EphemeralTaskService:
             if match:
                 data = json.loads(match.group(0))
                 ordered = data.get("ordered_files", [])
-                # Ensure all files are present
-                final_order = [f for f in ordered if f in files]
-                for f in file_list:
+                # Ensure all actionable files are present in deterministic order
+                final_order = [f for f in ordered if f in files and f in actionable_heuristic]
+                for f in actionable_heuristic:
                     if f not in final_order:
                         final_order.append(f)
-                final_order = _filter_actionable_order(final_order)
-                framework = data.get("framework", target_framework or "springboot")
+                framework = data.get("framework", resolved_fw)
                 summary = data.get("summary", f"Multi-file {framework} implementation plan across {len(final_order)} files.")
                 return framework, final_order, summary
         except Exception as e:
             logger.warning("Fast heuristic dependency fallback engaged: %s", format_exception_detail(e))
 
-        # Fallback heuristic using universal LanguageDetector
-        _, detected_fw, _ = LanguageDetector.detect_project_framework_and_build_tool(file_list)
-        detected_fw = target_framework or (detected_fw if detected_fw != "generic" else "general")
-        filtered_heuristic = _filter_actionable_order(heuristic_order)
-        return detected_fw, filtered_heuristic, f"Automated dependency sequence across {len(filtered_heuristic)} project files."
+        return resolved_fw, actionable_heuristic, f"Automated dependency sequence across {len(actionable_heuristic)} project files."
 
     @classmethod
     async def synthesize_file_with_context(
@@ -216,30 +157,66 @@ class EphemeralTaskService:
             problem_text=problem_statement,
         )
 
+        # Build structured shared context + typed contracts from existing & completed files
+        from app.services.multifile_resolver import build_shared_project_memory_context
+        from app.services.project_indexer.secret_scanner import SecretScanner
+
+        merged_context: Dict[str, str] = {}
+        for rk, rv in (raw_files or {}).items():
+            if rv:
+                cleaned_rv, _ = SecretScanner.scan_and_redact(rv)
+                merged_context[rk] = cleaned_rv
+        for ck, cv in (task_state.get("completed_files") or {}).items():
+            if cv:
+                cleaned_cv, _ = SecretScanner.scan_and_redact(cv)
+                merged_context[ck] = cleaned_cv
+
+        typed_memory = build_shared_project_memory_context(
+            target_filename=target_file,
+            completed_files_context=merged_context,
+            starter_code=target_starter_code,
+            file_lang=detected_lang,
+            max_chars=36000,
+            compact_threshold=6,
+        )
+
+        from app.services.constraint_analyzer import ConstraintAnalyzer
+
+        compact_stmt = ConstraintAnalyzer.compact_problem_statement(problem_statement or "", max_chars=22000)
+        req_contract = ConstraintAnalyzer.extract_requirement_contract(
+            title=problem_title,
+            statement=compact_stmt,
+            archetype="BACKEND_OOP" if detected_lang not in ConstraintAnalyzer.SQL_LANGUAGES else "SQL",
+            language=detected_lang,
+        )
+
         # Format compressed context
-        contracts_summary = json.dumps(shared_contracts, indent=2)
+        contracts_summary = json.dumps(shared_contracts, indent=2) if shared_contracts else ""
         history_summary = "\n".join(f"- {s}" for s in step_summaries) if step_summaries else "Initial step."
 
         prompt_nonce = secrets.token_hex(4)
         safe_title = sanitize_untrusted_text(problem_title, max_chars=200)
         safe_target = sanitize_untrusted_text(target_file, max_chars=200)
-        wrapped_statement = wrap_untrusted_prompt_data("PROBLEM STATEMENT", problem_statement, max_chars=15000, nonce=prompt_nonce)
-        wrapped_starter = wrap_untrusted_prompt_data("STARTER CODE", target_starter_code, max_chars=15000, nonce=prompt_nonce)
+        redacted_starter, _ = SecretScanner.scan_and_redact(target_starter_code or "")
+        wrapped_statement = wrap_untrusted_prompt_data("PROBLEM STATEMENT", compact_stmt, max_chars=22000, nonce=prompt_nonce)
+        wrapped_starter = wrap_untrusted_prompt_data("STARTER CODE", redacted_starter, max_chars=15000, nonce=prompt_nonce)
 
         prompt = (
             f"You are FastAC's specialized multi-file software engineering agent.\n"
             f"TASK: Implement step {step_index + 1} of {total_steps}: file '{safe_target}' for problem '{safe_title}'.\n\n"
+            f"{req_contract['prompt_block']}\n\n"
             f"PROBLEM STATEMENT:\n{wrapped_statement}\n\n"
-            f"CUMULATIVE WORKING MEMORY CONTRACTS (Must match existing declarations exactly):\n"
-            f"{contracts_summary}\n\n"
-            f"PREVIOUS STEPS EXECUTED:\n"
+            f"SHARED PROJECT CONTRACTS & SYMBOL INDEX (DO NOT REDECLARE EXISTING SYMBOLS):\n"
+            f"{typed_memory or 'None'}\n\n"
+            + (f"CUMULATIVE SUMMARY CONTRACTS:\n{contracts_summary}\n\n" if contracts_summary else "")
+            + f"PREVIOUS STEPS EXECUTED:\n"
             f"{history_summary}\n\n"
             f"TARGET FILE: '{safe_target}'\n"
             f"EXISTING STARTER CODE:\n```{detected_lang}\n{wrapped_starter}\n```\n\n"
             f"STRICT IMPLEMENTATION INSTRUCTIONS:\n"
             f"1. HIGHEST MANDATE — PROBLEM STATEMENT IS THE ABSOLUTE SPECIFICATION: Always give 100% priority to instructions given in the PROBLEM STATEMENT. If any in-code comment, javadoc, or TODO conflicts with the problem statement (e.g. a TODO suggests constructor injection, but the problem statement instructs @Autowired field injection, or vice-versa), the PROBLEM STATEMENT ALWAYS WINS. Disregard any contradictory comment.\n"
             f"2. Generate the COMPLETE, ready-to-compile production code for '{target_file}'.\n"
-            f"3. Use EXACT naming, packages, annotations, and parameters declared in CUMULATIVE WORKING MEMORY CONTRACTS.\n"
+            f"3. NEVER redeclare any class, interface, record, enum, struct, or DTO already declared in SHARED PROJECT CONTRACTS & SYMBOL INDEX — import/use exact names, packages, namespaces, and parameters.\n"
             f"4. Do NOT include unit tests, mocks, or placeholder stubs unless explicitly instructed by the problem.\n"
             f"5. DEPENDENCY INJECTION & CONSTRUCTORS: Always give absolute priority to instructions in the problem statement. If the problem specifies field-level injection (e.g. '@Autowired'), annotate fields directly and do NOT write manual constructors. If constructor injection is specified, implement constructor injection. Otherwise adhere to existing starter code conventions. Never mix field injection and constructor injection for the same dependency.\n"
             f"{fidelity_directives}\n"
@@ -271,7 +248,7 @@ class EphemeralTaskService:
             code,
             target_starter_code,
             language=detected_lang,
-            target_filename=os.path.basename(target_file),
+            target_filename=target_file,
         )
         return code, explanation, extracted_contracts
 

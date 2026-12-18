@@ -18,6 +18,7 @@ import { SolutionService, FastACApiClient } from '../services/api';
 import { ExtensionMessagingService } from '../services/extension-messaging';
 import { normalizeLanguage } from '../utils/language';
 import { downloadSolution } from '../utils/solution-download';
+import { mergeAnchorFileIntoWorkspace } from '../utils/workspace-context';
 import { MultiFileProjectOrchestrator } from '../services/multi-file-graph';
 import {
   getProblemKey,
@@ -229,6 +230,7 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
 
       let starterCode = '';
       let activeFileName: string | undefined = problemContext.activeFileName;
+      let activeFilePath: string | undefined = problemContext.activeFileName;
       try {
         const editorRes = await ExtensionMessagingService.getEditorCode();
         if (editorRes?.data?.code) {
@@ -238,8 +240,11 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
         if (editorRes?.data?.activeTab) {
           activeFileName = editorRes.data.activeTab;
         }
+        if (editorRes?.data?.activeFilePath || editorRes?.data?.activeTab) {
+          activeFilePath = editorRes.data.activeFilePath || editorRes.data.activeTab || activeFileName;
+        }
       } catch {}
-      setActiveTargetFile(activeFileName || null);
+      setActiveTargetFile(activeFilePath || activeFileName || null);
 
       if (isCancelledRef.current) return;
 
@@ -248,8 +253,15 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
       let workspaceFiles: Record<string, string> | null = null;
       try {
         const harvestRes = await ExtensionMessagingService.harvestWorkspace();
-        if (harvestRes.success && harvestRes.data && Object.keys(harvestRes.data).length >= 2) {
-          workspaceFiles = harvestRes.data;
+        if (harvestRes.success && harvestRes.data && Object.keys(harvestRes.data).length > 0) {
+          const merged = mergeAnchorFileIntoWorkspace(
+            harvestRes.data,
+            activeFilePath || null,
+            starterCode
+          );
+          if (Object.keys(merged).length >= 2) {
+            workspaceFiles = merged;
+          }
         }
       } catch {}
 
@@ -271,56 +283,70 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
             if (phase === 'injecting') setCurrentStep('INSERTING');
             setStatusMessage(`[${step}/${total}] ${currentFile}: ${phase}...`);
             addLog(`${currentFile}: ${phase} (${step}/${total})`);
+          },
+          lang,
+          currentProblemKey || undefined,
+          problemContext.constraints || '',
+          {
+            inputFormat: problemContext.inputFormat,
+            outputFormat: problemContext.outputFormat,
+            examples: problemContext.sampleCases || [],
+            testCasesContext: problemContext.testCasesContext,
+            anchorFileName: activeFilePath || null,
           }
         );
 
-        if (!result.success) {
+        if (result.success && Object.keys(result.completedFiles).length > 0) {
+          const mergedFiles: Record<string, string> = {
+            ...workspaceFiles,
+            ...result.completedFiles,
+          };
+          const firstKey = Object.keys(result.completedFiles)[0] || Object.keys(mergedFiles)[0];
+          generatedCode = (firstKey ? mergedFiles[firstKey] : '') || '';
+          setMultiFileResults(mergedFiles);
+          setActiveCode(generatedCode);
+          if (currentProblemKey) {
+            await SolutionSessionService.saveSnapshot({
+              problemKey: currentProblemKey,
+              problemCode: problemContext.problemCode,
+              problemTitle: problemContext.problemTitle,
+              targetFilename: firstKey || activeFilePath || activeFileName || null,
+              source: 'autopilot',
+              solution: {
+                success: true,
+                problem_summary: problemContext.problemTitle || 'Multi-File Task',
+                approach: { name: 'Multi-File Orchestration', explanation: result.summary, steps: [] },
+                algorithm: 'Multi-File EPC-PFS',
+                data_structures: [],
+                code: generatedCode,
+                language: lang,
+                complexity: {
+                  time: { notation: 'Optimal', explanation: '' },
+                  space: { notation: 'Optimal', explanation: '' },
+                },
+                edge_cases: [],
+                sample_case_analysis: [],
+                warnings: [],
+                provider: providerOverride || 'managed',
+                model: 'default',
+              },
+              completedFiles: mergedFiles,
+              timestamp: Date.now(),
+            });
+          }
+          addLog(`Completed ${Object.keys(result.completedFiles).length} editable project file(s)`);
+          setCurrentStep('VERIFIED');
+          setStatusMessage('All project files updated in workspace. Review and run tests.');
+          setIsAutonomousRunning(false);
+          return;
+        }
+        if (result.error !== 'NO_ACTIONABLE_MULTIFILE_TARGETS') {
           throw new Error(result.error || 'Multi-file orchestration failed.');
         }
+        addLog('No multi-file targets detected; using single-file solve');
+      }
 
-        const mergedFiles: Record<string, string> = {
-          ...workspaceFiles,
-          ...result.completedFiles,
-        };
-        const firstKey = Object.keys(result.completedFiles)[0] || Object.keys(mergedFiles)[0];
-        generatedCode = (firstKey ? mergedFiles[firstKey] : '') || '';
-        setMultiFileResults(mergedFiles);
-        setActiveCode(generatedCode);
-        if (currentProblemKey) {
-          await SolutionSessionService.saveSnapshot({
-            problemKey: currentProblemKey,
-            problemCode: problemContext.problemCode,
-            problemTitle: problemContext.problemTitle,
-            targetFilename: firstKey || activeFileName || null,
-            source: 'autopilot',
-            solution: {
-              success: true,
-              problem_summary: problemContext.problemTitle || 'Multi-File Task',
-              approach: { name: 'Multi-File Orchestration', explanation: result.summary, steps: [] },
-              algorithm: 'Multi-File EPC-PFS',
-              data_structures: [],
-              code: generatedCode,
-              language: lang,
-              complexity: {
-                time: { notation: 'Optimal', explanation: '' },
-                space: { notation: 'Optimal', explanation: '' },
-              },
-              edge_cases: [],
-              sample_case_analysis: [],
-              warnings: [],
-              provider: providerOverride || 'managed',
-              model: 'default',
-            },
-            completedFiles: mergedFiles,
-            timestamp: Date.now(),
-          });
-        }
-        addLog(`Completed all ${Object.keys(workspaceFiles).length} project files`);
-        setCurrentStep('VERIFIED');
-        setStatusMessage('All project files updated in workspace. Review and run tests.');
-        setIsAutonomousRunning(false);
-        return;
-      } else {
+      {
         const solution = await SolutionService.generate(
           {
             title: problemContext.problemTitle || problemContext.problemCode || 'CodeChef Problem',
@@ -330,11 +356,12 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
             constraints: problemContext.constraints || '',
             examples: problemContext.sampleCases || [],
             selected_language: lang,
-            target_filename: activeFileName,
+            target_filename: activeFilePath || activeFileName,
             language_dialect: problemContext.languageDialect,
             starter_code: starterCode || undefined,
             platform: 'codechef',
             problem_url: problemContext.url,
+            test_cases_context: problemContext.testCasesContext,
           },
           providerOverride
         );
@@ -456,6 +483,7 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
                 target_filename: targetFilename,
                 language_dialect: problemContext?.languageDialect,
                 problem_url: problemContext?.url,
+                test_cases_context: problemContext?.testCasesContext,
               },
               selected_language: normalizedLang,
               current_code: currentSolutionCode,

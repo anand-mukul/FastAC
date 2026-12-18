@@ -199,6 +199,12 @@ async function buildExtension() {
     });
   }
 
+  // Sync manifest version directly from package.json (Chrome MV3 single source of truth)
+  const chromeManifestVer = pkgVersion.split('-')[0];
+  if (chromeManifestVer) {
+    manifest.version = chromeManifestVer;
+  }
+
   fs.writeFileSync(
     path.resolve(outDir, 'manifest.json'),
     JSON.stringify(manifest, null, 2),
@@ -219,8 +225,10 @@ async function buildExtension() {
     const zipName = `fastac-v${version}.zip`;
     const zipPath = path.resolve(rootDir, zipName);
 
-    if (fs.existsSync(zipPath)) {
-      fs.rmSync(zipPath, { force: true });
+    for (const stale of fs.readdirSync(rootDir)) {
+      if (/^fastac-v.*\.zip$/i.test(stale)) {
+        fs.rmSync(path.join(rootDir, stale), { force: true });
+      }
     }
 
     try {

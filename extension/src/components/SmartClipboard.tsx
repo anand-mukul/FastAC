@@ -316,12 +316,12 @@ export const SmartClipboard: React.FC<SmartClipboardProps> = ({
       const res = await ExtensionMessagingService.insertCode({
         code: previewText,
         mode: insertionMode,
-        targetFile: activeFileName || undefined,
+        targetFile: insertionMode === 'replace' ? (activeFileName || undefined) : undefined,
       });
 
       if (res.success && res.data && res.data.success) {
         notify(
-          activeFileName
+          insertionMode === 'replace' && activeFileName
             ? `Inserted ${res.data.lines || lineCount} lines into ${activeFileName}`
             : `Inserted ${res.data.lines || lineCount} lines into editor`
         );
@@ -329,7 +329,10 @@ export const SmartClipboard: React.FC<SmartClipboardProps> = ({
       } else {
         const errorMsg =
           res.data?.error || res.error || 'Could not update editor document.';
-        if (res.data?.errorCode === 'REPLACE_SELECTION_FAILED') {
+        if (
+          res.data?.errorCode === 'REPLACE_SELECTION_FAILED' ||
+          res.data?.errorCode === 'CURSOR_INSERTION_FAILED'
+        ) {
           await ClipboardManager.copyCode(previewText).catch(() => {});
           setFeedback({ text: `${errorMsg} (Copied to clipboard)`, isError: true });
           onNotify?.(`Click inside editor once and retry, or paste (${pasteShortcut})`, true);

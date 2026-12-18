@@ -67,17 +67,19 @@ class SolutionGeneratorService:
     def _build_generate_prompts(cls, problem: ProblemRequest) -> Tuple[str, str]:
         """Builds shared sanitized system + user prompts for generate_solution and stream_solution."""
         safe_title = sanitize_untrusted_text(problem.title, max_chars=200)
-        safe_constraints = sanitize_untrusted_text(problem.constraints or "Standard bounds", max_chars=5000)
-        safe_statement = sanitize_untrusted_text(problem.problem_statement, max_chars=20000)
-        safe_input_fmt = sanitize_untrusted_text(problem.input_format or "Standard input", max_chars=5000)
-        safe_output_fmt = sanitize_untrusted_text(problem.output_format or "Standard output", max_chars=5000)
+        safe_constraints = sanitize_untrusted_text(problem.constraints or "", max_chars=5000)
+        compact_stmt = ConstraintAnalyzer.compact_problem_statement(problem.problem_statement, max_chars=24000)
+        safe_statement = sanitize_untrusted_text(compact_stmt, max_chars=24000)
+        safe_input_fmt = sanitize_untrusted_text(problem.input_format or "", max_chars=5000)
+        safe_output_fmt = sanitize_untrusted_text(problem.output_format or "", max_chars=5000)
+        tests_ctx = sanitize_untrusted_text(getattr(problem, "test_cases_context", "") or "", max_chars=8000)
         course_context = (
             f"ACADEMIC LAB CONTEXT: University Course Module: {sanitize_untrusted_text(problem.course_id, max_chars=100)}\n"
             if problem.course_id
             else ""
         )
 
-        budget = ConstraintAnalyzer.evaluate_constraints(safe_constraints, language=problem.selected_language)
+        budget = ConstraintAnalyzer.evaluate_constraints(safe_constraints or "Standard bounds", language=problem.selected_language)
         archetype = ConstraintAnalyzer.classify_problem_archetype(
             language=problem.selected_language,
             title=safe_title,
@@ -85,6 +87,17 @@ class SolutionGeneratorService:
             constraints=safe_constraints,
             target_filename=problem.target_filename,
             workspace_files=problem.workspace_files,
+        )
+        req_contract = ConstraintAnalyzer.extract_requirement_contract(
+            title=safe_title,
+            statement=compact_stmt,
+            constraints=safe_constraints,
+            input_format=safe_input_fmt,
+            output_format=safe_output_fmt,
+            examples=problem.examples,
+            test_cases_context=tests_ctx,
+            archetype=archetype,
+            language=problem.selected_language,
         )
         graph_taxonomy = (
             ConstraintAnalyzer.analyze_graph_taxonomy(safe_title, safe_statement)
@@ -186,7 +199,7 @@ class SolutionGeneratorService:
         )
 
         wrapped_statement = wrap_untrusted_prompt_data(
-            "PROBLEM STATEMENT", problem.problem_statement, max_chars=20000, nonce=prompt_nonce
+            "PROBLEM STATEMENT", compact_stmt, max_chars=24000, nonce=prompt_nonce
         )
 
         norm_lang = (problem.selected_language or "cpp").lower().strip()
@@ -225,6 +238,12 @@ class SolutionGeneratorService:
 
         dialect_suffix = f" ({problem.language_dialect})" if problem.language_dialect else ""
         target_file_line = f"TARGET FILE: {target_fname_clean}\n" if target_fname_clean else ""
+        acceptance_gate = (
+            "PRE-OUTPUT VERIFICATION GATE (MANDATORY BEFORE EMITTING CODE):\n"
+            "- Trace your solution mentally against every Sample Case, edge case, constraint bound, sorting/formatting rule, and explicit test expectation above.\n"
+            "- Verify exact HTTP status codes (`200` vs `201` vs `204`, `401` vs `403`, `400`/`404`), route paths, JSON field names, SQL column/row ordering, and integer/complexity bounds.\n"
+            "- Behavioral correctness against the problem statement & test cases ALWAYS outweighs coding style or refactoring preferences.\n"
+        )
         user_prompt = (
             f"Generate an optimal solution for this problem:\n\n"
             f"TITLE: {safe_title}\n"
@@ -232,14 +251,16 @@ class SolutionGeneratorService:
             f"{target_file_line}"
             f"PLATFORM: {problem.platform or 'CodeChef'}\n"
             f"{course_context}\n"
+            f"{req_contract['prompt_block']}\n\n"
             f"PROBLEM STATEMENT:\n{wrapped_statement}\n\n"
-            f"INPUT FORMAT:\n{safe_input_fmt}\n\n"
-            f"OUTPUT FORMAT:\n{safe_output_fmt}\n\n"
-            f"CONSTRAINTS:\n{safe_constraints}\n"
+            f"INPUT FORMAT:\n{safe_input_fmt or 'Standard input'}\n\n"
+            f"OUTPUT FORMAT:\n{safe_output_fmt or 'Standard output'}\n\n"
+            f"CONSTRAINTS:\n{safe_constraints or 'Standard bounds'}\n"
             f"(Execution Target: {budget['recommended_complexity']})\n\n"
             f"SAMPLE EXAMPLES:\n{examples_text or 'None supplied'}\n"
             f"{graph_taxonomy['guidance']}\n"
-            f"{starter_code_section}\n"
+            f"{starter_code_section}\n\n"
+            f"{acceptance_gate}\n"
             f"{style_directive}"
         )
         return system_prompt, user_prompt
@@ -545,12 +566,39 @@ class SolutionGeneratorService:
 
         # 2. Universal Topological Sequence Order with Dependency Analysis
         # Models/Types -> Repositories/Utils -> Services -> Controllers/Components -> Entrypoints/Apps
-        from app.services.multifile_resolver import sort_workspace_files_topologically, extract_typed_contracts
+        from app.services.multifile_resolver import (
+            build_shared_project_memory_context,
+            classify_workspace_files,
+            detect_same_scope_duplicate_types,
+            extract_file_scope,
+            is_meaningful_context_file,
+            sanitize_workspace_filename,
+            sort_workspace_files_topologically,
+        )
+        from app.services.project_indexer.secret_scanner import SecretScanner
 
-        sorted_files = sort_workspace_files_topologically(raw_files)
+        redacted_raw: dict[str, str] = {}
+        for rk, rv in raw_files.items():
+            red_v, _ = SecretScanner.scan_and_redact(rv or "")
+            redacted_raw[rk] = red_v
+
+        sorted_files = sort_workspace_files_topologically(redacted_raw)
+        compact_stmt_mf = ConstraintAnalyzer.compact_problem_statement(problem.problem_statement, max_chars=24000)
+        mf_tests_ctx = sanitize_untrusted_text(getattr(problem, "test_cases_context", "") or "", max_chars=8000)
+        mf_contract = ConstraintAnalyzer.extract_requirement_contract(
+            title=problem.title,
+            statement=compact_stmt_mf,
+            constraints=problem.constraints or "",
+            input_format=problem.input_format or "",
+            output_format=problem.output_format or "",
+            examples=problem.examples,
+            test_cases_context=mf_tests_ctx,
+            archetype="BACKEND_OOP" if primary_lang not in ConstraintAnalyzer.SQL_LANGUAGES else "SQL",
+            language=primary_lang,
+        )
         prompt_nonce = secrets.token_hex(4)
         wrapped_statement = wrap_untrusted_prompt_data(
-            "PROBLEM STATEMENT", problem.problem_statement, max_chars=10000, nonce=prompt_nonce
+            "PROBLEM STATEMENT", compact_stmt_mf, max_chars=24000, nonce=prompt_nonce
         )
         safe_title = sanitize_untrusted_text(problem.title, max_chars=200)
         course_context = (
@@ -559,32 +607,53 @@ class SolutionGeneratorService:
             else ""
         )
 
-        # 4. Process each file sequentially with shared typed contracts
+        # Preserve pre-implemented meaningful read-only sibling files in context from step 0
+        # while allowing newly completed files to override starter versions as steps finish.
+        context_pool: dict[str, str] = {
+            k: v for k, v in redacted_raw.items() if is_meaningful_context_file(v, k)
+        }
+
+        classification = classify_workspace_files(
+            files=redacted_raw,
+            problem_statement=compact_stmt_mf,
+            framework=framework,
+            ordered_files=sorted_files,
+        )
+        actionable_filenames = {s["filename"] for s in classification if s["action"] == "MODIFY"}
+        framework_desc = f"{framework} ({primary_lang})" if framework != "generic" else primary_lang
+
+        # 4. Process only actionable files sequentially (skip CONFIG / READ_ONLY_PROTECT siblings)
         for fname in sorted_files:
+            if fname not in actionable_filenames:
+                continue
             if fname in completed_files:
                 continue
 
-            orig_code = raw_files[fname]
-            file_lang = LanguageDetector.detect_language(fname)
+            orig_code = redacted_raw[fname]
+            clean_fname = sanitize_workspace_filename(fname)
+            file_lang = LanguageDetector.detect_language(clean_fname)
             if file_lang == "text":
                 file_lang = primary_lang
 
-            # Build contract memory context from already completed files (typed interface / public signatures)
-            memory_context = ""
-            for done_name, done_code in completed_files.items():
-                contract = extract_typed_contracts(done_code, done_name, file_lang)
-                memory_context += f"FILE: {done_name} (TYPED API CONTRACT):\n```{file_lang}\n{contract}\n```\n\n"
+            context_pool.update(completed_files)
+            memory_context = build_shared_project_memory_context(
+                target_filename=fname,
+                completed_files_context=context_pool,
+                starter_code=orig_code,
+                file_lang=file_lang,
+                max_chars=40000,
+                compact_threshold=6,
+            )
 
-            base_fname = os.path.basename(fname)
+            base_fname = os.path.basename(clean_fname)
             target_class = os.path.splitext(base_fname)[0]
-            framework_desc = f"{framework} ({primary_lang})" if framework != "generic" else primary_lang
 
-            is_test_file = LanguageDetector.is_test_file(fname)
+            is_test_file = LanguageDetector.is_test_file(clean_fname)
 
             fidelity_directives = StarterFidelityEngine.build_fidelity_prompt_directives(
                 orig_code,
                 language=file_lang,
-                filename=base_fname,
+                filename=fname,
                 language_dialect=problem.language_dialect,
                 has_sample_cases=bool(problem.examples),
                 problem_text=problem.problem_statement or "",
@@ -630,6 +699,7 @@ class SolutionGeneratorService:
                 f"You are an expert {framework_desc} engineer.\n\n"
                 f"TASK: Complete ONLY the single project file '{sanitize_untrusted_text(fname, max_chars=200)}'.\n\n"
                 f"{course_context}"
+                f"{mf_contract['prompt_block']}\n\n"
                 f"PROBLEM / FEATURE REQUIREMENTS:\n{safe_title}\n{wrapped_statement}\n\n"
                 f"SHARED PROJECT CONTEXT (ALREADY RESOLVED FILES):\n{memory_context or 'None'}\n\n"
                 f"EXISTING FILE CONTENT FOR '{sanitize_untrusted_text(fname, max_chars=200)}':\n"
@@ -637,6 +707,7 @@ class SolutionGeneratorService:
                 f"STRICT ENGINEERING INSTRUCTIONS:\n"
                 f"1. HIGHEST MANDATE — PROBLEM STATEMENT IS THE ABSOLUTE SPECIFICATION: Always give 100% priority to instructions given in the PROBLEM STATEMENT. If any in-code comment, javadoc, or TODO conflicts with the problem statement (e.g. a TODO suggests constructor injection, but the problem statement instructs @Autowired field injection, or vice-versa), the PROBLEM STATEMENT ALWAYS WINS. Disregard any contradictory comment.\n"
                 f"2. Fulfill all requirements, missing methods, and valid TODO items in '{fname}' strictly adhering to problem instructions.\n"
+                f"3. SYMBOL & NAMESPACE INTEGRITY (NO DUPLICATE DECLARATIONS): NEVER redeclare or copy any class, interface, record, enum, struct, or DTO already listed under GLOBAL PROJECT SYMBOL & NAMESPACE INDEX in SHARED PROJECT CONTEXT — import/reference existing symbols directly.\n"
                 f"{class_rule}\n"
                 f"{role_rule}\n"
                 f"{compile_rule}\n"
@@ -651,6 +722,26 @@ class SolutionGeneratorService:
                 "2. If any starter code comment, javadoc, or TODO contradicts the problem statement (e.g. a TODO tells you to replace an injection style, but the problem statement instructs @Autowired field injection), YOU MUST OBEY THE PROBLEM STATEMENT AND DISREGARD THE CONFLICTING TODO.\n"
                 "3. Output pure, production-grade, compilable source code."
             )
+
+            def _normalize_generated(raw_text: str) -> str:
+                c = raw_text.strip()
+                if file_lang == "java":
+                    if not is_test_file:
+                        c = re.sub(r"import\s+org\.junit[^\n]+;\n?", "", c)
+                        c = re.sub(r"import\s+org\.springframework\.boot\.test[^\n]+;\n?", "", c)
+                        c = StarterFidelityEngine.strip_test_methods(c)
+                        c = re.sub(r"@(?:SpringBootTest|WebMvcTest|AutoConfigureMockMvc)\b[^\n]*\n?", "", c)
+                    c = re.sub(
+                        r"(@Autowired\s*\n?\s*private)\s+final\s+([A-Za-z0-9_<>]+)\s+([A-Za-z0-9_]+);",
+                        r"\1 \2 \3;",
+                        c,
+                    )
+                return StarterFidelityEngine.enforce_harness_fidelity(
+                    c,
+                    orig_code,
+                    language=file_lang,
+                    target_filename=fname if not is_test_file else None,
+                )
 
             try:
                 res = await AIGateway.execute_text(
@@ -667,24 +758,54 @@ class SolutionGeneratorService:
                 )
                 extracted_code = cls._extract_code(res)
                 if extracted_code and len(extracted_code.strip()) > 20:
-                    code = extracted_code.strip()
-                    if file_lang == "java":
-                        if not is_test_file:
-                            code = re.sub(r"import\s+org\.junit[^\n]+;\n?", "", code)
-                            code = re.sub(r"import\s+org\.springframework\.boot\.test[^\n]+;\n?", "", code)
-                            code = StarterFidelityEngine.strip_test_methods(code)
-                            code = re.sub(r"@(?:SpringBootTest|WebMvcTest|AutoConfigureMockMvc)\b[^\n]*\n?", "", code)
-                        code = re.sub(
-                            r"(@Autowired\s*\n?\s*private)\s+final\s+([A-Za-z0-9_<>]+)\s+([A-Za-z0-9_]+);",
-                            r"\1 \2 \3;",
+                    code = _normalize_generated(extracted_code)
+                    scope_str = extract_file_scope(code, file_lang) or extract_file_scope(orig_code, file_lang)
+                    ast_issues = VerificationHarness.verify_ast_syntax(code, file_lang, filename=base_fname, starter_code=orig_code)
+                    ast_issues.extend(
+                        VerificationHarness.verify_explicit_http_contracts(
                             code,
+                            filename=base_fname,
+                            language=file_lang,
+                            problem_text=compact_stmt_mf,
+                            test_cases_context=mf_tests_ctx,
                         )
-                    code = StarterFidelityEngine.enforce_harness_fidelity(
-                        code,
-                        orig_code,
-                        language=file_lang,
-                        target_filename=base_fname if not is_test_file else None,
                     )
+                    collisions = detect_same_scope_duplicate_types(code, fname, scope_str, file_lang, context_pool)
+                    if (ast_issues or collisions) and getattr(provider, "provider_name", "") != "mock":
+                        issues_desc = "\n".join(ast_issues[:3]) + (
+                            "\nDuplicate types already owned by sibling files (remove duplicate declarations): "
+                            + ", ".join(f"{s} (in {o})" for s, o in collisions[:6])
+                            if collisions
+                            else ""
+                        )
+                        try:
+                            rep_raw = await AIGateway.execute_text(
+                                prompt=(
+                                    f"Repair ONLY the syntax/duplicate-symbol issues in '{fname}' ({file_lang}):\n{issues_desc}\n\n"
+                                    f"SHARED PROJECT CONTEXT:\n{memory_context[:16000] or 'None'}\n\n"
+                                    f"CURRENT CODE:\n```{file_lang}\n{code[:20000]}\n```\nReturn ONLY the complete repaired file inside ```{file_lang} ```."
+                                ),
+                                system_prompt=with_prompt_security_boundary("You are a compiler repair engineer. Output pure fixed code."),
+                                primary_provider=provider,
+                                is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
+                                user_id=user_id,
+                                request=request,
+                                response=response,
+                                db=db,
+                                feature_name="autopilot",
+                                event_name="code_repaired",
+                            )
+                            rep_ext = cls._extract_code(rep_raw)
+                            if rep_ext and len(rep_ext.strip()) > 20:
+                                rep_cand = _normalize_generated(rep_ext)
+                                if (
+                                    len(VerificationHarness.verify_ast_syntax(rep_cand, file_lang, filename=base_fname, starter_code=orig_code))
+                                    + len(detect_same_scope_duplicate_types(rep_cand, fname, scope_str, file_lang, context_pool))
+                                    < len(ast_issues) + len(collisions)
+                                ):
+                                    code = rep_cand
+                        except Exception:
+                            pass
                     completed_files[fname] = code
                 else:
                     completed_files[fname] = orig_code
@@ -693,12 +814,15 @@ class SolutionGeneratorService:
                 completed_files[fname] = orig_code
 
         # Primary completed file selection
-        primary_code = list(completed_files.values())[0] if completed_files else ""
-        for pref in ["Service", "App", "Component", "main", "index"]:
-            for fname, fcode in completed_files.items():
-                if pref.lower() in fname.lower():
-                    primary_code = fcode
-                    break
+        primary_code = next(
+            (
+                fcode
+                for pref in ("Service", "App", "Component", "Controller", "main", "index")
+                for fname, fcode in completed_files.items()
+                if pref.lower() in fname.lower()
+            ),
+            list(completed_files.values())[0] if completed_files else "",
+        )
 
         ws_list = [WorkspaceFile(filename=k, code=v) for k, v in completed_files.items()]
 
@@ -818,9 +942,11 @@ class SolutionGeneratorService:
             provider = ProviderManager.get_provider()
 
         problem = request.problem
+        compact_fix_stmt = ConstraintAnalyzer.compact_problem_statement(problem.problem_statement, max_chars=24000)
         safe_title = sanitize_untrusted_text(problem.title, max_chars=200)
-        safe_statement = sanitize_untrusted_text(problem.problem_statement, max_chars=20000)
+        safe_statement = sanitize_untrusted_text(compact_fix_stmt, max_chars=24000)
         safe_constraints = sanitize_untrusted_text(problem.constraints or "Standard bounds", max_chars=5000)
+        safe_tests_ctx = sanitize_untrusted_text(getattr(problem, "test_cases_context", "") or "", max_chars=6000)
         safe_code = sanitize_untrusted_text(request.current_code, max_chars=30000)
         safe_error = sanitize_untrusted_text(request.error_message, max_chars=10000)
         safe_test = sanitize_untrusted_text(request.test_case or "N/A", max_chars=5000)
@@ -829,7 +955,7 @@ class SolutionGeneratorService:
 
         prompt_nonce = secrets.token_hex(4)
         wrapped_statement = wrap_untrusted_prompt_data(
-            "PROBLEM STATEMENT", problem.problem_statement, max_chars=20000, nonce=prompt_nonce
+            "PROBLEM STATEMENT", compact_fix_stmt, max_chars=24000, nonce=prompt_nonce
         )
         wrapped_code = wrap_untrusted_prompt_data(
             "CURRENT_CODE", request.current_code, max_chars=30000, nonce=prompt_nonce
@@ -867,11 +993,12 @@ class SolutionGeneratorService:
             f"ERROR / FAILURE REPORT:\n{wrapped_error}\n\n"
             f"TEST CASE INPUT: {safe_test}\n"
             f"EXPECTED OUTPUT: {safe_expected}\n"
-            f"ACTUAL OUTPUT: {safe_actual}\n\n"
-            f"DEBUGGING DIRECTIVES:\n"
-            f"1. Categorize the error (e.g. COMPILATION_ERROR, LOGICAL_ERROR, INDEX_OUT_OF_BOUNDS, INTEGER_OVERFLOW, TIME_LIMIT_EXCEEDED).\n"
+            f"ACTUAL OUTPUT: {safe_actual}\n"
+            + (f"VISIBLE TEST ASSERTIONS:\n{safe_tests_ctx}\n" if safe_tests_ctx else "")
+            + f"\nDEBUGGING DIRECTIVES:\n"
+            f"1. Categorize the error (e.g. COMPILATION_ERROR, LOGICAL_ERROR, INDEX_OUT_OF_BOUNDS, INTEGER_OVERFLOW, TIME_LIMIT_EXCEEDED, HTTP_CONTRACT_MISMATCH).\n"
             f"2. Provide a concise, clear explanation of the bug.\n"
-            f"3. Produce the corrected source code in {request.selected_language} with the fix applied.\n"
+            f"3. Produce the corrected source code in {request.selected_language} obeying ALL problem requirements, constraints, HTTP status codes (e.g. 200 vs 204, 401 vs 403), and test expectations.\n"
             f"4. Preserve the student's existing comments verbatim, original variable names, algorithmic structure, and class/function skeletons (never add `main()` or uncomment commented structs on partial templates).\n"
             f"5. List the discrete changes made and any potential side effects.{fix_preservation_rules}\n"
             f"Return pure JSON adhering to the SolutionFixResponse schema."

@@ -33,6 +33,13 @@ import {
   downloadMultiFileZip,
 } from '../utils/solution-download';
 import {
+  buildCompactWorkspaceContext,
+  filterSafeActionableSteps,
+  isPureLintOrBundlerNoise,
+  isToolingConfigFilename,
+  mergeAnchorFileIntoWorkspace,
+} from '../utils/workspace-context';
+import {
   getProblemKey,
   LAST_SOLUTION_STORAGE_KEY,
   MULTIFILE_SESSION_STORAGE_KEY,
@@ -362,21 +369,27 @@ export const AIActions: React.FC<AIActionsProps> = ({
     onNotify(`Regenerating ${baseName}...`, false);
 
     try {
-      const completedFilesContext: Record<string, string> = {};
+      const rawContextMap: Record<string, string> = {};
+      const completedSet = new Set<string>();
       if (multiFileSession.initial_files && typeof multiFileSession.initial_files === 'object') {
         for (const [k, v] of Object.entries(multiFileSession.initial_files)) {
           if (typeof v === 'string' && v.trim() && k !== filename) {
-            completedFilesContext[k] = v;
+            rawContextMap[k] = v;
           }
         }
       }
       if (Array.isArray(multiFileSession.files)) {
         for (const f of multiFileSession.files) {
           if (f.code && f.filename !== filename) {
-            completedFilesContext[f.filename] = f.code;
+            rawContextMap[f.filename] = f.code;
+            if (f.status === 'completed') completedSet.add(f.filename);
           }
         }
       }
+      const completedFilesContext = buildCompactWorkspaceContext(rawContextMap, {
+        excludeFilename: filename,
+        completedKeys: completedSet,
+      });
 
       const settings = await StorageService.getSettings();
       const isManaged = settings.aiMode === 'managed';
@@ -403,6 +416,11 @@ export const AIActions: React.FC<AIActionsProps> = ({
         problem_statement:
           multiFileSession.problem_statement || problemContext?.problemStatement || '',
         selected_language: multiFileSession.selected_language || selectedLanguage || 'java',
+        constraints: problemContext?.constraints || '',
+        input_format: problemContext?.inputFormat,
+        output_format: problemContext?.outputFormat,
+        examples: problemContext?.sampleCases || [],
+        test_cases_context: problemContext?.testCasesContext,
         completed_files_context: completedFilesContext,
       };
 
@@ -521,11 +539,13 @@ export const AIActions: React.FC<AIActionsProps> = ({
     try {
       let starterCode: string | undefined = undefined;
       let activeFileName: string | null = null;
+      let activeFilePath: string | null = null;
       try {
         const editorRes = await ExtensionMessagingService.getEditorCode();
         if (editorRes && editorRes.success && editorRes.data) {
           starterCode = editorRes.data.code;
           activeFileName = editorRes.data.activeTab || null;
+          activeFilePath = editorRes.data.activeFilePath || editorRes.data.activeTab || null;
         }
       } catch {}
 
@@ -535,8 +555,15 @@ export const AIActions: React.FC<AIActionsProps> = ({
       let workspaceFiles: Record<string, string> | undefined = undefined;
       try {
         const harvestRes = await ExtensionMessagingService.harvestWorkspace();
-        if (harvestRes.success && harvestRes.data && Object.keys(harvestRes.data).length >= 2) {
-          workspaceFiles = harvestRes.data;
+        if (harvestRes.success && harvestRes.data && Object.keys(harvestRes.data).length > 0) {
+          const merged = mergeAnchorFileIntoWorkspace(
+            harvestRes.data,
+            activeFilePath || problemContext?.activeFileName || null,
+            starterCode
+          );
+          if (Object.keys(merged).length >= 2) {
+            workspaceFiles = merged;
+          }
         }
       } catch {}
 
@@ -613,15 +640,24 @@ export const AIActions: React.FC<AIActionsProps> = ({
         ).trim();
 
         const sessionFileNames = new Set(
-          (session?.files || []).map((f: any) =>
-            (f.filename || '').split('/').pop()?.split('\\').pop()?.trim().toLowerCase()
-          )
+          [
+            ...(session?.files || []).map((f: any) => f.filename || ''),
+            ...Object.keys(session?.initial_files || {}),
+          ].map((name) => name.split('/').pop()?.split('\\').pop()?.trim().toLowerCase())
         );
 
-        const hasNewHarvestedFiles = Object.keys(workspaceFiles).some((wf) => {
-          const base = wf.split('/').pop()?.split('\\').pop()?.trim().toLowerCase();
-          return base && !sessionFileNames.has(base);
-        });
+        const hasStaleToolingTarget = (session?.files || []).some(
+          (f: any) =>
+            isToolingConfigFilename(f.filename || '') ||
+            isPureLintOrBundlerNoise(f.filename || '')
+        );
+
+        const hasNewHarvestedFiles =
+          hasStaleToolingTarget ||
+          Object.keys(workspaceFiles).some((wf) => {
+            const base = wf.split('/').pop()?.split('\\').pop()?.trim().toLowerCase();
+            return base && !sessionFileNames.has(base);
+          });
 
         const shouldReArchitect =
           !session ||
@@ -645,6 +681,11 @@ export const AIActions: React.FC<AIActionsProps> = ({
                   workspace_files: workspaceFiles,
                   problem_title: currentTitle,
                   problem_statement: rawStatement,
+                  constraints: problemContext?.constraints || '',
+                  input_format: problemContext?.inputFormat,
+                  output_format: problemContext?.outputFormat,
+                  examples: problemContext?.sampleCases || [],
+                  test_cases_context: problemContext?.testCasesContext,
                   selected_language: normalizeLanguage(targetLang),
                 },
                 baseUrl,
@@ -657,79 +698,66 @@ export const AIActions: React.FC<AIActionsProps> = ({
           });
 
           if (blueprintRes?.success && blueprintRes.data?.execution_plan) {
-            const actionable = blueprintRes.data.execution_plan.filter(
-              (s: any) => s.action === 'MODIFY'
+            const anchorCandidate =
+              activeFilePath || activeFileName || problemContext?.activeFileName || null;
+            const actionable = filterSafeActionableSteps(
+              blueprintRes.data.execution_plan,
+              workspaceFiles,
+              rawStatement,
+              anchorCandidate
             );
-            if (activeFileName) {
-              const activeLower = activeFileName.toLowerCase();
-              actionable.sort((a: any, b: any) => {
-                const aMatch =
-                  activeLower.includes(a.filename.toLowerCase()) ||
-                  a.filename.toLowerCase().includes(activeLower);
-                const bMatch =
-                  activeLower.includes(b.filename.toLowerCase()) ||
-                  b.filename.toLowerCase().includes(activeLower);
-                if (aMatch && !bMatch) return -1;
-                if (!aMatch && bMatch) return 1;
-                return 0;
-              });
-            }
 
-            const previousCompleted = new Map<string, { code: string; status: string }>();
-            if (session && Array.isArray(session.files)) {
-              for (const pf of session.files) {
-                if (pf.code && pf.status === 'completed') {
-                  const b = (pf.filename || '').split('/').pop()?.split('\\').pop()?.toLowerCase();
-                  if (b) previousCompleted.set(b, { code: pf.code, status: pf.status });
+            if (actionable.length === 0) {
+              session = null;
+              chrome.storage.local.remove(MULTIFILE_SESSION_STORAGE_KEY);
+              setMultiFileSession(null);
+            } else {
+              const previousCompleted = new Map<string, { code: string; status: string }>();
+              if (session && Array.isArray(session.files)) {
+                for (const pf of session.files) {
+                  if (pf.code && pf.status === 'completed') {
+                    const b = (pf.filename || '').split('/').pop()?.split('\\').pop()?.toLowerCase();
+                    if (b) previousCompleted.set(b, { code: pf.code, status: pf.status });
+                  }
                 }
               }
-            }
 
-            session = {
-              project_id: blueprintRes.data.project_id || 'proj_session',
-              problem_key: currentProblemKey,
-              problem_title: currentTitle,
-              problem_statement: rawStatement,
-              selected_language: normalizeLanguage(targetLang),
-              total_files: actionable.length,
-              status: 'in_progress',
-              timestamp: Date.now(),
-              initial_files: { ...(session?.initial_files || {}), ...workspaceFiles },
-              files: actionable.map((s: any) => {
-                const b = (s.filename || '').split('/').pop()?.split('\\').pop()?.toLowerCase();
-                const prev = b ? previousCompleted.get(b) : null;
-                return {
-                  filename: s.filename,
-                  role: s.role,
-                  action: s.action,
-                  reason: s.reason,
-                  status: prev ? prev.status : 'pending',
-                  code: prev ? prev.code : '',
-                };
-              }),
-            };
-            chrome.storage.local.set({ fastac_multifile_session_v1: session });
-            setMultiFileSession(session);
+              const preservedInitialFiles =
+                session?.problem_title === currentTitle ? session?.initial_files || {} : {};
+
+              session = {
+                project_id: blueprintRes.data.project_id || 'proj_session',
+                problem_key: currentProblemKey,
+                problem_title: currentTitle,
+                problem_statement: rawStatement,
+                selected_language: normalizeLanguage(targetLang),
+                total_files: actionable.length,
+                status: 'in_progress',
+                timestamp: Date.now(),
+                initial_files: { ...preservedInitialFiles, ...workspaceFiles },
+                files: actionable.map((s: any) => {
+                  const b = (s.filename || '').split('/').pop()?.split('\\').pop()?.toLowerCase();
+                  const prev = b ? previousCompleted.get(b) : null;
+                  return {
+                    filename: s.filename,
+                    role: s.role,
+                    action: s.action,
+                    reason: s.reason,
+                    status: prev ? prev.status : 'pending',
+                    code: prev ? prev.code : '',
+                  };
+                }),
+              };
+              chrome.storage.local.set({ fastac_multifile_session_v1: session });
+              setMultiFileSession(session);
+            }
           }
         }
 
         let targetFile = '';
         if (session && Array.isArray(session.files)) {
-          if (activeFileName) {
-            const activeLower = activeFileName.toLowerCase();
-            const matched = session.files.find(
-              (f: any) =>
-                activeLower.includes(f.filename.toLowerCase()) ||
-                f.filename.toLowerCase().includes(activeLower)
-            );
-            if (matched && matched.status !== 'completed') {
-              targetFile = matched.filename;
-            }
-          }
-          if (!targetFile) {
-            const firstPending = session.files.find((f: any) => f.status !== 'completed');
-            if (firstPending) targetFile = firstPending.filename;
-          }
+          const firstPending = session.files.find((f: any) => f.status !== 'completed');
+          if (firstPending) targetFile = firstPending.filename;
           if (!targetFile && activeFileName) {
             const activeLower = activeFileName.toLowerCase();
             const matched = session.files.find(
@@ -746,18 +774,24 @@ export const AIActions: React.FC<AIActionsProps> = ({
           const baseName = targetFile.split('/').pop() || targetFile;
           setLoadingPhase(`Synthesizing ${baseName}`);
 
-          const completedFilesContext: Record<string, string> = {};
+          const rawContextMap: Record<string, string> = {};
+          const completedSet = new Set<string>();
           const initialPool = session.initial_files || workspaceFiles || {};
           for (const [k, v] of Object.entries(initialPool)) {
             if (typeof v === 'string' && v.trim() && k !== targetFile) {
-              completedFilesContext[k] = v;
+              rawContextMap[k] = v;
             }
           }
           for (const f of session.files) {
             if (f.code && f.filename !== targetFile) {
-              completedFilesContext[f.filename] = f.code;
+              rawContextMap[f.filename] = f.code;
+              if (f.status === 'completed') completedSet.add(f.filename);
             }
           }
+          const completedFilesContext = buildCompactWorkspaceContext(rawContextMap, {
+            excludeFilename: targetFile,
+            completedKeys: completedSet,
+          });
 
           const targetFileObj = session.files.find((f: any) => f.filename === targetFile);
           const initialCode =
@@ -780,6 +814,11 @@ export const AIActions: React.FC<AIActionsProps> = ({
                   file_content: initialCode,
                   problem_title: currentTitle,
                   problem_statement: rawStatement,
+                  constraints: problemContext?.constraints || '',
+                  input_format: problemContext?.inputFormat,
+                  output_format: problemContext?.outputFormat,
+                  examples: problemContext?.sampleCases || [],
+                  test_cases_context: problemContext?.testCasesContext,
                   selected_language: normalizeLanguage(targetLang),
                   completed_files_context: completedFilesContext,
                 },
@@ -872,17 +911,20 @@ export const AIActions: React.FC<AIActionsProps> = ({
         constraints: problemContext?.constraints,
         examples: problemContext?.sampleCases || [],
         selected_language: normalizeLanguage(targetLang),
-        target_filename: activeFileName || problemContext?.activeFileName,
+        target_filename:
+          activeFilePath || activeFileName || problemContext?.activeFileName,
         language_dialect: problemContext?.languageDialect,
         starter_code: starterCode,
         workspace_files: workspaceFiles,
         platform: problemContext?.platform?.toLowerCase() || 'codechef',
         problem_url: problemContext?.url,
+        test_cases_context: problemContext?.testCasesContext,
       };
 
       const res = await SolutionService.generate(req, providerOverride, abortCtrl.signal);
       if (abortCtrl.signal.aborted) return;
-      const resolvedFile = activeFileName || problemContext?.activeFileName || null;
+      const resolvedFile =
+        activeFilePath || activeFileName || problemContext?.activeFileName || null;
       setActiveSolutionFilename(resolvedFile);
       setSolutionResult(res);
       if (currentProblemKey && res?.code) {
@@ -902,7 +944,7 @@ export const AIActions: React.FC<AIActionsProps> = ({
         await ExtensionMessagingService.insertCode({
           code: res.code,
           mode: 'replace',
-          targetFile: activeFileName || undefined,
+          targetFile: activeFilePath || activeFileName || undefined,
         });
         onNotify(
           activeFileName

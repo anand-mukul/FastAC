@@ -7,7 +7,7 @@ import hashlib
 import os
 import re
 import secrets
-from typing import List
+from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +49,7 @@ from app.core.logging import get_logger
 
 logger = get_logger("fastac.projects")
 from app.services.project_indexer.language_detector import LanguageDetector
+from app.services.constraint_analyzer import ConstraintAnalyzer
 from app.services.solution_generator import SolutionGeneratorService
 from app.services.starter_fidelity import StarterFidelityEngine
 from app.services.entitlement_service import (
@@ -546,6 +547,7 @@ async def clear_ephemeral_context(
     response_model=EphemeralBlueprintResponse,
     dependencies=[
         Depends(verify_request_size),
+        Depends(require_verified_email),
         Depends(require_feature_entitlement("project_intelligence")),
         Depends(verify_byok_entitlement),
     ],
@@ -559,254 +561,34 @@ async def generate_ephemeral_blueprint(
     """
     Stage 1: Architect Engine
     Deeply analyzes problem statement and workspace structure WITHOUT generating full code,
-    producing an ordered implementation plan, model contracts, and protected file rules in ~1.5s.
+    producing a topologically ordered implementation plan, model contracts, and protected file rules.
     """
+    await check_rate_limit_async(resolve_rate_limit_client_id(request), user_id=user.id)
+
     files = payload.workspace_files or payload.files or {}
     primary_lang, framework, build_tool = LanguageDetector.detect_project_framework_and_build_tool(list(files.keys()))
     if payload.selected_language and payload.selected_language.lower() not in ("text", "generic"):
         primary_lang = payload.selected_language.lower()
 
-    # Sequence files in dependency order
-    def file_order_key(name: str) -> int:
-        n = name.lower()
-        base_orig = os.path.basename(name)
-        base_clean = os.path.basename(n)
-        if n.endswith((".csproj", ".sln")) or base_clean in ("pom.xml", "package.json", "tsconfig.json", "build.gradle", "build.gradle.kts"):
-            return 0
-        if (
-            "type" in n
-            or "interface" in n
-            or "model" in n
-            or "schema" in n
-            or "dto" in n
-            or "entity" in n
-            or (base_clean.endswith(".cs") and bool(re.match(r"^I[A-Z]", base_orig)))
-        ):
-            return 1
-        # If sibling files like CourseRepository or CourseController exist, Course.java/Course.cs is a Model (priority 1)
-        base = base_clean.split(".")[0]
-        if any(s.lower().startswith(base) and ("repo" in s.lower() or "controller" in s.lower() or "service" in s.lower()) for s in files.keys()):
-            return 1
-        if "util" in n or "repo" in n or "dao" in n or "hook" in n or "store" in n:
-            return 2
-        if "service" in n or "api" in n or "crud" in n or "helper" in n:
-            return 3
-        if "component" in n or "controller" in n or "route" in n or "view" in n:
-            return 4
-        if "app" in n or "main" in n or "index" in n or "runner" in n or base_clean in ("program.cs", "startup.cs"):
-            return 5
-        return 6
+    from app.services.multifile_resolver import classify_workspace_files, sort_workspace_files_topologically
 
-    sorted_files = sorted(files.keys(), key=file_order_key)
-    norm_all_files = [p.replace("\\", "/").lower() for p in files.keys()]
-    has_spa_bundler = any(
-        p.endswith((".tsx", ".jsx", "vite.config.ts", "vite.config.js"))
-        or "/src/main." in p
-        or "/src/index." in p
-        for p in norm_all_files
+    sorted_files = sort_workspace_files_topologically(files)
+    raw_steps = classify_workspace_files(
+        files=files,
+        problem_statement=payload.problem_statement or "",
+        framework=framework,
+        ordered_files=sorted_files,
     )
-
-    stmt_lower = (payload.problem_statement or "").lower()
-    explicitly_only_mentioned = bool(
-        re.search(r"everything else is written for you|do not modify other|only modify|only edit", stmt_lower)
-    )
-
-    preliminary = []
-    for idx, fname in enumerate(sorted_files, 1):
-        fn_lower = fname.lower()
-        fn_clean_lower = os.path.basename(fn_lower)
-        fn_base = os.path.splitext(fn_clean_lower)[0]
-        fcontent = files[fname]
-
-        # Universal Architectural Role Detection
-        role = "SERVICE"
-        if fn_lower.endswith(".sql"):
-            role = "SCHEMA" if any(k in fn_lower for k in ("schema", "ddl", "init", "seed")) else "SQL_QUERY"
-        elif fn_lower.endswith((".html", ".htm")):
-            role = "MARKUP"
-        elif fn_lower.endswith((".css", ".scss")):
-            role = "STYLESHEET"
-        elif "test" in fn_lower:
-            role = "TEST"
-        elif "model" in fn_lower or "entity" in fn_lower or "type" in fn_lower or "schema" in fn_lower or "dto" in fn_lower:
-            role = "MODEL"
-        elif any(
-            s.lower() != fn_lower
-            and os.path.splitext(os.path.basename(s.lower()))[0].startswith(fn_base)
-            and ("repo" in s.lower() or "controller" in s.lower() or "service" in s.lower())
-            for s in files.keys()
-        ):
-            role = "MODEL"
-        elif "repo" in fn_lower or "dao" in fn_lower:
-            role = "REPOSITORY"
-        elif "controller" in fn_lower or "component" in fn_lower or "view" in fn_lower:
-            role = "COMPONENT"
-        elif "app" in fn_lower or "runner" in fn_lower or "main" in fn_lower:
-            role = "RUNNER"
-        elif "service" in fn_lower or "helper" in fn_lower or "manager" in fn_lower:
-            role = "SERVICE"
-
-        # Comprehensive Stub, Blank, & Method Deficiency Detection
-        has_todo_markers = bool(re.search(
-            r"(?://|--|#)\s*(?:TODO|FIXME|XXX|Write|Complete|Fill|Implement|Add|Replace)\b|/\*\s*(?:TODO|FIXME|Write|Complete|Fill)",
-            fcontent,
-            re.IGNORECASE,
-        ))
-        has_blank_stubs = bool(re.search(r"_{3,}", fcontent))
-        has_empty_stubs = (
-            "throw new UnsupportedOperationException" in fcontent
-            or "pass  # todo" in fcontent.lower()
-            or "return null; // todo" in fcontent.lower()
-            or bool(re.search(r"return\s+null\s*;", fcontent) and not ("optional.empty()" in fcontent.lower()))
+    plan_steps: List[EphemeralPlanStep] = [
+        EphemeralPlanStep(
+            step=s["step"],
+            filename=s["filename"],
+            action=s["action"],
+            role=s["role"],
+            reason=s["reason"],
         )
-        is_spa_shell_html = (
-            fn_clean_lower == "index.html"
-            and framework != "html-css-js"
-            and has_spa_bundler
-            and not has_todo_markers
-            and not has_blank_stubs
-        )
-        is_config_resource = fn_clean_lower.endswith((".properties", ".yml", ".yaml", ".csproj", ".sln")) or fn_clean_lower in (
-            "appsettings.json",
-            "appsettings.development.json",
-            "launchsettings.json",
-        )
-        is_infra_config = (
-            fn_clean_lower in (
-                "vite.config.ts", "vite.config.js", "package.json", "pom.xml",
-                "tsconfig.json", "build.gradle", "build.gradle.kts", ".gitignore", "settings.gradle"
-            )
-            or is_spa_shell_html
-            or (is_config_resource and not has_todo_markers and not has_blank_stubs)
-        )
-        is_csharp_aspnet_bootstrap = (
-            fn_clean_lower in ("program.cs", "startup.cs")
-            and ("webapplication.createbuilder" in fcontent.lower() or "addcontrollers" in fcontent.lower())
-        )
-        is_java_bootstrap = (
-            "@springbootapplication" in fcontent.lower()
-            or (
-                fn_lower.endswith("application.java")
-                and not bool(re.search(r"@(?:Component|Service|RestController|Controller|Repository)\b", fcontent))
-            )
-            or (
-                "public static void main" in fcontent
-                and "commandlinerunner" not in fcontent.lower()
-                and not bool(re.search(r"@(?:Component|Service|RestController|Controller|Repository)\b", fcontent))
-            )
-        )
-        is_main_bootstrap = (
-            is_java_bootstrap
-            or (fn_lower.startswith("main.") and fn_lower.endswith((".tsx", ".jsx", ".ts", ".js")))
-        )
-        has_custom_runner_logic = bool(re.search(
-            r"@Bean\b|implements\s+CommandLineRunner|CommandLineRunner\s+\w+\s*\(",
-            fcontent,
-        ))
-
-        has_pojo_fields = bool(re.search(r"private\s+[A-Za-z0-9_<>\[\]]+\s+[a-zA-Z0-9_]+;", fcontent))
-        has_pojo_methods = bool(re.search(r"public\s+[A-Za-z0-9_<>\[\]]+\s+get[A-Z]\w*\(", fcontent))
-        is_complete_pojo = role == "MODEL" and has_pojo_fields and has_pojo_methods and not has_todo_markers and not has_blank_stubs and not has_empty_stubs
-        is_pure_bootstrap = (
-            is_main_bootstrap
-            and not has_todo_markers
-            and not has_blank_stubs
-            and not has_empty_stubs
-            and not has_custom_runner_logic
-        )
-
-        # Count non-empty, non-comment source lines to detect already-complete reference modules
-        non_comment_lines = sum(
-            1
-            for ln in fcontent.splitlines()
-            if ln.strip() and not ln.strip().startswith(("//", "#", "/*", "*"))
-        )
-        mentioned_as_edit_target = bool(
-            re.search(
-                rf"(?:in|edit|complete|implement|modify|update|fix)\s+(?:the\s+)?(?:file\s+)?[`'\"]?(?:[\w./\\-]+/)?{re.escape(fn_clean_lower)}[`'\"]?",
-                stmt_lower,
-            )
-        )
-
-        preliminary.append({
-            "idx": idx,
-            "fname": fname,
-            "role": role,
-            "has_todo_markers": has_todo_markers,
-            "has_blank_stubs": has_blank_stubs,
-            "has_empty_stubs": has_empty_stubs,
-            "has_explicit_work": has_todo_markers or has_blank_stubs or has_empty_stubs or mentioned_as_edit_target,
-            "is_infra_config": is_infra_config,
-            "is_pure_bootstrap": is_pure_bootstrap,
-            "is_complete_pojo": is_complete_pojo,
-            "is_csharp_aspnet_bootstrap": is_csharp_aspnet_bootstrap,
-            "non_comment_lines": non_comment_lines,
-        })
-
-    any_explicit_work = any(
-        item["has_explicit_work"] and not item["is_infra_config"] and not item["is_pure_bootstrap"]
-        for item in preliminary
-    )
-    has_csharp_di_targets = any(
-        item["has_explicit_work"]
-        and item["fname"].lower().endswith(".cs")
-        and not item["is_csharp_aspnet_bootstrap"]
-        for item in preliminary
-    )
-
-    plan_steps: List[EphemeralPlanStep] = []
-    for item in preliminary:
-        fname = item["fname"]
-        role = item["role"]
-
-        # Universal Action Classifier
-        if item["is_infra_config"]:
-            action = "READ_ONLY_PROTECT"
-            reason = "Build and packaging configuration contract."
-        elif item["is_pure_bootstrap"]:
-            action = "READ_ONLY_PROTECT"
-            reason = "Standard framework bootstrap entrypoint without custom runner logic."
-        elif item["is_complete_pojo"]:
-            action = "READ_ONLY_PROTECT"
-            reason = "Complete entity / model POJO contract. No modifications required."
-        elif item["is_csharp_aspnet_bootstrap"] and has_csharp_di_targets:
-            action = "MODIFY"
-            reason = f"Register newly implemented services in ASP.NET Core DI container inside {fname}."
-        elif (
-            any_explicit_work
-            and not item["has_explicit_work"]
-            and (explicitly_only_mentioned or item["non_comment_lines"] >= 6)
-        ):
-            action = "READ_ONLY_PROTECT"
-            reason = "Pre-implemented workspace module without TODOs or stubs — preserve as read-only reference contract."
-        else:
-            action = "MODIFY"
-            if item["has_blank_stubs"]:
-                reason = f"Complete fill-in-the-blank stubs ('_______') and logic in {fname}."
-            elif item["has_todo_markers"] or item["has_empty_stubs"]:
-                reason = f"Fulfill specific TODOs and incomplete methods in {fname}."
-            else:
-                reason = f"Implement required {role.lower()} specifications for {fname}."
-
-        plan_steps.append(
-            EphemeralPlanStep(
-                step=item["idx"],
-                filename=fname,
-                action=action,
-                role=role,
-                reason=reason,
-            )
-        )
-
-    # Ensure at least one primary target file is actionable so completion never deadlocks
-    has_modify_step = any(step.action == "MODIFY" for step in plan_steps)
-    if not has_modify_step and plan_steps:
-        candidate_step = next(
-            (step for step in plan_steps if step.role in ("SERVICE", "COMPONENT", "CONTROLLER", "UI", "UTILITY")),
-            plan_steps[-1]
-        )
-        candidate_step.action = "MODIFY"
-        candidate_step.reason = "Primary implementation target designated for task requirements."
+        for s in raw_steps
+    ]
 
     project_hash = hashlib.sha256((payload.problem_title + "".join(sorted_files)).encode("utf-8")).hexdigest()[:12]
 
@@ -840,11 +622,106 @@ async def generate_ephemeral_blueprint(
     )
 
 
+def _resolve_canonical_java_package(
+    fname: str,
+    orig_code: str,
+    expected_type_name: str,
+    sibling_files: Optional[Dict[str, str]],
+) -> str:
+    """
+    Universal JVM package resolution with strict provenance priority:
+    1. Explicit filesystem source-root / reverse-DNS path (`src/main/java/...` or `com/...`).
+    2. Explicit non-comment `package ...;` already declared in `orig_code`.
+    3. Explicit sibling `import <pkg>.<ExpectedTypeName>;` matching target class.
+    4. Common sibling root package + unambiguous subpackage layer directory fallback.
+    """
+    path_pkg = StarterFidelityEngine.infer_java_package_from_path(fname)
+    if path_pkg:
+        return path_pkg
+
+    orig_pkg = StarterFidelityEngine.extract_java_package(orig_code)
+    if orig_pkg:
+        return orig_pkg
+
+    if not sibling_files:
+        return ""
+
+    if expected_type_name:
+        import_re = re.compile(
+            rf"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)\.{re.escape(expected_type_name)}\s*;",
+            re.MULTILINE,
+        )
+        for sib_code in sibling_files.values():
+            if not sib_code:
+                continue
+            stripped_sib = StarterFidelityEngine._strip_comments(sib_code, is_python=False)
+            imp_m = import_re.search(stripped_sib)
+            if imp_m:
+                return imp_m.group(1)
+
+    sibling_pkgs: List[str] = []
+    for sib_path, sib_code in sibling_files.items():
+        sib_pkg = (
+            StarterFidelityEngine.infer_java_package_from_path(sib_path)
+            or StarterFidelityEngine.extract_java_package(sib_code or "")
+        )
+        if sib_pkg:
+            sibling_pkgs.append(sib_pkg)
+
+    if not sibling_pkgs:
+        return ""
+
+    unique_pkgs = list(dict.fromkeys(sibling_pkgs))
+    split_pkgs = [p.split(".") for p in unique_pkgs]
+    root_pkg = ""
+    if len(split_pkgs) >= 2:
+        prefix: List[str] = []
+        for segs in zip(*split_pkgs):
+            if len(set(segs)) == 1:
+                prefix.append(segs[0])
+            else:
+                break
+        if len(prefix) >= 2:
+            root_pkg = ".".join(prefix)
+
+    if not root_pkg:
+        first_parts = split_pkgs[0]
+        layer_names = {
+            "controller", "controllers", "service", "services", "repository", "repositories",
+            "repo", "dao", "model", "models", "entity", "entities", "dto", "dtos", "config",
+            "configs", "security", "exception", "exceptions", "filter", "filters", "util", "utils",
+            "mapper", "mappers", "component", "components", "runner", "payload", "client",
+        }
+        if len(first_parts) >= 3 and first_parts[-1].lower() in layer_names:
+            root_pkg = ".".join(first_parts[:-1])
+        else:
+            root_pkg = ".".join(first_parts[: min(3, len(first_parts))])
+
+    norm_path = fname.replace("\\", "/").strip().lstrip("/")
+    sub_dir = os.path.basename(os.path.dirname(norm_path)).strip()
+    known_layer_dirs = {
+        "controller", "controllers", "service", "services", "repository", "repositories",
+        "repo", "dao", "model", "models", "entity", "entities", "dto", "dtos", "config",
+        "configs", "security", "exception", "exceptions", "filter", "filters", "util", "utils",
+        "mapper", "mappers", "component", "components", "runner", "payload", "client", "advice",
+    }
+    if (
+        sub_dir
+        and sub_dir.lower() in known_layer_dirs
+        and re.match(r"^[a-z][a-z0-9_]*$", sub_dir)
+        and sub_dir != root_pkg.split(".")[-1]
+    ):
+        return f"{root_pkg}.{sub_dir}"
+
+    return root_pkg
+
+
 @router.post(
     "/ephemeral/complete-file",
     response_model=EphemeralCompleteFileResponse,
     dependencies=[
         Depends(verify_request_size),
+        Depends(require_verified_email),
         Depends(require_feature_entitlement("project_intelligence")),
         Depends(enforce_daily_quota("generate")),
         Depends(verify_byok_entitlement),
@@ -860,71 +737,65 @@ async def complete_ephemeral_file(
 ):
     """
     Stage 2: Targeted File Worker
-    Completes ONLY the requested single file using the shared architectural blueprint
-    and completed files context. Guarantees zero token truncation, sub-2s generation,
-    and 100% compile accuracy.
+    Completes ONLY the requested single file using the shared architectural blueprint,
+    global symbol manifest, and dependency-ranked sibling contracts without truncation loss.
     """
+    await check_rate_limit_async(resolve_rate_limit_client_id(request), user_id=user.id)
 
-    fname = payload.filename
-    orig_code = payload.file_content
+    from app.services.multifile_resolver import (
+        build_shared_project_memory_context,
+        detect_same_scope_duplicate_types,
+        sanitize_workspace_filename,
+    )
+    from app.services.project_indexer.secret_scanner import SecretScanner
+
+    fname = sanitize_workspace_filename(payload.filename)
+    orig_code, _ = SecretScanner.scan_and_redact(payload.file_content or "")
     ext_lang = LanguageDetector.detect_language(fname)
     file_lang = ext_lang if ext_lang not in ("text", "generic") else (payload.selected_language or "text")
     if file_lang == "text":
         file_lang = payload.selected_language or "java"
 
-    # Build memory context from already completed/reference files (compact typed contracts for large workspaces)
-    memory_context = ""
+    redacted_context: Dict[str, str] = {}
     if payload.completed_files_context:
-        from app.services.multifile_resolver import extract_typed_contracts
-
-        use_compact_contracts = len(payload.completed_files_context) > 8
-        for done_name, done_code in payload.completed_files_context.items():
-            if done_name == fname or not done_code:
+        for ctx_name, ctx_code in payload.completed_files_context.items():
+            if not ctx_code:
                 continue
-            done_lang = LanguageDetector.detect_language(done_name)
-            fence_lang = done_lang if done_lang not in ("text", "generic") else file_lang
-            if use_compact_contracts and done_lang in ("java", "csharp", "typescript", "javascript", "python"):
-                snippet = extract_typed_contracts(done_code, done_name, done_lang)
-            else:
-                snippet = done_code[:1800]
-            block = f"FILE: {done_name}\n```{fence_lang}\n{snippet}\n```\n\n"
-            if len(memory_context) + len(block) > 26000:
-                break
-            memory_context += block
+            cleaned_ctx, _ = SecretScanner.scan_and_redact(ctx_code)
+            redacted_context[ctx_name] = cleaned_ctx
 
-    safe_statement = sanitize_untrusted_text(payload.problem_statement, max_chars=10000)
+    memory_context = build_shared_project_memory_context(
+        target_filename=fname,
+        completed_files_context=redacted_context,
+        starter_code=orig_code,
+        file_lang=file_lang,
+        max_chars=40000,
+        compact_threshold=6,
+    )
+
+    compact_raw_statement = ConstraintAnalyzer.compact_problem_statement(
+        payload.problem_statement or "", max_chars=24000
+    )
+    safe_statement = sanitize_untrusted_text(compact_raw_statement, max_chars=24000)
     safe_title = sanitize_untrusted_text(payload.problem_title or "Project", max_chars=200)
+    req_contract = ConstraintAnalyzer.extract_requirement_contract(
+        title=safe_title,
+        statement=compact_raw_statement,
+        constraints=payload.constraints or "",
+        input_format=payload.input_format or "",
+        output_format=payload.output_format or "",
+        examples=payload.examples,
+        test_cases_context=payload.test_cases_context or "",
+        archetype="BACKEND_OOP" if file_lang not in ConstraintAnalyzer.SQL_LANGUAGES else "SQL",
+        language=file_lang,
+    )
 
     # Universal Canonical Type & Package Inference (Zero hardcoding)
     fname_clean = os.path.basename(fname).strip()
     base_name, _ = os.path.splitext(fname_clean)
     expected_type_name = base_name
 
-    # Infer canonical package from relative path
-    canonical_pkg = None
     normalized_path = fname.replace("\\", "/")
-    source_root_match = re.search(r"(?:src/(?:main/)?(?:java|kotlin|scala)/|app/|lib/)(.+)/[^/]+$", normalized_path)
-    if source_root_match:
-        canonical_pkg = source_root_match.group(1).replace("/", ".")
-
-    # Sibling-based root package discovery (e.g. for files placed directly in src/main/java)
-    sibling_root_pkg = None
-    if payload.completed_files_context:
-        for sib_path, sib_code in payload.completed_files_context.items():
-            sib_norm = sib_path.replace("\\", "/")
-            sib_match = re.search(r"(?:src/(?:main/)?(?:java|kotlin|scala)/)(com/[^/]+/[^/]+)", sib_norm)
-            if sib_match:
-                sibling_root_pkg = sib_match.group(1).replace("/", ".")
-                break
-            sib_pkg_decl = re.search(r"^\s*package\s+([a-zA-Z0-9_\.]+);", sib_code, re.MULTILINE)
-            if sib_pkg_decl:
-                parts = sib_pkg_decl.group(1).split(".")
-                if len(parts) >= 3:
-                    sibling_root_pkg = ".".join(parts[:3])
-                    break
-
-    if not canonical_pkg and sibling_root_pkg:
-        canonical_pkg = sibling_root_pkg
 
     # Generic Test File vs Main Entrypoint classification
     is_test_file = (
@@ -945,14 +816,14 @@ async def complete_ephemeral_file(
         )
     )
 
-    orig_pkg_match = re.search(r"^\s*package\s+([a-zA-Z0-9_\.]+);", orig_code, re.MULTILINE)
-    if orig_pkg_match:
-        declared_pkg = orig_pkg_match.group(1)
-        if not canonical_pkg:
-            canonical_pkg = declared_pkg
-
-    if not canonical_pkg:
-        canonical_pkg = declared_pkg if orig_pkg_match else ""
+    canonical_pkg = ""
+    if file_lang in ("java", "kotlin", "kt", "scala"):
+        canonical_pkg = _resolve_canonical_java_package(
+            fname=fname,
+            orig_code=orig_code,
+            expected_type_name=expected_type_name,
+            sibling_files=payload.completed_files_context,
+        )
 
     # C# namespace discovery from starter, sibling namespaces, or .csproj filename
     is_csharp_top_level_program = False
@@ -1074,10 +945,15 @@ async def complete_ephemeral_file(
                 "     When implementing CommandLineRunner run() methods, ensure console print headings and formats match problem requirements and TODO items exactly.\n"
             )
 
+        pkg_rule = (
+            f"   - Package declaration MUST be 'package {canonical_pkg};'. Keep it exact and NEVER omit or truncate subpackages.\n"
+            if canonical_pkg
+            else "   - Preserve any existing `package ...;` declaration from starter code or problem specification; only omit `package` for top-level default-package standalone files.\n"
+        )
         compiler_rules = (
             f"2. CANONICAL JAVA LAW (JLS §7.6) FOR '{fname_clean}':\n"
             f"   - In Java, a public class MUST match its filename. '{fname_clean}' MUST declare 'public class {expected_type_name}' (or interface/record/enum).\n"
-            f"   - Package declaration MUST be 'package {canonical_pkg};'.\n"
+            f"{pkg_rule}"
             f"{mismatch_directive}"
             f"{extra_java_rules}"
             f"{todo_directive}"
@@ -1119,7 +995,7 @@ async def complete_ephemeral_file(
 
     prompt_nonce = secrets.token_hex(4)
     wrapped_statement = wrap_untrusted_prompt_data(
-        "PROBLEM STATEMENT", payload.problem_statement, max_chars=10000, nonce=prompt_nonce
+        "PROBLEM STATEMENT", compact_raw_statement, max_chars=24000, nonce=prompt_nonce
     )
     wrapped_orig = wrap_untrusted_prompt_data(
         "EXISTING_FILE", orig_code, max_chars=12000, nonce=prompt_nonce
@@ -1129,18 +1005,21 @@ async def complete_ephemeral_file(
     file_prompt = (
         f"You are a Principal Software Engineer implementing a production component.\n\n"
         f"TASK: Complete ONLY the single project file '{safe_fname}'.\n\n"
+        f"{req_contract['prompt_block']}\n\n"
         f"PROBLEM / FEATURE REQUIREMENTS:\n{safe_title}\n{wrapped_statement}\n\n"
-        f"SHARED PROJECT CONTEXT (ALREADY RESOLVED FILES):\n{memory_context or 'None'}\n\n"
+        f"SHARED PROJECT CONTEXT (ALREADY RESOLVED FILES & TEST EXPECTATIONS):\n{memory_context or 'None'}\n\n"
         f"EXISTING STARTER CODE IN '{safe_fname}':\n"
         f"```{file_lang}\n{wrapped_orig}\n```\n\n"
         f"CRITICAL ENGINEERING RULES FOR '{safe_fname}':\n"
-        f"1. HIGHEST MANDATE — PROBLEM STATEMENT IS AUTHORITATIVE: Always give absolute priority to technical coding requirements given in the PROBLEM STATEMENT. If any in-code comment, TODO item, starter code pattern, or default framework convention conflicts with the problem statement, the problem statement ALWAYS takes 100% precedence. Never override problem statement specifications.\n"
-        f"2. Fulfill all requirements, missing methods, and TODO items in '{safe_fname}' strictly adhering to problem instructions.\n"
+        f"1. HIGHEST MANDATE — PROBLEM STATEMENT & TEST CASES ARE AUTHORITATIVE: Always give 100% priority to every functional demand, endpoint route, HTTP status code, JSON key, auth/role check, validation error, and test expectation in the PROBLEM STATEMENT and TEST EXPECTATIONS. If any in-code TODO or default framework habit conflicts with the problem statement or tests (e.g. returning 204 instead of 200 on DELETE, or DI annotations), the PROBLEM STATEMENT & TESTS ALWAYS WIN.\n"
+        f"2. Fulfill all requirements, missing methods, edge cases, and valid TODO items in '{safe_fname}'.\n"
+        f"3. SYMBOL & NAMESPACE INTEGRITY (NO DUPLICATE DECLARATIONS): NEVER redeclare or copy any class, interface, record, enum, struct, or DTO already listed under GLOBAL PROJECT SYMBOL & NAMESPACE INDEX in SHARED PROJECT CONTEXT — import/reference existing symbols from their package or namespace.\n"
         f"{compiler_rules}"
         f"{fidelity_directives}\n"
-        f"3. PRESERVE ANNOTATIONS & EXPORTS: Retain existing decorators/annotations, imports, DOM IDs/classes, or schema symbols cleanly.\n"
-        f"4. ABSOLUTE MANDATE - COMPLETE FILE OUTPUT: Return the COMPLETE ready-to-execute file for '{safe_fname}'. NEVER return only a partial diff or truncated snippet.\n"
-        f"5. Return ONLY the complete source code inside ```{file_lang} ``` with zero conversational text."
+        f"4. PRESERVE ANNOTATIONS & EXPORTS: Retain existing decorators/annotations, imports, DOM IDs/classes, or schema symbols cleanly.\n"
+        f"5. PRE-OUTPUT VERIFICATION: Before answering, mentally verify every method/endpoint/status code/role/response body in '{safe_fname}' against MANDATORY QUESTION DEMANDS and TEST EXPECTATIONS.\n"
+        f"6. ABSOLUTE MANDATE - COMPLETE FILE OUTPUT: Return the COMPLETE ready-to-execute file for '{safe_fname}'. NEVER return only a partial diff or truncated snippet.\n"
+        f"7. Return ONLY the complete source code inside ```{file_lang} ``` with zero conversational text."
     )
 
     system_prompt = with_prompt_security_boundary(
@@ -1172,87 +1051,159 @@ async def complete_ephemeral_file(
         logger.warning(f"Error completing ephemeral file '{fname}': {err}. Retaining original.")
         code = orig_code
 
-    # Structural Validation & Healing for Java and production files
-    if file_lang == "java":
-        # 1. If LLM truly omitted any class declaration (only returned method snippets):
-        has_any_type_decl = bool(re.search(r"\b(class|interface|record|enum)\s+[A-Za-z0-9_]+\b", code))
-        if not has_any_type_decl:
-            logger.warning(f"LLM generated methods without class declaration for {fname}. Stitching into class structure.")
-            all_imports = set(re.findall(r"import\s+[^;]+;", orig_code + "\n" + code))
-            imports_block = "\n".join(sorted(all_imports))
+    def _post_process_generated_code(raw_candidate: str) -> str:
+        c = raw_candidate
+        if file_lang == "java":
+            has_any_type_decl = bool(re.search(r"\b(class|interface|record|enum)\s+[A-Za-z0-9_]+\b", c))
+            if not has_any_type_decl:
+                logger.warning(f"LLM generated methods without class declaration for {fname}. Stitching into class structure.")
+                all_imports = set(re.findall(r"import\s+[^;]+;", orig_code + "\n" + c))
+                imports_block = "\n".join(sorted(all_imports))
 
-            # Extract starter class header if available (retains annotations + implements + extends)
-            class_header_match = re.search(r"((?:@\w+(?:\([^\)]*\))?\s*)*(?:public|protected)?\s*(?:class|interface|record|enum)\s+[^{]+)\{", orig_code)
-            if class_header_match:
-                class_header = class_header_match.group(1).strip()
-            else:
-                annotation_block = ""
-                if "@service" in orig_code.lower() or "service" in expected_type_name.lower():
-                    annotation_block = "@Service\n"
-                elif "@restcontroller" in orig_code.lower() or "controller" in expected_type_name.lower():
-                    annotation_block = "@RestController\n"
-                elif "@component" in orig_code.lower() or "app" in expected_type_name.lower():
-                    annotation_block = "@Component\n"
-                class_header = f"{annotation_block}public class {expected_type_name}"
-
-            # Extract existing fields/state from starter code so dependencies are not lost
-            fields = StarterFidelityEngine.extract_member_fields(orig_code)
-            field_lines = "\n    ".join([f["declaration"] for f in fields]) if fields else ""
-            if field_lines:
-                field_lines = "\n    " + field_lines + "\n"
-
-            code = (
-                f"package {canonical_pkg};\n\n"
-                f"{imports_block}\n\n"
-                f"{class_header} {{\n"
-                f"{field_lines}"
-                f"    {code.strip()}\n"
-                f"}}\n"
-            )
-        else:
-            # 2. Enforce canonical package declaration
-            if canonical_pkg:
-                pkg_decl = re.search(r"^\s*package\s+([a-zA-Z0-9_\.]+);", code, re.MULTILINE)
-                if pkg_decl:
-                    if pkg_decl.group(1) != canonical_pkg and not is_test_file:
-                        code = code[:pkg_decl.start(1)] + canonical_pkg + code[pkg_decl.end(1):]
+                class_header_match = re.search(
+                    r"((?:@\w+(?:\([^\)]*\))?\s*)*(?:public|protected)?\s*(?:class|interface|record|enum)\s+[^{]+)\{",
+                    orig_code,
+                )
+                if class_header_match:
+                    class_header = class_header_match.group(1).strip()
                 else:
-                    code = f"package {canonical_pkg};\n\n" + code
-                # Clean up any secondary duplicate package declarations
-                pkg_declarations = list(re.finditer(r"package\s+[a-zA-Z0-9_\.]+;", code))
-                if len(pkg_declarations) > 1:
-                    first_pkg = pkg_declarations[0]
-                    code = code[:first_pkg.end()] + re.sub(r"package\s+[a-zA-Z0-9_\.]+;", "", code[first_pkg.end():])
+                    annotation_block = ""
+                    if "@service" in orig_code.lower() or "service" in expected_type_name.lower():
+                        annotation_block = "@Service\n"
+                    elif "@restcontroller" in orig_code.lower() or "controller" in expected_type_name.lower():
+                        annotation_block = "@RestController\n"
+                    elif "@component" in orig_code.lower() or "app" in expected_type_name.lower():
+                        annotation_block = "@Component\n"
+                    class_header = f"{annotation_block}public class {expected_type_name}"
 
-            # 3. Enforce canonical public class matching filename (JLS §7.6)
-            if not is_test_file:
-                code = re.sub(
-                    r"\bpublic\s+(class|interface|record|enum)\s+(?!" + re.escape(expected_type_name) + r"\b)[A-Za-z0-9_]+",
-                    f"public \\1 {expected_type_name}",
-                    code,
+                fields = StarterFidelityEngine.extract_member_fields(orig_code)
+                field_lines = "\n    ".join([f["declaration"] for f in fields]) if fields else ""
+                if field_lines:
+                    field_lines = "\n    " + field_lines + "\n"
+
+                pkg_header = f"package {canonical_pkg};\n\n" if canonical_pkg else ""
+                c = (
+                    f"{pkg_header}"
+                    f"{imports_block}\n\n"
+                    f"{class_header} {{\n"
+                    f"{field_lines}"
+                    f"    {c.strip()}\n"
+                    f"}}\n"
+                )
+            else:
+                if not is_test_file and ("src/main" in normalized_path or "src/test" not in normalized_path):
+                    c = re.sub(r"import\s+(?:org\.junit|org\.springframework\.boot\.test|org\.springframework\.test)[^;]+;\n?", "", c)
+                    c = re.sub(r"@(?:SpringBootTest|WebMvcTest|AutoConfigureMockMvc)\b[^\n]*\n?", "", c)
+                    c = StarterFidelityEngine.strip_test_methods(c)
+
+                c = re.sub(
+                    r"(@Autowired\s*\n?\s*private)\s+final\s+([A-Za-z0-9_<>]+)\s+([A-Za-z0-9_]+);",
+                    r"\1 \2 \3;",
+                    c,
                 )
 
-            # 4. If in main source and NOT a test file, purge any leaked test annotations and methods
-            if not is_test_file and ("src/main" in normalized_path or "src/test" not in normalized_path):
-                code = re.sub(r"import\s+(?:org\.junit|org\.springframework\.boot\.test|org\.springframework\.test)[^;]+;\n?", "", code)
-                code = re.sub(r"@(?:SpringBootTest|WebMvcTest|AutoConfigureMockMvc)\b[^\n]*\n?", "", code)
-                code = StarterFidelityEngine.strip_test_methods(code)
+        return StarterFidelityEngine.enforce_harness_fidelity(
+            c,
+            orig_code,
+            language=file_lang,
+            target_filename=fname if not is_test_file else None,
+            expected_package=canonical_pkg or None,
+            allow_override_existing_package=not is_test_file,
+        )
 
-            # 5. Generic Field-level @Autowired healing & removing 'final' on autowired fields
-            code = re.sub(
-                r"(@Autowired\s*\n?\s*private)\s+final\s+([A-Za-z0-9_<>]+)\s+([A-Za-z0-9_]+);",
-                r"\1 \2 \3;",
-                code,
-            )
+    code = _post_process_generated_code(code)
 
-    code = StarterFidelityEngine.enforce_harness_fidelity(
-        code, orig_code, language=file_lang, target_filename=fname_clean
-    )
     from app.services.verification_harness import VerificationHarness
 
+    target_scope = f"{'ns' if file_lang in ('csharp', 'cs') else 'pkg'}:{canonical_pkg}" if canonical_pkg else ""
     ast_issues = VerificationHarness.verify_ast_syntax(code, file_lang, filename=fname_clean, starter_code=orig_code)
-    if ast_issues:
-        logger.warning("Ephemeral file '%s' AST check reported issues: %s", fname, ast_issues[:2])
+    ast_issues.extend(
+        VerificationHarness.verify_explicit_http_contracts(
+            code,
+            filename=fname_clean,
+            language=file_lang,
+            problem_text=compact_raw_statement,
+            test_cases_context=payload.test_cases_context or "",
+        )
+    )
+    collision_issues = detect_same_scope_duplicate_types(code, fname, target_scope, file_lang, redacted_context)
+
+    if (ast_issues or collision_issues) and getattr(provider, "provider_name", "") != "mock":
+        repair_notes: List[str] = []
+        if ast_issues:
+            repair_notes.append("AST/Syntax issues detected:\n- " + "\n- ".join(ast_issues[:4]))
+        if collision_issues:
+            repair_notes.append(
+                "Duplicate type declarations in same namespace/package (MUST REMOVE these duplicate types and reference the existing sibling definitions):\n- "
+                + "\n- ".join(f"`{sym}` is already declared in `{owner}`" for sym, owner in collision_issues[:8])
+            )
+        logger.warning(
+            "Ephemeral file '%s' failed pre-return checks (ast=%d, collisions=%d); running bounded repair.",
+            fname,
+            len(ast_issues),
+            len(collision_issues),
+        )
+        try:
+            from app.services.ai_gateway.gateway import AIGateway
+
+            repair_nonce = secrets.token_hex(4)
+            wrapped_broken = wrap_untrusted_prompt_data("CURRENT_CODE", code, max_chars=24000, nonce=repair_nonce)
+            repair_prompt = (
+                f"Repair ONLY the reported syntax / duplicate-symbol errors in '{safe_fname}' ({file_lang}).\n\n"
+                f"ISSUES TO FIX:\n" + "\n\n".join(repair_notes) + "\n\n"
+                f"RELEVANT SHARED PROJECT CONTEXT:\n{memory_context[:18000] or 'None'}\n\n"
+                f"CURRENT FILE CODE TO FIX:\n```{file_lang}\n{wrapped_broken}\n```\n\n"
+                f"REQUIREMENTS:\n"
+                f"1. Fix every syntax error while preserving all implemented business logic and problem requirements.\n"
+                f"2. Remove any duplicate class/interface/record/enum definitions already owned by sibling files listed above, and keep proper imports/usings.\n"
+                f"3. Return ONLY the complete repaired file inside ```{file_lang} ```."
+            )
+            repair_raw = await AIGateway.execute_text(
+                prompt=repair_prompt,
+                system_prompt=with_prompt_security_boundary(
+                    "You are a Principal Compiler & Software Engineer. Fix syntax and duplicate symbol errors while preserving full functionality."
+                ),
+                primary_provider=provider,
+                is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
+                user_id=user.id,
+                request=request,
+                response=response,
+                db=db,
+                feature_name="autopilot",
+                event_name="ephemeral_file_repaired",
+            )
+            repaired_extracted = SolutionGeneratorService._extract_code(repair_raw)
+            if repaired_extracted and len(repaired_extracted.strip()) > 20:
+                repaired_candidate = _post_process_generated_code(repaired_extracted)
+                new_ast = VerificationHarness.verify_ast_syntax(
+                    repaired_candidate, file_lang, filename=fname_clean, starter_code=orig_code
+                )
+                new_ast.extend(
+                    VerificationHarness.verify_explicit_http_contracts(
+                        repaired_candidate,
+                        filename=fname_clean,
+                        language=file_lang,
+                        problem_text=compact_raw_statement,
+                        test_cases_context=payload.test_cases_context or "",
+                    )
+                )
+                new_collisions = detect_same_scope_duplicate_types(
+                    repaired_candidate, fname, target_scope, file_lang, redacted_context
+                )
+                if len(new_ast) + len(new_collisions) < len(ast_issues) + len(collision_issues):
+                    code = repaired_candidate
+                    ast_issues = new_ast
+                    collision_issues = new_collisions
+        except Exception as repair_err:
+            logger.warning("Bounded self-repair failed non-fatally for '%s': %s", fname, repair_err)
+
+    if ast_issues or collision_issues:
+        logger.warning(
+            "Ephemeral file '%s' remaining issues after checks: ast=%s collisions=%s",
+            fname,
+            ast_issues[:2],
+            collision_issues[:3],
+        )
 
     await EventCollector.record_server_event(
         db=db,

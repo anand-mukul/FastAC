@@ -6,6 +6,7 @@ Pydantic V2 models for project import, file tree, planning, patches, and diagnos
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field
+from app.schemas.problem import ExampleCase
 
 
 class ProjectFileResponse(BaseModel):
@@ -112,6 +113,10 @@ class EphemeralBlueprintRequest(BaseModel):
     selected_language: Optional[str] = "java"
     platform: Optional[str] = "codechef"
     constraints: Optional[str] = ""
+    input_format: Optional[str] = None
+    output_format: Optional[str] = None
+    examples: List[ExampleCase] = Field(default_factory=list)
+    test_cases_context: Optional[str] = None
 
 
 class EphemeralPlanStep(BaseModel):
@@ -140,6 +145,11 @@ class EphemeralCompleteFileRequest(BaseModel):
     completed_files_context: Optional[Dict[str, str]] = None
     selected_language: Optional[str] = None
     project_id: Optional[str] = None
+    constraints: Optional[str] = None
+    input_format: Optional[str] = None
+    output_format: Optional[str] = None
+    examples: List[ExampleCase] = Field(default_factory=list)
+    test_cases_context: Optional[str] = None
 
 
 class EphemeralCompleteFileResponse(BaseModel):

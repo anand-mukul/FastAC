@@ -79,6 +79,7 @@ export interface EditorResponse<T = unknown> {
 export interface EditorAdapter {
   detect(): boolean;
   getValue(): string;
+  getFullValue?(): Promise<string>;
   insertText(code: string, mode?: InsertionMode, targetFilename?: string): InsertionResult | Promise<InsertionResult>;
   focus(): void;
   getSelection(): { start: unknown; end: unknown; text?: string } | null;

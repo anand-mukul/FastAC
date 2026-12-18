@@ -21,6 +21,7 @@ export interface ProblemContext {
   outputFormat?: string;
   constraints?: string;
   sampleCases?: ExampleCaseDTO[];
+  testCasesContext?: string;
   extractionSuccess?: boolean;
 }
 

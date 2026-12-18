@@ -202,6 +202,11 @@ class ProblemRequest(BaseModel):
         max_length=100,
         description="Academic course or lab identifier (e.g., 'cu-pblj-sem5-2026')",
     )
+    test_cases_context: Optional[str] = Field(
+        default=None,
+        max_length=15000,
+        description="Optional visible test suite / grading test expectations captured from the platform",
+    )
 
     @field_validator("title", "problem_statement")
     @classmethod

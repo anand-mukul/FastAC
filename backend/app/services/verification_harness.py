@@ -345,19 +345,38 @@ class VerificationHarness:
 
         ts_lang = cls.resolve_ts_language(language, filename=filename)
 
-        # 1. Java compilation unit contract check
-        if ts_lang == "java" and filename:
-            base = filename.replace("\\", "/").split("/")[-1].strip()
-            m = re.match(r"^([A-Za-z_$][A-Za-z0-9_$]*)\.java$", base)
-            if m:
-                expected_stem = m.group(1)
-                types = StarterFidelityEngine.extract_top_level_types(code, language="java")
-                bad_pub = [t["name"] for t in types if t["is_public"] and t["name"] != expected_stem]
-                if bad_pub:
+        # 1. Java compilation unit + package contract check
+        if ts_lang == "java":
+            if filename:
+                base = filename.replace("\\", "/").split("/")[-1].strip()
+                m = re.match(r"^([A-Za-z_$][A-Za-z0-9_$]*)\.java$", base)
+                if m:
+                    expected_stem = m.group(1)
+                    types = StarterFidelityEngine.extract_top_level_types(code, language="java")
+                    bad_pub = [t["name"] for t in types if t["is_public"] and t["name"] != expected_stem]
+                    if bad_pub:
+                        issues.append(
+                            f"Java file '{base}' declares `public class {bad_pub[0]}` which violates JLS §7.6 "
+                            f"(must be named `{expected_stem}` or non-public)."
+                        )
+
+            expected_pkg = (
+                StarterFidelityEngine.infer_java_package_from_path(filename)
+                or StarterFidelityEngine.extract_java_package(starter_code or "")
+            )
+            if expected_pkg:
+                actual_pkg = StarterFidelityEngine.extract_java_package(code)
+                if not actual_pkg:
                     issues.append(
-                        f"Java file '{base}' declares `public class {bad_pub[0]}` which violates JLS §7.6 "
-                        f"(must be named `{expected_stem}` or non-public)."
+                        f"Java file '{filename or 'target'}' omitted required `package {expected_pkg};` declaration."
                     )
+                elif actual_pkg != expected_pkg:
+                    is_test = bool(filename and filename.lower().endswith(("test.java", "tests.java", "testcase.java")))
+                    if not is_test:
+                        issues.append(
+                            f"Java file '{filename or 'target'}' declared `package {actual_pkg};`, "
+                            f"expected `package {expected_pkg};`."
+                        )
 
         # 2. Tree-sitter parse check (with offline structural fallback if grammar is unavailable)
         if ts_lang:
@@ -396,6 +415,52 @@ class VerificationHarness:
                     issues.extend(f"{prefix}{msg}" for msg in delim_issues)
 
         return issues
+
+    @classmethod
+    def verify_explicit_http_contracts(
+        cls,
+        code: str,
+        filename: str = "",
+        language: str = "java",
+        problem_text: str = "",
+        test_cases_context: str = "",
+    ) -> List[str]:
+        """
+        Deterministically detects unambiguous REST HTTP status contradictions
+        between explicit question/test expectations (e.g. `Expected HTTP 200` on DELETE)
+        and generated controller code (e.g. returning `204 No Content`).
+        """
+        if not code or not (problem_text or test_cases_context):
+            return []
+
+        lang = (language or "").lower().strip()
+        if lang not in ("java", "csharp", "cs", "typescript", "javascript", "python"):
+            return []
+
+        contract = ConstraintAnalyzer.extract_requirement_contract(
+            statement=problem_text,
+            test_cases_context=test_cases_context,
+            archetype="BACKEND_OOP",
+            language=lang,
+        )
+        del_statuses = set(contract.get("explicit_delete_statuses") or [])
+        if "200" not in del_statuses or "204" in del_statuses:
+            return []
+
+        # Inspect DELETE endpoint handlers safely across Spring Boot / ASP.NET / Express / FastAPI
+        delete_handler_re = re.compile(
+            r"(?:@DeleteMapping|@RequestMapping\([^\)]*RequestMethod\.DELETE|\[HttpDelete|app\.delete\s*\(|router\.delete\s*\(|@app\.delete|@router\.delete)"
+            r"[\s\S]{0,900}?"
+            r"(?:ResponseEntity\s*\.\s*noContent\s*\(|HttpStatus\s*\.\s*NO_CONTENT|\bNoContent\s*\(|\bstatus\s*\(\s*204\s*\)|status_code\s*=\s*204)",
+            re.IGNORECASE,
+        )
+        if delete_handler_re.search(code):
+            return [
+                f"HTTP contract mismatch in '{filename or 'controller'}': problem/tests explicitly expect HTTP 200 OK on DELETE, "
+                "but the DELETE handler returns 204 No Content. Change the DELETE response to HTTP 200 OK "
+                "(e.g., ResponseEntity.ok(...) in Spring Boot, Ok(...) in ASP.NET Core, or status(200) in Node/Python)."
+            ]
+        return []
 
     # =========================================================================
     # Universal Markdown / Box-Drawing Table Parser + SQLite Sandbox Oracle
@@ -916,7 +981,31 @@ class VerificationHarness:
                     )
                 )
 
-        # 3. Verify SQL against extracted schemas & Expected Output when problem is SQL
+        # 3. Verify explicit HTTP status contracts when API/REST endpoints are present
+        http_context = f"{problem.problem_statement or ''}\n{problem.output_format or ''}"
+        tests_ctx = getattr(problem, "test_cases_context", None) or ""
+        issues.extend(
+            cls.verify_explicit_http_contracts(
+                solution.code,
+                filename=problem.target_filename or "",
+                language=problem.selected_language,
+                problem_text=http_context,
+                test_cases_context=tests_ctx,
+            )
+        )
+        if solution.workspace_files:
+            for wf in solution.workspace_files:
+                issues.extend(
+                    cls.verify_explicit_http_contracts(
+                        wf.code,
+                        filename=wf.filename,
+                        language=problem.selected_language,
+                        problem_text=http_context,
+                        test_cases_context=tests_ctx,
+                    )
+                )
+
+        # 4. Verify SQL against extracted schemas & Expected Output when problem is SQL
         lang_norm = (problem.selected_language or "").lower().strip()
         if lang_norm in ConstraintAnalyzer.SQL_LANGUAGES or (
             problem.target_filename and problem.target_filename.lower().endswith(".sql")
