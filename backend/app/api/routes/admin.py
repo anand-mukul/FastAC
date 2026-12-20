@@ -509,9 +509,7 @@ async def delete_admin_coupon(
     return {"success": success, "message": "Coupon deleted successfully."}
 
 
-# ------------------------------------------------------------------------------
 # DYNAMIC AI PROVIDER GOVERNANCE & SWITCHING
-# ------------------------------------------------------------------------------
 
 @router.get("/ai-provider", response_model=AdminAIProviderStatusResponse)
 async def get_admin_ai_provider_status(
@@ -659,9 +657,7 @@ async def test_admin_ai_provider(
         }
 
 
-# ------------------------------------------------------------------------------
 # INDIVIDUAL CUSTOMER MANAGEMENT & DETAIL VIEW
-# ------------------------------------------------------------------------------
 
 @router.get("/users/{user_id}")
 async def get_admin_user_details(
@@ -934,9 +930,7 @@ async def revoke_user_device(
     return {"status": "success", "message": f"Device '{device_id}' revoked."}
 
 
-# ------------------------------------------------------------------------------
 # SUBSCRIPTIONS & PLANS MANAGEMENT
-# ------------------------------------------------------------------------------
 
 @router.get("/subscriptions", response_model=List[AdminSubscriptionSummaryDTO])
 async def list_admin_subscriptions(
@@ -1010,9 +1004,7 @@ async def admin_cancel_subscription(
     return {"status": "success", "message": f"Subscription '{subscription_id}' cancelled."}
 
 
-# ------------------------------------------------------------------------------
 # PAYMENTS & REFUND RECONCILIATION
-# ------------------------------------------------------------------------------
 
 @router.get("/payments", response_model=List[AdminPaymentSummaryDTO])
 async def list_admin_payments(
@@ -1187,9 +1179,7 @@ async def list_admin_refunds(
     )
 
 
-# ------------------------------------------------------------------------------
 # REVENUE & FINANCIAL ANALYTICS
-# ------------------------------------------------------------------------------
 
 @router.get("/analytics/revenue", response_model=AdminRevenueAnalyticsResponse)
 async def get_admin_revenue_analytics(
@@ -1336,9 +1326,7 @@ async def get_admin_revenue_analytics(
     )
 
 
-# ------------------------------------------------------------------------------
 # GRANULAR AI USAGE & COST CONTROL ANALYTICS
-# ------------------------------------------------------------------------------
 
 @router.get("/analytics/ai-detailed", response_model=AdminAIDetailedCostResponse)
 async def get_admin_ai_detailed_cost(
@@ -1363,9 +1351,7 @@ async def get_admin_ai_detailed_cost(
     )
 
 
-# ------------------------------------------------------------------------------
 # BACKGROUND OPERATIONS & SYSTEM JOBS
-# ------------------------------------------------------------------------------
 
 @router.get("/jobs", response_model=List[AdminBackgroundJobDTO])
 async def list_admin_background_jobs(
@@ -1442,9 +1428,7 @@ async def list_admin_background_jobs(
     ]
 
 
-# ------------------------------------------------------------------------------
 # PLATFORM SETTINGS & GOVERNANCE
-# ------------------------------------------------------------------------------
 
 @router.get("/settings", response_model=AdminSettingsDTO)
 async def get_admin_settings(
@@ -1662,9 +1646,7 @@ async def update_admin_extension_config(
     return _build_admin_extension_config_dto(ota_dict, payload.is_enabled, flag.updated_at or flag.created_at)
 
 
-# ------------------------------------------------------------------------------
 # FEATURE FLAGS & DYNAMIC ROLLOUTS
-# ------------------------------------------------------------------------------
 
 @router.get("/features", response_model=List[AdminFeatureFlagDTO])
 async def list_admin_feature_flags(

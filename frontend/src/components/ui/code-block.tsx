@@ -105,15 +105,15 @@ export function CodeBlock({
       )}
     >
       <div className="flex items-center justify-between px-3.5 py-2 border-b border-zinc-800/80 bg-zinc-900/50">
-        <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+        <div className="flex items-center gap-2 text-xs text-zinc-400">
           <span className="text-zinc-300">{filename || `solution.${language}`}</span>
           <span className="text-zinc-600">&middot;</span>
-          <span className="uppercase text-[10px] text-zinc-500">{language}</span>
+          <span className="text-xs text-zinc-500">{language}</span>
         </div>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-100 transition-colors px-1.5 py-0.5 rounded cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 transition-colors px-1.5 py-0.5 rounded cursor-pointer"
           aria-label="Copy snippet"
         >
           {copied ? (
@@ -144,7 +144,7 @@ export function CodeBlock({
                   )}
                 >
                   {showLineNumbers && (
-                    <td className="w-7 pr-3.5 text-right text-[11px] text-zinc-600 select-none align-top tabular-nums">
+                    <td className="w-7 pr-3.5 text-right text-xs text-zinc-600 select-none align-top tabular-nums">
                       {lineNum}
                     </td>
                   )}

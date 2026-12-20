@@ -15,7 +15,6 @@ export interface ProblemContext {
   editorAttached: boolean;
   editorFramework?: string;
   timestamp: number;
-  // Phase 4 Problem Statement Extraction Fields:
   problemStatement?: string;
   inputFormat?: string;
   outputFormat?: string;

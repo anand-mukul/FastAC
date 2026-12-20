@@ -1,5 +1,5 @@
 import React from 'react';
-import { Code2, RefreshCw, Settings, PanelRightOpen } from 'lucide-react';
+import { RefreshCw, Settings, PanelRightOpen } from 'lucide-react';
 
 interface HeaderProps {
   onRefresh: () => void;
@@ -12,7 +12,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   onRefresh,
   onOpenSettings,
-  planName = 'Free',
+  planName,
   isLoading,
   isSidePanel = false,
 }) => {
@@ -27,38 +27,34 @@ export const Header: React.FC<HeaderProps> = ({
     }
   };
 
-  const formattedPlan = planName.replace(/PLAN_|_PASS/g, '').toLowerCase();
+  const formattedPlan = (planName || "").replace(/PLAN_|_PASS/g, '').toLowerCase();
   const displayPlan = formattedPlan.charAt(0).toUpperCase() + formattedPlan.slice(1);
 
   return (
     <header className="shrink-0 px-3 py-2 border-b fa-glass-bar flex items-center justify-between gap-2 z-20">
-      {/* Brand Squircle + Plan Capsule */}
-      <div className="flex items-center gap-2 min-w-0">
-        <div
-          style={{
-            background: 'linear-gradient(145deg, var(--fa-accent) 0%, var(--fa-accent-hover) 100%)',
-            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 2px 8px rgba(0,0,0,0.25)',
-          }}
-          className="w-6 h-6 rounded-[8px] flex items-center justify-center text-white shrink-0"
-        >
-          <Code2 className="w-3.5 h-3.5" />
-        </div>
-
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-semibold text-slate-100 text-[13px] tracking-tight leading-none">
-            FastAC
-          </span>
-          <button
-            onClick={onOpenSettings}
-            className="text-[10px] font-medium px-1.5 py-0.5 rounded-full border border-slate-800 bg-slate-800/70 text-slate-300 hover:text-slate-100 transition-colors cursor-pointer leading-none shrink-0"
-            title="Manage plan & AI settings"
+      <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex items-center gap-1.5">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 96 96"
+            fill="none"
+            aria-hidden="true"
+            className="w-4 h-4 shrink-0 text-[#70DCCB]"
           >
+            <path
+              fill="currentColor"
+              d="M0 36H17L26 48 50 0H66L34 64H21ZM69 8 96 32 60 64H42L46 56 73 32 62 22Z"
+              transform="translate(0 16)"
+            />
+          </svg>
+          <span className="text-base font-semibold tracking-tight">FastAC</span>
+        </div>
+        {displayPlan && (
+          <button onClick={onOpenSettings} className="truncate text-xs text-slate-300 hover:underline" title="Manage plan">
             {displayPlan}
           </button>
-        </div>
+        )}
       </div>
-
-      {/* Frosted Utility Controls */}
       <div className="flex items-center gap-0.5 shrink-0">
         {!isSidePanel && typeof chrome !== 'undefined' && chrome.sidePanel && (
           <button

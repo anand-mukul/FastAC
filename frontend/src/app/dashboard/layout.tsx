@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { CustomerSidebar } from "@/components/customer/customer-sidebar";
 import { CustomerHeader } from "@/components/customer/customer-header";
@@ -12,21 +12,30 @@ export default function CustomerDashboardLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const { token, isLoading } = useAuth();
+  const path = usePathname();
+  const { user, token, isLoading, verificationRequired } = useAuth();
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
 
   React.useEffect(() => {
-    if (!isLoading && !token) {
-      router.push("/login");
+    if (isLoading) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get("error") === "invalid_token") {
+      router.replace("/verify-email?error=invalid_token");
+    } else if (!token) {
+      router.replace((verificationRequired ? "/verify-email?returnUrl=" : "/login?returnUrl=") + encodeURIComponent(path) +
+        (params.get("verified") === "true" ? "&verified=true" : ""));
+    } else if (params.has("verified")) {
+      params.delete("verified");
+      history.replaceState(history.state, "", path + (params.size ? "?" + params : ""));
     }
-  }, [isLoading, token, router]);
+  }, [isLoading, token, router, path, verificationRequired]);
 
   if (isLoading) {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
           <div className="size-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          <span className="font-mono text-xs text-muted-foreground">Authenticating session...</span>
+          <span className="text-sm text-muted-foreground">Checking your session…</span>
         </div>
       </div>
     );
@@ -37,7 +46,8 @@ export default function CustomerDashboardLayout({
   }
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
+    <div className="workspace flex min-h-screen bg-background text-foreground">
+      <a className="sr-only focus:not-sr-only focus:fixed focus:z-50 focus:bg-card focus:p-3" href="#main">Skip to content</a>
       <CustomerSidebar
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
@@ -47,7 +57,7 @@ export default function CustomerDashboardLayout({
         <CustomerHeader
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
+        <main key={user?.id} id="main" className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
           {children}
         </main>
       </div>

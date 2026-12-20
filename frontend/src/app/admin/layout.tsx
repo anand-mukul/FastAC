@@ -1,7 +1,8 @@
 "use client";
+import { canAccess } from "@/lib/permissions";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AdminSidebar } from "@/components/admin/admin-sidebar";
 import { AdminHeader } from "@/components/admin/admin-header";
 import { AdminCommandMenu } from "@/components/admin/admin-command-menu";
@@ -15,7 +16,8 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const { user, token, isLoading, isAdmin } = useAuth();
+  const { user, token, isLoading, verificationRequired } = useAuth();
+  const path = usePathname();
   const isCollapsed = React.useSyncExternalStore(
     (cb) => {
       window.addEventListener("fastac-sidebar-pref", cb);
@@ -40,9 +42,9 @@ export default function AdminLayout({
 
   React.useEffect(() => {
     if (!isLoading && !token) {
-      router.replace("/login?returnUrl=/admin");
+      router.replace((verificationRequired ? "/verify-email?returnUrl=" : "/login?returnUrl=") + encodeURIComponent(path));
     }
-  }, [isLoading, token, router]);
+  }, [isLoading, token, router, path, verificationRequired]);
 
   // Auth & RBAC Check
   if (isLoading) {
@@ -50,7 +52,7 @@ export default function AdminLayout({
       <div className="flex h-screen w-full items-center justify-center bg-background text-muted-foreground">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="size-6 animate-spin text-primary" />
-          <p className="text-xs font-mono uppercase tracking-widest">Verifying Admin Credentials...</p>
+          <p className="text-sm">Checking access…</p>
         </div>
       </div>
     );
@@ -60,18 +62,17 @@ export default function AdminLayout({
     return null;
   }
 
-  if (!isAdmin) {
+  if (!canAccess(user?.role, path)) {
     return (
-      <div className="flex min-h-screen w-full items-center justify-center bg-background p-4">
-        <div className="max-w-md w-full rounded-2xl border border-destructive/20 bg-card p-6 text-center shadow-lg space-y-4">
+      <div className="workspace flex min-h-screen w-full items-center justify-center bg-background p-4">
+        <div className="max-w-md w-full rounded-lg border bg-card p-6 text-center space-y-4">
           <div className="flex size-12 items-center justify-center rounded-2xl bg-destructive/10 text-destructive mx-auto">
             <ShieldAlert className="size-6" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-foreground">Access Restricted</h2>
+            <h2 className="text-lg font-bold text-foreground">Access restricted</h2>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              Your account (<span className="font-mono text-foreground">{user?.email}</span>) does not possess administrative privileges.
-              Administrative controls require server-verified <span className="font-semibold text-foreground">ADMIN</span> role.
+              Your account (<span className="font-mono text-foreground">{user?.email}</span>) does not have access to this page.
             </p>
           </div>
           <div className="pt-2">
@@ -81,7 +82,7 @@ export default function AdminLayout({
               onClick={() => router.push("/dashboard")}
               className="gap-2 text-xs"
             >
-              <ArrowLeft className="size-3.5" /> Return to Customer Portal
+              <ArrowLeft className="size-3.5" /> Return to dashboard
             </Button>
           </div>
         </div>
@@ -90,7 +91,8 @@ export default function AdminLayout({
   }
 
   return (
-    <div className="flex min-h-screen w-full bg-background text-foreground antialiased selection:bg-primary/20 selection:text-primary">
+    <div className="workspace flex min-h-screen w-full bg-background text-foreground antialiased selection:bg-primary/20 selection:text-primary">
+      <a className="sr-only focus:not-sr-only focus:fixed focus:z-50 focus:bg-card focus:p-3" href="#main">Skip to content</a>
       {/* Persistent Left Sidebar */}
       <AdminSidebar
         isCollapsed={isCollapsed}
@@ -106,7 +108,7 @@ export default function AdminLayout({
           onOpenCommand={() => setCommandOpen(true)}
         />
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main key={user?.id} id="main" className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {children}
         </main>
       </div>

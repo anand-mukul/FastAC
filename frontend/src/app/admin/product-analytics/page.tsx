@@ -53,10 +53,9 @@ export default function AdminProductAnalyticsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Product & Extension Telemetry"
-        description="Monitor end-user feature adoption, execution reliability, latency distributions, and runtime errors."
+        title="Product analytics"
+        description="See feature usage, latency and errors over the last 30 days."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Telemetry" }]}
-        badge="30-Day Telemetry"
         actions={
           <Button
             variant="outline"
@@ -66,7 +65,7 @@ export default function AdminProductAnalyticsPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />
@@ -84,31 +83,31 @@ export default function AdminProductAnalyticsPage() {
           title="Average Latency"
           value={loading ? "..." : totalRequests > 0 ? `${avgLatency}ms` : "N/A"}
           changeLabel="End-to-end duration"
-          icon={<Clock className="size-4 text-emerald-500" />}
+          icon={<Clock className="size-4 text-success" />}
           subtitle={`P50: ${p50}ms • P95: ${p95}ms`}
         />
         <AdminStatCard
           title="AI Request Success"
           value={loading ? "..." : totalAiCalls > 0 ? `${successRatePct}%` : "N/A"}
           changeLabel={`${data?.failed_calls ?? 0} failed calls`}
-          icon={<Cpu className="size-4 text-sky-500" />}
+          icon={<Cpu className="size-4 text-primary" />}
           subtitle={`${totalAiCalls} recorded executions`}
         />
         <AdminStatCard
           title="Fallback Recovery"
           value={loading ? "..." : fallbackRecoveryPct}
           changeLabel="Provider cascade"
-          icon={<GitBranch className="size-4 text-purple-500" />}
+          icon={<GitBranch className="size-4 text-primary" />}
           subtitle="Multi-provider retry SLA"
         />
       </div>
 
       {/* Feature Breakdown Table & Failure Categories */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border border-border bg-card p-5 lg:col-span-2 shadow-2xs">
+        <div className="rounded-xl border border-border bg-card p-5 lg:col-span-2">
           <div className="flex items-center justify-between pb-3 border-b border-border">
-            <h3 className="text-sm font-semibold text-foreground">Feature Adoption & Latency</h3>
-            <span className="text-xs font-mono text-muted-foreground">30-Day Rollup</span>
+            <h3 className="text-base font-semibold text-foreground">Feature Adoption & Latency</h3>
+            <span className="text-xs text-muted-foreground">30-Day Rollup</span>
           </div>
 
           <div className="mt-4 overflow-x-auto">
@@ -134,7 +133,7 @@ export default function AdminProductAnalyticsPage() {
                 </tbody>
               </table>
             ) : (
-              <p className="text-xs text-muted-foreground py-8 text-center">
+              <p className="text-sm text-muted-foreground py-8 text-center">
                 No feature adoption telemetry recorded in the last 30 days.
               </p>
             )}
@@ -142,30 +141,30 @@ export default function AdminProductAnalyticsPage() {
         </div>
 
         {/* Runtime Failure Categories */}
-        <div className="rounded-xl border border-border bg-card p-5 shadow-2xs flex flex-col justify-between">
+        <div className="rounded-xl border border-border bg-card p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-sm font-semibold text-foreground">Failure Categories</h3>
-              <ShieldAlert className="size-4 text-amber-500" />
+              <h3 className="text-base font-semibold text-foreground">Failure Categories</h3>
+              <ShieldAlert className="size-4 text-warning" />
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">Exceptions recorded across AI pipelines</p>
+            <p className="mt-1 text-sm text-muted-foreground">Exceptions recorded across AI pipelines</p>
 
             <div className="mt-4 space-y-2.5">
               {Object.keys(failureCategories).length > 0 ? (
                 Object.entries(failureCategories).map(([cat, count]) => (
-                  <div key={cat} className="flex items-center justify-between rounded-lg border border-border/50 bg-muted/20 p-2 text-xs">
+                  <div key={cat} className="flex items-center justify-between rounded-lg border border-border bg-muted/20 p-2 text-xs">
                     <span className="font-mono text-muted-foreground">{cat}</span>
                     <span className="font-mono font-bold text-foreground">{count}</span>
                   </div>
                 ))
               ) : (
-                <p className="text-xs text-muted-foreground py-6 text-center">Zero failures recorded.</p>
+                <p className="text-sm text-muted-foreground py-6 text-center">Zero failures recorded.</p>
               )}
             </div>
           </div>
 
           <div className="mt-4 rounded-lg bg-muted/40 p-3 text-xs border border-border/60">
-            <span className="text-[11px] text-muted-foreground block">
+            <span className="text-sm text-muted-foreground block">
               Telemetry events are privacy-preserving. Prompt source code and customer repositories are never logged.
             </span>
           </div>

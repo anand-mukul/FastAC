@@ -1,305 +1,189 @@
-import React, { useState } from 'react';
-import {
-  Lock,
-  Mail,
-  User,
-  Eye,
-  EyeOff,
-  Code2,
-  ExternalLink,
-  ClipboardPaste,
-} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff, ExternalLink } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { AuthService } from '../services/auth-service';
+import { AuthService, AuthRequestError } from '../services/auth-service';
 
-interface AuthGateProps {
-  onNotify?: (message: string, isError?: boolean) => void;
-}
+const steps = {
+  signin: ['Sign in', 'Sign in'],
+  signup: ['Create your account', 'Create account'],
+  verify: ['Check your email', 'Verify email'],
+  forgot: ['Forgot your password?', 'Send reset email'],
+  reset: ['Set a new password', 'Update password'],
+  handoff: ['Link a web session', 'Link session'],
+} as const;
+type Step = keyof typeof steps;
 
-export const AuthGate: React.FC<AuthGateProps> = ({ onNotify }) => {
+export function AuthGate() {
   const { login, register, loginWithToken } = useAuth();
-
-  const [tab, setTab] = useState<'signin' | 'signup' | 'token'>('signin');
+  const [step, setStep] = useState<Step>('signin');
   const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [sessionTokenInput, setSessionTokenInput] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState('');
+  const [code, setCode] = useState('');
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [retryAt, setRetryAt] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const seconds = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  const verifying = step === 'verify';
+  const resetting = step === 'reset';
+  const signingUp = step === 'signup';
+  const signingIn = step === 'signin';
+  const creatingPassword = resetting || signingUp;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    setLoading(true);
+  useEffect(() => {
+    if (retryAt <= Date.now()) return;
+    const interval = window.setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= retryAt) window.clearInterval(interval);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [retryAt]);
 
+  useEffect(() => { heading.current?.focus(); }, [step]);
+
+  function go(next: Step, message = '') {
+    setStep(next);
+    setNotice(message);
+    setError('');
+    setPassword('');
+    setConfirm('');
+    setVisible(false);
+    setCode('');
+    setRetryAt(0);
+  }
+
+  async function submit(resend = false) {
+    if (busy) return;
+    setBusy(true);
+    setNotice('');
+    setError('');
+    const address = email.trim();
     try {
-      if (tab === 'signin') {
-        await login(email, password);
-        onNotify?.('Signed in successfully', false);
-      } else if (tab === 'signup') {
-        await register(email, password, displayName);
-        onNotify?.('Account created and signed in', false);
-      } else if (tab === 'token') {
-        await handleTokenLogin();
+      if (resend) {
+        await AuthService.resendVerification(address);
+        setNotice('If your account needs verification, look for a new email. Use the latest link.');
+      } else if (signingUp) {
+        if (!name.trim()) throw new Error('Enter your name.');
+        await register(address, password, name.trim());
+        go('verify');
+      } else if (signingIn) {
+        await login(address, password);
+      } else if (verifying) {
+        await AuthService.verifyEmail(code.trim());
+        go('signin', 'Email verified. Sign in to continue.');
+      } else if (step === 'forgot') {
+        await AuthService.forgotPassword(address);
+        go('reset', 'If this account exists, use the link in your email or enter its reset token below.');
+      } else if (resetting) {
+        if (password !== confirm) throw new Error('Passwords must match.');
+        await AuthService.resetPassword(code.trim(), password);
+        go('signin', 'Password updated. Sign in with your new password.');
+      } else {
+        await loginWithToken(code.trim());
       }
-    } catch (err: any) {
-      const msg = err.data?.detail || err.message || 'Authentication failed. Check your credentials.';
-      setLocalError(msg);
-      onNotify?.(msg, true);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleTokenLogin = async () => {
-    const clean = sessionTokenInput.trim();
-    if (!clean) {
-      setLocalError('Paste your session token from the web portal.');
-      return;
-    }
-    setLocalError(null);
-    setLoading(true);
-    try {
-      await loginWithToken(clean);
-      onNotify?.('Linked session successfully', false);
-    } catch (err: any) {
-      const msg = err.data?.detail || err.message || 'Invalid or expired session token.';
-      setLocalError(msg);
-      onNotify?.(msg, true);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handlePasteClipboard = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text && text.trim().length > 10) {
-        setSessionTokenInput(text.trim());
-        onNotify?.('Token pasted from clipboard', false);
+    } catch (err) {
+      if (err instanceof AuthRequestError) {
+        if (err.code === 'EMAIL_NOT_VERIFIED' && signingIn) {
+          go('verify', 'Verify this email before signing in. Request a new message if your link expired.');
+          return;
+        }
+        if (err.code === 'EMAIL_DELIVERY_FAILED' && signingUp) {
+          go('verify', 'Email delivery failed. Try sending the message again.');
+          return;
+        }
+        if (err.retryAfter && resend) {
+          const timestamp = Date.now();
+          setNow(timestamp);
+          setRetryAt(timestamp + err.retryAfter * 1000);
+        }
       }
-    } catch {
-      onNotify?.('Clipboard read blocked — paste manually with Ctrl+V', true);
+      setError(err instanceof Error ? err.message : 'Unable to complete your request. Please retry.');
+    } finally {
+      setBusy(false);
     }
-  };
-
-  const handleOpenWebDashboard = async () => {
-    const webUrl = AuthService.getWebPortalUrl();
-    const token = AuthService.getCachedAccessToken();
-    let dest = `${webUrl}/login`;
-    if (token) {
-      dest = `${webUrl}/dashboard`;
-      try {
-        const code = await AuthService.createHandoffCode();
-        dest = `${webUrl}/dashboard?handoff_code=${encodeURIComponent(code)}`;
-      } catch {}
-    }
-    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
-      chrome.tabs.create({ url: dest });
-    } else {
-      window.open(dest, '_blank');
-    }
-  };
+  }
 
   return (
-    <div className="fa-card p-4 flex flex-col gap-3.5 text-slate-100 animate-fade-in">
-      {/* Apple Squircle Hero */}
-      <div className="flex flex-col items-center text-center gap-2 pt-1">
-        <div
-          style={{
-            background: 'linear-gradient(145deg, var(--fa-accent) 0%, var(--fa-accent-hover) 100%)',
-            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 14px rgba(0,0,0,0.28)',
-          }}
-          className="w-10 h-10 rounded-[12px] flex items-center justify-center text-white"
-        >
-          <Code2 className="w-5 h-5" />
-        </div>
-        <div>
-          <h2 className="text-[14px] font-semibold text-slate-100 tracking-tight">
-            Sign in to FastAC
-          </h2>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Sync your workspace, quotas, and AI models
-          </p>
-        </div>
-      </div>
-
-      {/* Apple Segmented Control */}
-      <div role="tablist" aria-label="Authentication method" className="fa-segment-track flex items-center text-[11px]">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'signin'}
-          onClick={() => {
-            setTab('signin');
-            setLocalError(null);
-          }}
-          className={`fa-segment-pill flex-1 py-1.5 text-center font-medium cursor-pointer ${
-            tab === 'signin'
-              ? 'fa-segment-pill-active font-semibold'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Sign in
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'signup'}
-          onClick={() => {
-            setTab('signup');
-            setLocalError(null);
-          }}
-          className={`fa-segment-pill flex-1 py-1.5 text-center font-medium cursor-pointer ${
-            tab === 'signup'
-              ? 'fa-segment-pill-active font-semibold'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Create
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'token'}
-          onClick={() => {
-            setTab('token');
-            setLocalError(null);
-          }}
-          className={`fa-segment-pill flex-1 py-1.5 text-center font-medium cursor-pointer ${
-            tab === 'token'
-              ? 'fa-segment-pill-active font-semibold'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Web token
-        </button>
-      </div>
-
-      {localError && (
-        <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-[11.5px] leading-snug animate-fade-in">
-          {localError}
-        </div>
+    <main className="auth-panel">
+      <h1 ref={heading} tabIndex={-1}>{steps[step][0]}</h1>
+      {verifying && (
+        <p>Open the verification link sent to <strong>{email}</strong> and confirm your address, or paste the token here.</p>
       )}
-
-      {tab === 'token' ? (
-        <div className="flex flex-col gap-2.5">
-          <p className="text-[11px] text-slate-400 leading-relaxed">
-            Already signed in on the web portal? Paste your session handoff token below to link this browser.
-          </p>
-
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] font-medium text-slate-300">Session token</label>
-              <button
-                type="button"
-                onClick={handlePasteClipboard}
-                className="text-[10.5px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium cursor-pointer"
-              >
-                <ClipboardPaste className="w-3 h-3" />
-                <span>Paste</span>
-              </button>
-            </div>
-            <textarea
-              rows={3}
-              required
-              placeholder="Paste session token..."
-              value={sessionTokenInput}
-              onChange={(e) => setSessionTokenInput(e.target.value)}
-              className="fa-input w-full p-2.5 font-mono text-[11px] resize-none"
-            />
-          </div>
-
-          <button
-            type="button"
-            disabled={loading || !sessionTokenInput.trim()}
-            onClick={handleTokenLogin}
-            className="fa-btn-primary w-full py-2 px-3 disabled:opacity-45 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            {loading ? 'Linking...' : 'Link session'}
-          </button>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
-          {tab === 'signup' && (
+      {step === 'handoff' && <p>Paste a single-use handoff code from your signed-in FastAC portal.</p>}
+      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+      <form aria-busy={busy} onSubmit={event => { event.preventDefault(); void submit(); }}>
+        <fieldset disabled={busy}>
+          {signingUp && (
+            <label>Name
+              <input required autoComplete="name" maxLength={100} value={name} onChange={e => setName(e.target.value)} />
+            </label>
+          )}
+          {(signingIn || signingUp || step === 'forgot') && (
+            <label>Email address
+              <input type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />
+            </label>
+          )}
+          {(verifying || resetting || step === 'handoff') && (
+            <label>{verifying ? 'Verification token' : resetting ? 'Reset token' : 'Handoff code'}
+              <input required spellCheck={false} autoCapitalize="none" autoComplete="one-time-code"
+                value={code} onChange={e => setCode(e.target.value)} />
+            </label>
+          )}
+          {(signingIn || creatingPassword) && (
             <div>
-              <label className="text-[11px] font-medium text-slate-300 block mb-1">Name</label>
-              <div className="relative">
-                <User className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  required
-                  placeholder="Full name"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="fa-input w-full pl-9 pr-3 py-2 text-xs"
-                />
+              <div className="flex items-baseline justify-between">
+                <label htmlFor="password">{resetting ? 'New password' : 'Password'}</label>
+                {signingIn && <button type="button" onClick={() => go('forgot')}>Forgot password?</button>}
               </div>
+              <div className="relative">
+                <input id="password" type={visible ? 'text' : 'password'} required className="pr-12"
+                  autoComplete={signingIn ? 'current-password' : 'new-password'}
+                  aria-describedby={creatingPassword ? 'requirements' : undefined}
+                  minLength={creatingPassword ? 8 : undefined} maxLength={creatingPassword ? 128 : undefined}
+                  value={password} onChange={e => setPassword(e.target.value)} />
+                <button type="button" className="absolute right-0 bottom-0 grid size-11 place-items-center"
+                  aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible(!visible)}>
+                  {visible ? <EyeOff size={17}/> : <Eye size={17}/>}
+                </button>
+              </div>
+              {creatingPassword && <p id="requirements">Use 8–128 characters with uppercase and lowercase letters and a number.</p>}
             </div>
           )}
-
-          <div>
-            <label className="text-[11px] font-medium text-slate-300 block mb-1">Email</label>
-            <div className="relative">
-              <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                placeholder="name@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="fa-input w-full pl-9 pr-3 py-2 text-xs"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-[11px] font-medium text-slate-300 block mb-1">Password</label>
-            <div className="relative">
-              <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="fa-input w-full pl-9 pr-8 py-2 text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="text-slate-400 hover:text-slate-200 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-              >
-                {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          {resetting && (
+            <label>Confirm password
+              <input type="password" autoComplete="new-password" required maxLength={128}
+                value={confirm} onChange={e => setConfirm(e.target.value)} />
+            </label>
+          )}
+          <button type="submit">{busy ? 'Please wait…' : steps[step][1]}</button>
+          {verifying && (
+            <div className="flex flex-wrap justify-between gap-2">
+              <button type="button" disabled={seconds > 0} onClick={() => void submit(true)}>
+                {seconds ? 'Resend in ' + seconds + 's' : 'Resend email'}
               </button>
+              <button type="button" onClick={() => go('signup')}>Change email</button>
             </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="fa-btn-primary w-full mt-1 py-2 px-3 disabled:opacity-45 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            {loading ? 'Please wait...' : tab === 'signin' ? 'Sign in' : 'Create account'}
-          </button>
-        </form>
+          )}
+          {resetting && <button type="button" onClick={() => go('forgot')}>Request another reset email</button>}
+          {signingIn
+            ? <button type="button" onClick={() => go('signup')}>Create account</button>
+            : <button type="button" onClick={() => go('signin')}>{verifying ? 'Already verified? Sign in' : 'Back to sign in'}</button>}
+        </fieldset>
+      </form>
+      {signingIn && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">
+          <button type="button" disabled={busy} onClick={() => go('handoff')}>Use handoff code</button>
+          <a href={AuthService.getWebPortalUrl() + '/login'} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1">
+            Web portal <ExternalLink size={14}/>
+          </a>
+        </div>
       )}
-
-      <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-        <span>Manage via web?</span>
-        <button
-          type="button"
-          onClick={handleOpenWebDashboard}
-          className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium cursor-pointer"
-        >
-          <span>Open web portal</span>
-          <ExternalLink className="w-3 h-3" />
-        </button>
-      </div>
-    </div>
+    </main>
   );
-};
-
-export default AuthGate;
+}

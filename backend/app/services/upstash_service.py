@@ -469,16 +469,27 @@ class UpstashRedisService:
         return None
 
     @classmethod
-    async def sliding_window_incr(cls, key: str, window_seconds: int) -> Optional[int]:
+    async def sliding_window_incr(cls, key: str, window_seconds: int, limit: int) -> Optional[tuple[int, int]]:
         """
-        Atomically records an event timestamp in a Redis sorted-set sliding window
-        and returns the count of events in the trailing `window_seconds`.
+        Return the event count and retry delay from the same Redis batch.
+        Denied events also count, so use the oldest of the latest limit events.
         """
         win = max(1, int(window_seconds))
         now_ms = int(time.time() * 1000)
         cutoff_ms = now_ms - (win * 1000)
         member = f"{now_ms}:{secrets.token_hex(4)}"
         ttl = max(5, win + 5)
+
+        def result(count, scores) -> tuple[int, int]:
+            count = int(count)
+            if count <= limit:
+                return count, 0
+            if not scores:
+                return count, win
+            # REST returns a flat list, redis-py returns (member, score) pairs.
+            score = scores[0][1] if isinstance(scores[0], (list, tuple)) else scores[1]
+            delay_ms = int(float(score)) + win * 1000 - now_ms
+            return count, max(1, (delay_ms + 999) // 1000)
 
         for transport in cls._transport_order():
             if transport == "rest":
@@ -488,15 +499,16 @@ class UpstashRedisService:
                         ["ZADD", key, str(now_ms), member],
                         ["ZCARD", key],
                         ["EXPIRE", key, str(ttl)],
+                        ["ZRANGE", key, str(-limit), str(-limit), "WITHSCORES"],
                     ])
                     if (
                         results
-                        and len(results) >= 3
-                        and all(isinstance(r, dict) and "error" not in r for r in results[:3])
+                        and len(results) >= 5
+                        and all(isinstance(r, dict) and "error" not in r for r in results[:5])
                         and "result" in results[2]
                     ):
                         metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="ok")
-                        return int(results[2]["result"])
+                        return result(results[2]["result"], results[4]["result"])
                 except Exception as e:
                     metrics.inc_counter("fastac_redis_ops_total", transport="rest", status="error")
                     logger.debug("Upstash REST sliding_window_incr failed (%s): %s", key, format_exception_detail(e))
@@ -509,9 +521,10 @@ class UpstashRedisService:
                             pipe.zadd(key, {member: now_ms})
                             pipe.zcard(key)
                             pipe.expire(key, ttl)
+                            pipe.zrange(key, -limit, -limit, withscores=True)
                             res = await pipe.execute()
                         metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")
-                        return int(res[2])
+                        return result(res[2], res[4])
                     except Exception as e:
                         metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="error")
                         logger.debug("Async Redis sliding_window_incr failed (%s): %s", key, format_exception_detail(e))
@@ -525,8 +538,9 @@ class UpstashRedisService:
                                 pipe.zadd(key, {member: now_ms})
                                 pipe.zcard(key)
                                 pipe.expire(key, ttl)
+                                pipe.zrange(key, -limit, -limit, withscores=True)
                                 res = pipe.execute()
-                                return int(res[2])
+                                return result(res[2], res[4])
 
                             val = await asyncio.to_thread(_tcp_sw)
                             metrics.inc_counter("fastac_redis_ops_total", transport="tcp", status="ok")

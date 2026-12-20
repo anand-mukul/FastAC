@@ -45,9 +45,6 @@ export class FastACApiClient {
 
   private static defaultTimeoutMs = 65000;
 
-  /**
-   * Sets custom backend URL dynamically (useful for test mocks or settings)
-   */
   public static setBaseUrl(url: string): void {
     this.baseUrl = url.replace(/\/$/, '');
     AuthService.setBaseUrl(this.baseUrl);
@@ -189,6 +186,9 @@ export class FastACApiClient {
               // Non-JSON error payload
             }
 
+            if (token && token === AuthService.getCachedAccessToken() && errorData?.error_code === 'EMAIL_NOT_VERIFIED') {
+              await AuthService.clearTokens();
+            }
             const detail = errorData?.detail || `HTTP ${response.status}: ${response.statusText}`;
             const errorCode = errorCategory || errorData?.error_code || `HTTP_${response.status}`;
 
@@ -351,9 +351,6 @@ export class FastACApiClient {
     return this.request<AIStatusResponseDTO>(`/api/ai/status${query}`, { method: 'GET' }, 0, providerOverride, undefined, undefined, 8000);
   }
 
-  /**
-   * POST /api/problem/analyze
-   */
   public static async analyzeProblem(
     problem: ProblemRequestDTO,
     providerOverride?: string
@@ -371,9 +368,6 @@ export class FastACApiClient {
     );
   }
 
-  /**
-   * POST /api/problem/explain
-   */
   public static async explainProblem(
     problem: ProblemRequestDTO,
     providerOverride?: string
@@ -391,9 +385,6 @@ export class FastACApiClient {
     );
   }
 
-  /**
-   * POST /api/solution/generate
-   */
   public static async generateSolution(
     problem: ProblemRequestDTO,
     providerOverride?: string,
@@ -413,9 +404,6 @@ export class FastACApiClient {
     );
   }
 
-  /**
-   * POST /api/solution/optimize
-   */
   public static async optimizeSolution(
     request: OptimizationRequestDTO,
     providerOverride?: string,
@@ -435,9 +423,6 @@ export class FastACApiClient {
     );
   }
 
-  /**
-   * POST /api/solution/fix
-   */
   public static async diagnoseAndFixSolution(
     request: SolutionFixRequestDTO,
     providerOverride?: string
@@ -455,15 +440,11 @@ export class FastACApiClient {
     );
   }
 
-  /**
-   * GET /api/ready
-   */
   public static async getBackendReadiness(): Promise<{ status: string; environment: string; provider?: string }> {
     return this.request<{ status: string; environment: string; provider?: string }>('/api/ready', { method: 'GET' }, 1);
   }
 }
 
-// Modular Service Exports:
 export const ProblemService = {
   analyze: (problem: ProblemRequestDTO, provider?: string) =>
     FastACApiClient.analyzeProblem(problem, provider),

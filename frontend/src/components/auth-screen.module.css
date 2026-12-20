@@ -1,0 +1,189 @@
+.shell {
+  min-height: 100svh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 14px;
+}
+.shell header,
+.shell footer {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 22px clamp(20px, 5vw, 72px);
+}
+.shell header {
+  justify-content: space-between;
+}
+.shell footer {
+  justify-content: center;
+  font-size: 13px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  letter-spacing: -0.035em;
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--foreground);
+}
+.shell a:not(.brand, .primary),
+.panel button:not(.primary, .secondary),
+.panel summary {
+  color: var(--primary);
+  font-weight: 550;
+}
+.shell footer a:not(.brand, .primary),
+.shell header a:not(.brand) {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.shell a:hover:not(.brand, .primary),
+.panel button:hover:not(.primary, .secondary),
+.panel summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.shell main {
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  min-width: 0;
+  padding: 24px 16px;
+}
+.panel {
+  display: grid;
+  gap: 21px;
+  width: min(100%, 460px);
+  min-width: 0;
+  padding: clamp(22px, 4vw, 38px);
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.panel h1 {
+  font-weight: 630;
+  font-size: clamp(26px, 4vw, 30px);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  outline: none;
+}
+.panel p {
+  color: var(--muted-foreground);
+  line-height: 1.55;
+}
+.panel h1 + p,
+.panel .hint {
+  margin-top: 8px;
+}
+.panel .hint {
+  font-size: 13px;
+}
+.panel form {
+  display: grid;
+  gap: 19px;
+  min-width: 0;
+}
+.panel label {
+  font-weight: 550;
+  display: block;
+  margin-bottom: 7px;
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.row a {
+  font-size: 13px;
+}
+.panel input {
+  color: var(--foreground);
+  font-size: 16px;
+  width: 100%;
+  height: 46px;
+  border: 1px solid var(--input);
+  border-radius: 7px;
+  background: var(--card);
+  padding-left: 12px;
+}
+.panel input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.panel details {
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+}
+.panel details form {
+  margin-top: 16px;
+}
+.panel button,
+.panel summary {
+  cursor: pointer;
+}
+.panel > a:not(.primary),
+.panel > button:not(.primary) {
+  text-align: center;
+}
+.primary,
+.secondary {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  border-radius: 7px;
+  min-height: 46px;
+}
+.primary {
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
+.secondary {
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--input);
+}
+.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 90%, var(--foreground));
+}
+.secondary:hover:not(:disabled) {
+  background: var(--muted);
+}
+.panel button:disabled {
+  color: var(--muted-foreground);
+  background: var(--muted);
+  cursor: default;
+}
+.panel [role] {
+  border-left: 3px solid var(--primary);
+  padding: 4px 12px;
+  color: var(--foreground);
+}
+.panel [role="alert"] {
+  color: var(--destructive);
+  border-color: var(--destructive);
+}
+@media (max-width: 480px) {
+  .shell {
+    background: var(--card);
+  }
+  .shell main {
+    padding: 24px;
+    align-items: start;
+  }
+  .panel {
+    padding: 0;
+    border: 0;
+  }
+  .shell header {
+    border-bottom: 1px solid var(--border);
+    padding: 16px 24px;
+  }
+}

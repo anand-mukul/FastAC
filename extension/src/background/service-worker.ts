@@ -1,12 +1,12 @@
 /**
  * FastAC — Hardened Service Worker (background/service-worker.ts)
  * 
- * Secure message broker handling Chromium side panel triggers, zero-trust BYOK
- * key injection, single-flight token rotation with CryptoVault encryption,
- * and origin-validated API forwarding with 65-second timeouts.
+ * Message broker handling side panel triggers, BYOK key injection,
+ * single-flight token rotation with CryptoVault encryption, and API forwarding.
  */
 
-import { StorageService } from '../services/storage';
+import { AuthService } from '../services/auth-service';
+import { StorageService, getDefaultApiBaseUrl, getDefaultWebPortalUrl } from '../services/storage';
 import { CryptoVault, EncryptedPayload } from '../services/crypto-vault';
 
 const activeRequests = new Map<string, AbortController>();
@@ -165,6 +165,7 @@ async function clearStoredAuthState(): Promise<void> {
     'fastac_subscription_v1',
     'fastac_multifile_session_v1',
   ]);
+  await StorageService.resetAiModePreference({ clearVault: true });
 }
 
 async function refreshAuthTokensSingleFlight(baseUrl: string): Promise<{
@@ -206,7 +207,10 @@ async function refreshAuthTokensSingleFlight(baseUrl: string): Promise<{
       }
 
       const newTokens = await refreshRes.json();
-      if (!newTokens?.access_token) return null;
+      if (!newTokens?.access_token || newTokens.user?.email_verified !== true) {
+        await clearStoredAuthState();
+        return null;
+      }
 
       const nextRefresh = newTokens.refresh_token || refreshToken;
       await persistRefreshTokenSecurely(nextRefresh);
@@ -236,6 +240,55 @@ async function refreshAuthTokensSingleFlight(baseUrl: string): Promise<{
   return activeSwRefreshPromise;
 }
 
+// Serialize web sign-in and logout so a slow exchange cannot restore a signed-out account.
+let portalSync = Promise.resolve();
+function synchronizePortal(type: string, code?: string) {
+  const task = portalSync.then(async () => {
+    const base = getDefaultApiBaseUrl();
+    AuthService.forgetCachedTokens();
+    if (type === 'EXCHANGE_PORTAL_HANDOFF') {
+      if (typeof code !== 'string' || !/^fa_ho_[a-zA-Z0-9_-]{20,128}$/.test(code)) return { success: false };
+      await AuthService.loginWithToken(code);
+      return { success: true };
+    }
+    const store = await chrome.storage.local.get('fastac_auth_tokens_v1');
+    let token = store.fastac_auth_tokens_v1?.access_token;
+    if (type === 'CLEAR_AUTH_TOKENS') {
+      await clearStoredAuthState();
+      if (token) {
+        await fetch(base + '/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'X-Device-ID': await getOrCreateSwDeviceId() },
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => {});
+      }
+      return { success: true };
+    }
+    if (!token) return { success: false };
+    const device = await getOrCreateSwDeviceId();
+    const create = () => fetch(base + '/api/auth/handoff/create', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'X-Device-ID': device },
+      signal: AbortSignal.timeout(10000),
+    });
+    let result = await create();
+    if (result.status === 401) {
+      const refreshed = await refreshAuthTokensSingleFlight(base);
+      if (!refreshed) return { success: false };
+      token = refreshed.access_token;
+      result = await create();
+    }
+    const body = await result.json();
+    if (!result.ok) {
+      if (body?.error_code === 'EMAIL_NOT_VERIFIED') await clearStoredAuthState();
+      return { success: false };
+    }
+    return { success: true, handoff_code: body.handoff_code };
+  });
+  portalSync = task.then(() => {}, () => {});
+  return task;
+}
+
 let pendingCwsReload = false;
 
 function maybeApplyPendingExtensionUpdate(): void {
@@ -255,14 +308,12 @@ chrome.runtime.onInstalled.addListener((details) => {
       .catch(() => {});
   }
 
-  // Enable sidepanel behavior where supported (Chrome 116+)
   if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch((err) => {
       console.warn('[FastAC] SidePanel behavior config:', err);
     });
   }
 
-  // Enforce zero-trust storage access level: only trusted extension contexts can read session storage
   if (chrome.storage && chrome.storage.session && (chrome.storage.session as any).setAccessLevel) {
     (chrome.storage.session as any).setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch((err: any) => {
       console.warn('[FastAC Security] Could not set session storage access level:', err);
@@ -270,7 +321,6 @@ chrome.runtime.onInstalled.addListener((details) => {
   }
 });
 
-// Forward-compatible Chrome Web Store / enterprise policy silent update handler
 if (chrome.runtime?.onUpdateAvailable) {
   chrome.runtime.onUpdateAvailable.addListener((details) => {
     console.info('[FastAC] Update downloaded by Chrome:', details.version);
@@ -279,49 +329,26 @@ if (chrome.runtime?.onUpdateAvailable) {
   });
 }
 
-// Centralized Secure Message Dispatcher
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // 1. Sender Authentication: Must originate strictly from this extension
   if (sender.id !== chrome.runtime.id) {
     console.warn('[FastAC Security] Rejected message from unauthorized sender:', sender.id);
     sendResponse({ success: false, error: 'Unauthorized sender' });
     return false;
   }
 
-  // 2. Validate message object structure
   if (!message || typeof message !== 'object' || typeof message.type !== 'string') {
     sendResponse({ success: false, error: 'Malformed message' });
     return false;
   }
 
-  // Handle: Secure token storage / refresh / logout synchronization
-  if (message.type === 'STORE_AUTH_TOKENS') {
-    (async () => {
-      const t = message.tokens || {};
-      if (!t.access_token) {
-        sendResponse({ success: false, error: 'Missing access token' });
-        return;
-      }
-      if (t.refresh_token) {
-        await persistRefreshTokenSecurely(t.refresh_token);
-      }
-      const updates: Record<string, any> = {
-        fastac_auth_tokens_v1: {
-          access_token: t.access_token,
-          saved_at: Date.now(),
-        },
-      };
-      if (t.user) updates.fastac_user_v1 = t.user;
-      await chrome.storage.local.set(updates);
-      sendResponse({ success: true });
-    })().catch((e) => sendResponse({ success: false, error: e?.message || 'Storage error' }));
-    return true;
-  }
-
-  if (message.type === 'CLEAR_AUTH_TOKENS') {
-    clearStoredAuthState()
-      .then(() => sendResponse({ success: true }))
-      .catch((e) => sendResponse({ success: false, error: e?.message || 'Clear error' }));
+  if (['EXCHANGE_PORTAL_HANDOFF', 'CREATE_PORTAL_HANDOFF', 'CLEAR_AUTH_TOKENS'].includes(message.type)) {
+    if (sender.frameId !== 0 || sender.origin !== new URL(getDefaultWebPortalUrl()).origin) {
+      sendResponse({ success: false });
+      return false;
+    }
+    synchronizePortal(message.type, message.handoff_code)
+      .then(sendResponse)
+      .catch(() => sendResponse({ success: false }));
     return true;
   }
 
@@ -335,7 +362,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // Handle: Abort active API requests for caller tab
   if (message.type === 'ABORT_ACTIVE_REQUEST') {
     const tabPrefix = `${sender.tab?.id ?? 'panel'}:`;
     for (const [reqKey, ctrl] of activeRequests.entries()) {
@@ -348,7 +374,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
-  // Handle: Open Chromium Side Panel
   if (message.type === 'OPEN_SIDEPANEL') {
     const tabId = sender.tab?.id;
     if (tabId && chrome.sidePanel && chrome.sidePanel.open) {
@@ -477,6 +502,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         clearTimeout(timeoutTimer);
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
+          if (errData.error_code === 'EMAIL_NOT_VERIFIED' || errData.detail?.code === 'EMAIL_NOT_VERIFIED') {
+            await clearStoredAuthState();
+          }
           const detail =
             typeof errData.detail === 'string'
               ? errData.detail

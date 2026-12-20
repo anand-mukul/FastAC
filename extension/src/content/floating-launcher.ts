@@ -119,7 +119,7 @@ export class FloatingLauncher {
   }
 
   /**
-   * World-class designer floating toast notification injected into the host page.
+   * Floating toast injected into the host page.
    * Features hairline glassmorphic border, ambient glow, backdrop-blur, SVG iconography,
    * and smooth enter/exit animations.
    */
@@ -1158,7 +1158,7 @@ export class FloatingLauncher {
       const isManaged = settings.aiMode === 'managed';
       const activeProvider = isManaged ? undefined : (settings.activeProvider || undefined);
       const activeModel = isManaged ? undefined : (settings.selectedModel || undefined);
-      // Zero-Trust: Content script on CodeChef never touches raw API keys.
+      // Content script never handles raw API keys.
       // Background service worker securely attaches keys from session vault.
       const apiKey = undefined;
       const baseUrl = StorageService.sanitizeBackendUrl(settings.backendUrl);

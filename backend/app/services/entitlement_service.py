@@ -13,7 +13,7 @@ from sqlalchemy import select, and_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, require_verified_account
 from app.db.base import generate_uuid, utc_now, ensure_utc
 from app.db.session import get_db
 from app.models.user import User
@@ -132,6 +132,11 @@ async def resolve_user_and_session(
             detail="Account is suspended, disabled, or not found.",
         )
 
+    # Legacy unverified sessions can only sign out. Apply the same policy
+    # to cached profiles and to all roles, including administrators.
+    if not request or request.url.path not in {"/api/auth/logout", "/api/auth/logout-all"}:
+        require_verified_account(user.email_verified)
+
     if not from_cache:
         sess_query = select(UserSession).where(
             and_(UserSession.id == session_id, UserSession.user_id == user.id)
@@ -139,7 +144,8 @@ async def resolve_user_and_session(
         sess_res = await db.execute(sess_query)
         session = sess_res.scalars().first()
 
-    if not session or (session.session_status or "").upper() != SessionStatus.ACTIVE.value:
+    if (not session or (session.session_status or "").upper() != SessionStatus.ACTIVE.value
+            or ensure_utc(session.expires_at) <= utc_now()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session has been revoked or expired. Please re-authenticate.",
@@ -232,7 +238,7 @@ def require_feature_entitlement(feature_name: str):
         user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ) -> User:
-        # Executive bypass for platform administrators & privileged staff
+        # Admins and privileged staff bypass plan limits
         user_role = (user.role or "").upper()
         if user_role in PRIVILEGED_ROLES:
             return user
@@ -363,18 +369,7 @@ async def require_verified_email(
     user: User = Depends(get_current_user),
 ) -> User:
     """Strictly enforces that the user has verified their email address before accessing AI services."""
-    user_role = (user.role or "").upper()
-    if user_role in PRIVILEGED_ROLES:
-        return user
-
-    if not user.email_verified:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "detail": "Email verification required. Please click the confirmation link sent to your inbox before accessing FastAC services.",
-                "code": "EMAIL_NOT_VERIFIED",
-            },
-        )
+    require_verified_account(user.email_verified)
     return user
 
 

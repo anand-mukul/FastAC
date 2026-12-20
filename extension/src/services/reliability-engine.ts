@@ -96,9 +96,7 @@ export class ReliabilityEngine {
     this.listeners.forEach((l) => l(copy));
   }
 
-  // ============================================================================
   // 1. COOLDOWN MANAGER
-  // ============================================================================
 
   /**
    * Checks if an action is currently in cooldown.
@@ -145,9 +143,7 @@ export class ReliabilityEngine {
     this.cooldownIntervals.set(action, interval);
   }
 
-  // ============================================================================
   // 2. ADAPTIVE BACKOFF WITH BOUNDED JITTER
-  // ============================================================================
 
   /**
    * Determines whether an HTTP status code or error represents a retryable transient failure.
@@ -189,9 +185,7 @@ export class ReliabilityEngine {
     return Math.floor(exponential * jitterFactor);
   }
 
-  // ============================================================================
   // 3. REQUEST SCHEDULER (CONCURRENCY, DEDUPLICATION, IDEMPOTENCY)
-  // ============================================================================
 
   /**
    * Executes an asynchronous task through the Request Scheduler:
@@ -339,9 +333,7 @@ export class ReliabilityEngine {
     this.notifyListeners();
   }
 
-  // ============================================================================
   // 4. LONG-RUNNING WORKFLOW RECOVERY (MV3 RESILIENCE)
-  // ============================================================================
 
   /**
    * Persists the active workflow state to storage so it survives MV3 service worker

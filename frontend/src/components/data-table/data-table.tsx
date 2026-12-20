@@ -1,4 +1,5 @@
 "use client";
+import { csvCell } from "@/lib/reporting";
 
 import * as React from "react";
 import {
@@ -58,7 +59,7 @@ export function DataTable<TData, TValue>({
   const [columnVisibility, setColumnVisibility] =
     React.useState<VisibilityState>({});
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
-    []
+    [],
   );
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = React.useState("");
@@ -90,37 +91,40 @@ export function DataTable<TData, TValue>({
 
   const exportToCSV = () => {
     if (!data || data.length === 0) return;
-    const visibleColumns = table
-      .getVisibleFlatColumns()
-      .filter((col) => col.id && col.id !== "select" && col.id !== "actions");
-    const headers = visibleColumns.map((col) => `"${col.id}"`).join(",");
-
-    const rows = table.getFilteredRowModel().rows.map((row) => {
-      return visibleColumns
-        .map((col) => {
-          const val = row.getValue(col.id);
-          if (val === null || val === undefined) return '""';
-          if (typeof val === "object") return `"${JSON.stringify(val).replace(/"/g, '""')}"`;
-          return `"${String(val).replace(/"/g, '""')}"`;
-        })
-        .join(",");
-    });
-
-    const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const visible = table
+      .getVisibleLeafColumns()
+      .filter(
+        (col) => col.accessorFn && col.id !== "actions" && col.id !== "select",
+      );
+    const rows = table.getSortedRowModel().rows;
+    const lines = [visible.map((col) => csvCell(col.id)).join(",")];
+    for (const row of rows) {
+      lines.push(visible.map((col) => csvCell(row.getValue(col.id))).join(","));
+    }
+    const url = URL.createObjectURL(
+      new Blob(["\uFEFF", lines.join("\r\n")], {
+        type: "text/csv;charset=utf-8",
+      }),
+    );
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `${exportFilename || "fastac-export"}-${new Date().toISOString().slice(0, 10)}.csv`);
+    link.href = url;
+    link.download =
+      (exportFilename || "fastac-export").replace(/\.csv$/i, "") +
+      "-" +
+      new Date().toISOString().slice(0, 10) +
+      ".csv";
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   if (isLoading) {
     return <DataTableSkeleton columnCount={columns.length} />;
   }
 
-  const isFiltered = table.getState().columnFilters.length > 0 || !!globalFilter;
+  const isFiltered =
+    table.getState().columnFilters.length > 0 || !!globalFilter;
 
   return (
     <div className="space-y-3">
@@ -131,8 +135,11 @@ export function DataTable<TData, TValue>({
             <div className="relative w-full sm:w-64">
               <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
               <Input
+                aria-label={searchPlaceholder}
                 placeholder={searchPlaceholder}
-                value={(table.getColumn(searchKey)?.getFilterValue() as string) ?? ""}
+                value={
+                  (table.getColumn(searchKey)?.getFilterValue() as string) ?? ""
+                }
                 onChange={(event) =>
                   table.getColumn(searchKey)?.setFilterValue(event.target.value)
                 }
@@ -143,6 +150,7 @@ export function DataTable<TData, TValue>({
             <div className="relative w-full sm:w-64">
               <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
               <Input
+                aria-label={searchPlaceholder}
                 placeholder={searchPlaceholder}
                 value={globalFilter ?? ""}
                 onChange={(event) => setGlobalFilter(event.target.value)}
@@ -168,79 +176,98 @@ export function DataTable<TData, TValue>({
           )}
         </div>
 
-        <div className="flex items-center gap-2 self-end sm:self-auto">
-          {exportFilename && (
+        <div className="flex items-center gap-2 self-end sm:self-auto empty:hidden">
+          {exportFilename && table.getFilteredRowModel().rows.length > 0 && (
             <Button
               variant="outline"
               size="sm"
               onClick={exportToCSV}
+              disabled={!table.getFilteredRowModel().rows.length}
+              aria-label="Export all filtered rows as CSV"
               className="h-8 text-xs gap-1.5"
             >
               <Download className="size-3.5" />
-              <span className="hidden sm:inline">Export</span>
+              <span className="hidden sm:inline">
+                Export {table.getFilteredRowModel().rows.length} rows
+              </span>
             </Button>
           )}
-          <DataTableViewOptions table={table} />
+          {table.getFilteredRowModel().rows.length > 0 && (
+            <DataTableViewOptions table={table} />
+          )}
         </div>
       </div>
 
       {/* Table Surface */}
       <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
-        <Table>
-          <TableHeader className="bg-muted/40">
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => {
-                  return (
-                    <TableHead key={header.id} colSpan={header.colSpan} className="text-xs h-9">
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
+        {table.getRowModel().rows.length ? (
+          <>
+            <Table>
+              <TableHeader className="bg-muted/40">
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <TableRow key={headerGroup.id}>
+                    {headerGroup.headers.map((header) => {
+                      return (
+                        <TableHead
+                          aria-sort={
+                            header.column.getIsSorted() === "asc"
+                              ? "ascending"
+                              : header.column.getIsSorted() === "desc"
+                                ? "descending"
+                                : undefined
+                          }
+                          key={header.id}
+                          colSpan={header.colSpan}
+                          className="text-xs h-9"
+                        >
+                          {header.isPlaceholder
+                            ? null
+                            : flexRender(
+                                header.column.columnDef.header,
+                                header.getContext(),
+                              )}
+                        </TableHead>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {table.getRowModel().rows.map((row) => (
+                  <TableRow
+                    key={row.id}
+                    data-state={row.getIsSelected() && "selected"}
+                    className={cn(
+                      "text-sm tabular-nums transition-colors hover:bg-muted/40",
+                      onRowClick && "cursor-pointer",
+                    )}
+                    onClick={() => onRowClick && onRowClick(row.original)}
+                  >
+                    {row.getVisibleCells().map((cell) => (
+                      <TableCell key={cell.id} className="py-2.5">
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext(),
                         )}
-                    </TableHead>
-                  );
-                })}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows?.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  data-state={row.getIsSelected() && "selected"}
-                  className={cn(
-                    "text-xs transition-colors hover:bg-muted/40",
-                    onRowClick && "cursor-pointer"
-                  )}
-                  onClick={() => onRowClick && onRowClick(row.original)}
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} className="py-2.5">
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext()
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className="h-32 text-center"
-                >
-                  <DataTableEmptyState />
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
 
-        <DataTablePagination table={table} />
+            <DataTablePagination table={table} />
+          </>
+        ) : (
+          <DataTableEmptyState
+            title={isFiltered ? "No matching records" : "No records yet"}
+            description={
+              isFiltered
+                ? "Change your search or clear the filters."
+                : "Records will appear here when available."
+            }
+          />
+        )}
       </div>
     </div>
   );

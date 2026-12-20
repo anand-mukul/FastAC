@@ -2,38 +2,55 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 /**
- * Next.js Edge Proxy & Network Boundary Convention (proxy.ts)
- * Docs: https://nextjs.org/docs/app/api-reference/file-conventions/proxy
- *
- * Runs before requests are completed to handle:
- * 1. Rewriting /portal to /dashboard
- * 2. Reverse proxying /api/:path* to the backend service
- * 3. Enforcing production security headers
- */
-
-/**
  * Next.js Proxy & Security Boundary (proxy.ts)
  * Docs: https://nextjs.org/docs/app/api-reference/file-conventions/proxy
  *
  * Handles:
  * 1. Rewriting legacy /portal paths to /dashboard
- * 2. Enforcing production CSP & security headers on web pages
+ * 2. Enforcing CSP & security headers on web pages (allows 'unsafe-eval' and WS HMR in development only)
  * (Note: /api/:path* forwarding runs in app/api/[...path]/route.ts for full Node timeout & multi-cookie support.)
  */
+function getDirectApiOrigin(): string {
+  if (process.env.NEXT_PUBLIC_USE_DIRECT_API !== "true") return "";
+  const raw = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : "";
+  } catch {
+    return "";
+  }
+}
+
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const isDev = process.env.NODE_ENV === "development";
 
-  // 1. Rewrite legacy /portal to modern /dashboard
-  if (pathname === "/portal" || pathname === "/portal/") {
-    return NextResponse.rewrite(new URL(`/dashboard${search}`, request.url));
+  const response = pathname === "/portal" || pathname === "/portal/"
+    ? NextResponse.rewrite(new URL(`/dashboard${search}`, request.url))
+    : NextResponse.next();
+  const isPrivateOrAuth =
+    /^\/(?:admin|dashboard|api|login|register|forgot-password|reset-password|verify-email)(?:\/|$)/.test(pathname);
+  if (isPrivateOrAuth) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }
-
-  // 2. Security response headers for web workspace pages
-  const response = NextResponse.next();
-  response.headers.set("X-Frame-Options", "SAMEORIGIN");
+  if (["/verify-email", "/reset-password", "/login", "/register", "/forgot-password"].includes(pathname)) {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("X-Content-Type-Options", "nosniff");
-  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  response.headers.set("X-XSS-Protection", "1; mode=block");
+  response.headers.set("Referrer-Policy", "no-referrer");
+  response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  const scriptSrc = [
+    "script-src 'self' 'unsafe-inline'",
+    isDev ? "'unsafe-eval'" : "",
+    "https://checkout.razorpay.com https://*.razorpay.com https://accounts.google.com",
+  ].filter(Boolean).join(" ");
+  const connectSrc = [
+    "connect-src 'self' https://*.razorpay.com https://accounts.google.com",
+    getDirectApiOrigin(),
+    isDev ? "ws: wss:" : "",
+  ].filter(Boolean).join(" ");
   response.headers.set(
     "Content-Security-Policy",
     [
@@ -44,9 +61,9 @@ export function proxy(request: NextRequest) {
       "img-src 'self' data: https:",
       "font-src 'self' data: https:",
       "style-src 'self' 'unsafe-inline' https:",
-      "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://*.razorpay.com https://accounts.google.com",
+      scriptSrc,
       "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com https://accounts.google.com",
-      "connect-src 'self' https: http://127.0.0.1:8000 http://localhost:8000",
+      connectSrc,
     ].join("; "),
   );
 

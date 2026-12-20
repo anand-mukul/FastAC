@@ -1,4 +1,5 @@
 "use client";
+import { useAuth } from "@/lib/auth-context";
 
 import * as React from "react";
 import Link from "next/link";
@@ -25,6 +26,7 @@ import { supportApi, SupportTicketDetailItem } from "@/lib/api";
 import { toast } from "sonner";
 
 export default function AdminSupportPage() {
+  const { isAdmin } = useAuth();
   const [tickets, setTickets] = React.useState<SupportTicketDetailItem[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -57,11 +59,12 @@ export default function AdminSupportPage() {
   const handleViewTicket = async (ticket: SupportTicketDetailItem) => {
     setActiveTicket(ticket);
     setReplyText("");
-    setIsInternalNote(false);
+    setIsInternalNote(!isAdmin);
+    if (!isAdmin) return;
     try {
       setLoadingThread(true);
       const full = await supportApi.getTicket(ticket.id);
-      setActiveTicket(full);
+      setActiveTicket(current => current?.id === full.id ? full : current);
     } catch (err) {
       console.error("Failed to fetch full ticket thread:", err);
       toast.error("Failed to load full message thread");
@@ -75,7 +78,7 @@ export default function AdminSupportPage() {
     if (!activeTicket || replyText.trim().length < 2) return;
     try {
       setSendingReply(true);
-      if (isInternalNote) {
+      if (!isAdmin || isInternalNote) {
         await supportApi.postInternalNote(activeTicket.id, replyText.trim());
         toast.success("Internal staff note saved.");
       } else {
@@ -83,8 +86,10 @@ export default function AdminSupportPage() {
         toast.success("Public reply sent to customer.");
       }
       setReplyText("");
-      const updated = await supportApi.getTicket(activeTicket.id);
-      setActiveTicket(updated);
+      if (isAdmin) {
+        const updated = await supportApi.getTicket(activeTicket.id);
+        setActiveTicket(current => current?.id === updated.id ? updated : current);
+      }
       await fetchTickets();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to post message";
@@ -120,8 +125,8 @@ export default function AdminSupportPage() {
         const t = row.original;
         return (
           <div className="flex flex-col">
-            <span className="font-semibold text-xs text-foreground">{t.subject}</span>
-            <span className="font-mono text-[11px] text-muted-foreground">ID: {t.id.slice(0, 8)}...</span>
+            <span className="font-semibold text-sm text-foreground">{t.subject}</span>
+            <span className="font-mono text-sm text-muted-foreground">ID: {t.id.slice(0, 8)}...</span>
           </div>
         );
       },
@@ -134,7 +139,7 @@ export default function AdminSupportPage() {
         return (
           <Link
             href={`/admin/users/${t.user_id}`}
-            className="text-xs font-mono text-muted-foreground hover:underline hover:text-primary transition-colors"
+            className="text-xs text-muted-foreground hover:underline hover:text-primary transition-colors"
           >
             {t.user_id.slice(0, 8)}...
           </Link>
@@ -145,7 +150,7 @@ export default function AdminSupportPage() {
       accessorKey: "category",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Category" />,
       cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono text-[10px] uppercase">
+        <Badge variant="outline" className="font-mono text-xs">
           {row.getValue("category")}
         </Badge>
       ),
@@ -156,10 +161,10 @@ export default function AdminSupportPage() {
       cell: ({ row }) => {
         const priority = (row.getValue("priority") as string).toLowerCase();
         let color = "text-muted-foreground";
-        if (priority === "urgent" || priority === "high") color = "text-rose-500 font-bold";
-        else if (priority === "medium") color = "text-amber-500 font-semibold";
+        if (priority === "urgent" || priority === "high") color = "text-destructive font-bold";
+        else if (priority === "medium") color = "text-warning font-semibold";
 
-        return <span className={`font-mono text-xs uppercase ${color}`}>{priority}</span>;
+        return <span className={`font-mono text-xs  ${color}`}>{priority}</span>;
       },
     },
     {
@@ -168,11 +173,11 @@ export default function AdminSupportPage() {
       cell: ({ row }) => {
         const status = (row.getValue("status") as string).toLowerCase();
         let color = "bg-primary/10 text-primary border-primary/20";
-        if (status === "resolved") color = "bg-emerald-500/10 text-emerald-500 border-emerald-500/20";
+        if (status === "resolved") color = "bg-emerald-500/10 text-success border-emerald-500/20";
         else if (status === "closed") color = "bg-muted text-muted-foreground border-border";
 
         return (
-          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-mono uppercase font-semibold ${color}`}>
+          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-mono  font-semibold ${color}`}>
             {status}
           </span>
         );
@@ -183,7 +188,7 @@ export default function AdminSupportPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Submitted" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="font-mono text-xs text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
       },
     },
     {
@@ -195,7 +200,7 @@ export default function AdminSupportPage() {
             variant="ghost"
             size="sm"
             onClick={() => handleViewTicket(t)}
-            className="h-7 gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="h-7 gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <Eye className="size-3.5" />
             <span>View</span>
@@ -208,10 +213,9 @@ export default function AdminSupportPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Support & Customer Inquiries"
-        description="Inspect, prioritize, and resolve developer issues, billing requests, and bug reports."
-        breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Support" }]}
-        badge={`${tickets.length} Tickets`}
+        title="Support tickets"
+        description={isAdmin ? "Manage tickets, reply to customers and add private notes." : "Review ticket status and add internal notes."}
+        breadcrumbs={isAdmin ? [{ label: "Overview", href: "/admin" }, { label: "Support" }] : [{ label: "Support" }]}
         actions={
           <Button
             variant="outline"
@@ -221,7 +225,7 @@ export default function AdminSupportPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />
@@ -237,7 +241,7 @@ export default function AdminSupportPage() {
 
       {/* Ticket Details & Resolution Modal */}
       <Dialog open={activeTicket !== null} onOpenChange={(open) => !open && setActiveTicket(null)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <LifeBuoy className="size-4 text-primary" />
@@ -250,8 +254,10 @@ export default function AdminSupportPage() {
           </DialogHeader>
 
           <div className="space-y-4 py-3 text-xs">
-            <div className="max-h-56 overflow-y-auto space-y-2 rounded-lg bg-muted/30 p-3 border border-border/50">
-              {loadingThread ? (
+            <div className="max-h-56 overflow-y-auto space-y-2 rounded-lg bg-muted/30 p-3 border border-border">
+              {!isAdmin ? (
+                <p className="text-muted-foreground">You can change the status and add private notes. Only administrators can view the conversation and send customer replies.</p>
+              ) : loadingThread ? (
                 <p className="text-muted-foreground text-center py-4 animate-pulse">Loading ticket conversation...</p>
               ) : activeTicket?.messages && activeTicket.messages.length > 0 ? (
                 activeTicket.messages.map((m) => (
@@ -263,12 +269,12 @@ export default function AdminSupportPage() {
                         : "bg-background border-border/60"
                     }`}
                   >
-                    <div className="flex justify-between items-center text-[10px] text-muted-foreground font-mono">
-                      <span className="font-semibold text-foreground uppercase flex items-center gap-1.5">
+                    <div className="flex justify-between items-center text-sm text-muted-foreground font-mono">
+                      <span className="font-semibold text-foreground flex items-center gap-1.5">
                         {m.sender_role}
                         {m.is_internal_note && (
-                          <Badge variant="outline" className="text-[9px] px-1 py-0 border-amber-500/40 text-amber-500">
-                            INTERNAL NOTE
+                          <Badge variant="outline" className="text-xs px-1 py-0 border-amber-500/40 text-warning">
+                            Internal note
                           </Badge>
                         )}
                       </span>
@@ -284,10 +290,10 @@ export default function AdminSupportPage() {
 
             <form onSubmit={handleSendAdminMessage} className="space-y-2 pt-1 border-t border-border">
               <div className="flex items-center justify-between">
-                <label className="font-semibold text-foreground">
+                <label htmlFor="ticket-message" className="font-semibold text-foreground">
                   {isInternalNote ? "Staff Internal Note (Hidden from customer)" : "Public Support Reply"}
                 </label>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                {isAdmin && <label className="inline-flex items-center gap-1.5 text-sm text-muted-foreground cursor-pointer">
                   <input
                     type="checkbox"
                     checked={isInternalNote}
@@ -295,16 +301,16 @@ export default function AdminSupportPage() {
                     className="rounded border-border"
                   />
                   <span>Internal Note</span>
-                </label>
+                </label>}
               </div>
-              <textarea
+              <textarea id="ticket-message" maxLength={5000}
                 rows={3}
                 placeholder={isInternalNote ? "Add private investigation note..." : "Write a reply visible to the customer..."}
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
                 required
                 minLength={2}
-                className="w-full rounded-lg border border-border bg-background p-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden"
+                className="w-full rounded-lg border border-border bg-background p-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden"
               />
               <div className="flex justify-end">
                 <Button type="submit" size="sm" disabled={sendingReply || replyText.trim().length < 2} className="h-7 text-xs">
@@ -315,12 +321,12 @@ export default function AdminSupportPage() {
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <span className="text-muted-foreground block text-[11px]">Category</span>
-                <span className="font-mono uppercase font-semibold text-foreground">{activeTicket?.category}</span>
+                <span className="text-muted-foreground block text-xs">Category</span>
+                <span className="font-mono font-semibold text-foreground">{activeTicket?.category}</span>
               </div>
               <div>
-                <span className="text-muted-foreground block text-[11px]">Priority</span>
-                <span className="font-mono uppercase font-semibold text-rose-500">{activeTicket?.priority}</span>
+                <span className="text-muted-foreground block text-xs">Priority</span>
+                <span className="font-mono font-semibold text-destructive">{activeTicket?.priority}</span>
               </div>
             </div>
 
@@ -341,7 +347,7 @@ export default function AdminSupportPage() {
                   variant={activeTicket?.status?.toUpperCase() === "RESOLVED" ? "default" : "outline"}
                   onClick={() => activeTicket && handleUpdateStatus(activeTicket.id, "RESOLVED")}
                   disabled={updatingStatus}
-                  className="text-xs h-7 text-emerald-500 hover:text-emerald-600"
+                  className="text-xs h-7 text-success hover:text-success"
                 >
                   Resolve
                 </Button>

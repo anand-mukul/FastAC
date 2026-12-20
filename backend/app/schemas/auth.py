@@ -148,5 +148,6 @@ class HandoffCreateResponse(BaseModel):
 
 
 class HandoffExchangeRequest(BaseModel):
-    handoff_code: str
+    handoff_code: str = Field(min_length=1, max_length=256)
+    device_id: str = Field(default="web_portal", min_length=1, max_length=64)
 

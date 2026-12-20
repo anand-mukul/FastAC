@@ -6,6 +6,7 @@ Enforces payload limits, rate limiting, and prompt injection neutralization.
 import hashlib
 import hmac
 import ipaddress
+import math
 import time
 import re
 import secrets
@@ -37,6 +38,23 @@ def set_strict_scoped_rate_limits_for_test(enabled: bool) -> None:
     """Enables strict scoped IP rate-limit enforcement during dedicated security tests."""
     global _force_strict_scoped_rate_limits_in_test
     _force_strict_scoped_rate_limits_in_test = enabled
+
+
+class AuthError(HTTPException):
+    """Public error codes are stable across browser and extension clients."""
+
+    def __init__(self, status_code: int, code: str, detail: str):
+        super().__init__(status_code=status_code, detail=detail)
+        self.error_code = code
+
+
+def require_verified_account(email_verified: bool) -> None:
+    if not email_verified:
+        raise AuthError(
+            status.HTTP_403_FORBIDDEN,
+            "EMAIL_NOT_VERIFIED",
+            "Verify your email before signing in. You can request a new verification email.",
+        )
 
 
 def hash_password(password: str) -> str:
@@ -273,7 +291,7 @@ def check_rate_limit(
     if len(_rate_limit_records) > 1000:
         stale_clients = [
             cid for cid, hits in _rate_limit_records.items()
-            if not hits or (isinstance(hits, deque) and hits[-1] < (now - 120.0))
+            if not hits or (isinstance(hits, deque) and hits[-1] < (now - 900.0))
         ]
         for cid in stale_clients:
             _rate_limit_records.pop(cid, None)
@@ -290,7 +308,7 @@ def check_rate_limit(
         logger.warning(f"Rate limit exceeded for client {client_id}")
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            headers={"Retry-After": str(window_seconds)},
+            headers={"Retry-After": str(max(1, math.ceil(hits[0] + window_seconds - now)))},
             detail="Rate limit exceeded. Please wait before making more requests.",
         )
 
@@ -305,16 +323,18 @@ async def _enforce_rate_limit_bucket(
     from app.services.upstash_service import UpstashRedisService
 
     if UpstashRedisService._is_redis_configured():
-        count = await UpstashRedisService.sliding_window_incr(
+        result = await UpstashRedisService.sliding_window_incr(
             f"fa:rl:sw:{bucket_key}",
             window_seconds=window_seconds,
+            limit=limit_per_minute,
         )
-        if count is not None:
+        if result is not None:
+            count, retry_after = result
             if count > limit_per_minute:
                 logger.warning("Distributed rate limit exceeded for %s (%d/%ds)", bucket_key, count, window_seconds)
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    headers={"Retry-After": str(window_seconds)},
+                    headers={"Retry-After": str(retry_after)},
                     detail="Rate limit exceeded. Please wait before making more requests.",
                 )
             return

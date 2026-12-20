@@ -27,7 +27,7 @@ class HandoffService:
     """
 
     @classmethod
-    async def create_handoff_code(cls, user_id: str, ttl_seconds: int = 60) -> Tuple[str, int]:
+    async def create_handoff_code(cls, user_id: str, session_id: str, ttl_seconds: int = 60) -> Tuple[str, int]:
         """
         Generates a single-use cryptographically random handoff code.
         Only the SHA-256 hash is persisted to prevent credential leakage.
@@ -37,6 +37,7 @@ class HandoffService:
         now = time.time()
         entry = {
             "user_id": user_id,
+            "session_id": session_id,
             "created_at": now,
             "expires_at": now + ttl_seconds,
             "consumed": False,
@@ -58,7 +59,7 @@ class HandoffService:
         return raw_code, ttl_seconds
 
     @classmethod
-    async def consume_handoff_code(cls, raw_code: str) -> str:
+    async def consume_handoff_code(cls, raw_code: str) -> Tuple[str, str]:
         """
         Atomically consumes a handoff code, validating expiration and single-use status.
         Uses Redis GETDEL when configured so parallel workers never redeem the same code twice.
@@ -84,7 +85,7 @@ class HandoffService:
                     )
                 await UpstashRedisService.set_json(used_key, {"consumed": True}, ttl_seconds=60)
                 logger.info("Successfully consumed handoff code for user %s", entry["user_id"])
-                return entry["user_id"]
+                return entry["user_id"], entry.get("session_id", "")
 
             already_used = await UpstashRedisService.get_json(used_key)
             if already_used:
@@ -129,5 +130,5 @@ class HandoffService:
             entry["consumed"] = True
 
         logger.info("Successfully consumed handoff code for user %s", entry["user_id"])
-        return entry["user_id"]
+        return entry["user_id"], entry.get("session_id", "")
 

@@ -1,81 +1,77 @@
-# ==============================================================================
-# FastAC — Monorepo Production .gitignore
-# Production-grade gitignore covering Extension, Frontend (Next.js), and FastAPI
-# ==============================================================================
+# Environment & secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.local
+*.pem
+*.key
 
-# ------------------------------------------------------------------------------
-# 1. Dependencies & Package Managers
-# ------------------------------------------------------------------------------
+# Dependencies
 node_modules/
-*/node_modules/
-extension/node_modules/
-frontend/node_modules/
 /.pnp
-.pnp.js
+.pnp.*
 
-# ------------------------------------------------------------------------------
-# 2. Production Build Outputs & Compilations
-# ------------------------------------------------------------------------------
+# Build outputs & packages
 dist/
-extension/dist/
 dist-ssr/
 build/
 out/
 frontend/.next/
-frontend/out/
 *.tsbuildinfo
 *.zip
 !frontend/public/downloads/fastac-extension.zip
 *.crx
 *.xpi
 
-# ------------------------------------------------------------------------------
-# 3. Test Automation Scripts, Temp Profiles & Test Run Artifacts
-# ------------------------------------------------------------------------------
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local databases & Alembic migrations (keep .py migrations tracked)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+fastac.db*
+backend/alembic/versions/*
+!backend/alembic/versions/.gitkeep
+!backend/alembic/versions/*.py
+
+# Testing & temporary files
 .pytest_cache/
 .test-chrome-profile*
 coverage/
 .nyc_output/
 test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
 *_test_results.json
 *.tmp
 *.temp
+*.orig
+*.rej
+*.bak
+*.pid
 tmp/
 temp/
+scratch/
 
-# ------------------------------------------------------------------------------
-# 4. Runtime Logs & Debug Output
-# ------------------------------------------------------------------------------
-logs/
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-
-# ------------------------------------------------------------------------------
-# 5. Environment Variables, Local Overrides & Secrets (CRITICAL)
-# ------------------------------------------------------------------------------
-.env
-.env.*
-!.env.example
-*.local
-backend/.env
-backend/.env.*
-!backend/.env.example
-frontend/.env
-frontend/.env.*
-!frontend/.env.example
-extension/.env
-extension/.env.*
-!extension/.env.example
-!extension/.env.production.example
-*.pem
-*.key
-
-# ------------------------------------------------------------------------------
-# 6. Bundler, Linter & Compiler Caches
-# ------------------------------------------------------------------------------
+# Caches & deployment
 .vite/
 .cache/
 .parcel-cache/
@@ -83,9 +79,37 @@ extension/.env.*
 .stylelintcache
 .vercel/
 
-# ------------------------------------------------------------------------------
-# 7. Editor & IDE Directories
-# ------------------------------------------------------------------------------
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local-only scripts & test suites
+backend/tests/
+backend/app/tests/
+backend/scripts/
+extension/tests/
+extension/scripts/*
+!extension/scripts/build.cjs
+!extension/scripts/generate-icons.cjs
+frontend/tests/
+frontend/auth-integration/
+frontend/playwright.config.ts
+frontend/playwright.auth.config.ts
+
+# Internal docs, plans & local agent directories
+docs/
+*_AUDIT.md
+*_PLAN.md
+*prompt*.txt
+*.scratch
+.agents/
+.claude/
+
+# Editors & OS
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
@@ -97,10 +121,6 @@ extension/.env.*
 *.sw?
 *.sublime-project
 *.sublime-workspace
-
-# ------------------------------------------------------------------------------
-# 8. Operating System Files
-# ------------------------------------------------------------------------------
 .DS_Store
 .DS_Store?
 ._*
@@ -109,65 +129,3 @@ extension/.env.*
 ehthumbs.db
 Thumbs.db
 [Dd]esktop.ini
-
-# ------------------------------------------------------------------------------
-# 9. Python Virtual Environments, Bytecode & Caches
-# ------------------------------------------------------------------------------
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-backend/.venv/
-.venv/
-env/
-venv/
-ENV/
-.pytest_cache/
-.coverage
-htmlcov/
-*.egg-info/
-.mypy_cache/
-.ruff_cache/
-
-# ------------------------------------------------------------------------------
-# 10. SQLite Local Databases & WAL Logs
-# ------------------------------------------------------------------------------
-*.db
-*.db-shm
-*.db-wal
-*.sqlite
-*.sqlite3
-fastac.db*
-backend/fastac.db*
-# Track Alembic migration scripts so deploys (Render/Docker) stay schema-synchronized
-backend/alembic/versions/*
-!backend/alembic/versions/.gitkeep
-!backend/alembic/versions/*.py
-backend/alembic/versions/__pycache__/
-backend/app/tests/*
-# ------------------------------------------------------------------------------
-# 11. Prompts, Scratch Notes & Specs
-# ------------------------------------------------------------------------------
-*_prompt.txt
-*prompt*.txt
-*.scratch
-scratch/
-
-# ------------------------------------------------------------------------------
-# 12. Local Maintenance Scripts & Utilities (Non-production)
-# ------------------------------------------------------------------------------
-backend/scripts/
-
-# ------------------------------------------------------------------------------
-# 13. Internal Phase Documentation, Reports, Specs & Screenshots
-# ------------------------------------------------------------------------------
-docs/
-
-# ------------------------------------------------------------------------------
-# 14. Extension Test Automation & Debug Runner Scripts (Non-production)
-# Retain only production build scripts; exclude dev/debug test runners
-# ------------------------------------------------------------------------------
-extension/scripts/*
-!extension/scripts/build.cjs
-!extension/scripts/generate-icons.cjs

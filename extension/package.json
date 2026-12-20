@@ -1,10 +1,11 @@
 {
   "name": "fastac-extension",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "FastAC — AI Coding Companion & Problem Solver for competitive programming and computer science labs.",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --test tests/auth-sync.test.mjs tests/ai-mode.test.mjs",
     "build": "tsc --noEmit && node scripts/build.cjs",
     "build:prod": "tsc --noEmit && node scripts/build.cjs --prod",
     "package": "npm run build:prod",

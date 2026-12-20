@@ -23,7 +23,15 @@ export const LoadingState: React.FC<{ message?: string }> = ({
 
       {/* Skeleton Main Card */}
       <div className="fa-card p-4 flex flex-col items-center justify-center gap-2.5 min-h-[160px]">
-        <div className="w-8 h-8 rounded-full border-2 border-slate-700 border-t-indigo-400 animate-spin" />
+        <div
+          className="w-8 h-8 rounded-full border-2 animate-spin"
+          style={{
+            borderColor: 'var(--fa-border-strong)',
+            borderTopColor: 'var(--fa-accent-text)',
+          }}
+          role="status"
+          aria-label="Loading"
+        />
         <span className="text-[11.5px] font-medium text-slate-400 text-center max-w-[230px] leading-snug">
           {message}
         </span>

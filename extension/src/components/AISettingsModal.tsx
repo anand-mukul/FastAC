@@ -139,7 +139,11 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
     setTestResult(null);
 
     if (mode === 'managed') {
-      await StorageService.saveSettings({ aiMode: mode });
+      await StorageService.saveSettings({
+        aiMode: mode,
+        aiModeExplicit: true,
+        aiModeOwnerUserId: user?.id,
+      });
       await onRefreshStatus();
       return;
     }
@@ -165,6 +169,8 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
 
     await StorageService.saveSettings({
       aiMode: mode,
+      aiModeExplicit: true,
+      aiModeOwnerUserId: user?.id,
       activeProvider: targetProvider,
       selectedModel: targetModel,
     });
@@ -173,6 +179,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
   };
 
   const handleProviderChange = async (providerId: AIProviderId) => {
+    if (!hasByok) return;
     setSelectedProvider(providerId);
     const existingKey = byokVault[providerId.toLowerCase()] || '';
     setKeyInput(existingKey);
@@ -192,11 +199,15 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
       activeProvider: providerId,
       selectedModel: nextModel,
       aiMode: 'byok',
+      aiModeExplicit: true,
+      aiModeOwnerUserId: user?.id,
     });
     onSelectProvider(providerId);
   };
 
   const handleSelectModel = async (modelId: string, providerId: AIProviderId) => {
+    if (aiMode === 'byok' && !hasByok) return;
+    if (aiMode === 'managed' && isFreeUser) return;
     setSelectedModel(modelId);
     setSelectedProvider(providerId);
 
@@ -204,6 +215,8 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
       selectedModel: modelId,
       activeProvider: providerId,
       aiMode,
+      aiModeExplicit: true,
+      aiModeOwnerUserId: user?.id,
     });
     onSelectProvider(providerId);
   };
@@ -272,15 +285,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
   };
 
   const handleSaveAndClose = async () => {
-    await StorageService.saveSettings({
-      aiMode,
-      activeProvider: selectedProvider,
-      selectedModel,
-      floatingLauncherEnabled,
-    });
-    if (aiMode !== 'managed' && selectedProvider !== activeProvider) {
-      onSelectProvider(selectedProvider);
-    }
+    await StorageService.saveSettings({ floatingLauncherEnabled });
     onClose();
   };
 
@@ -319,7 +324,6 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
         </button>
       </div>
 
-      {/* Apple Segmented Tabs */}
       <div role="tablist" aria-label="Settings sections" className="fa-segment-track flex items-center text-[11px]">
         <button
           role="tab"
@@ -348,7 +352,6 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
         </button>
       </div>
 
-      {/* TAB 1: MODEL SETTINGS */}
       {activeSettingsTab === 'ai' && (
         <div className="flex flex-col gap-2.5">
           <div role="tablist" aria-label="AI execution mode" className="fa-segment-track grid grid-cols-3 gap-1 text-[11px]">
@@ -605,7 +608,6 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
         </div>
       )}
 
-      {/* TAB 2: APPEARANCE & ACCOUNT */}
       {activeSettingsTab === 'account' && (
         <div className="flex flex-col gap-3">
           {/* User Summary */}
@@ -702,7 +704,6 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Apple-Style Toggle Switch */}
           <div className="fa-well p-3 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="font-semibold text-slate-100 text-xs">Floating launcher</div>

@@ -17,7 +17,6 @@ import re
 import sys
 from typing import Any, Dict, Optional, Tuple
 
-# Context variable for request correlation tracking
 request_id_ctx: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("request_id", default=None)
 
 
@@ -31,9 +30,7 @@ def get_request_id() -> Optional[str]:
     return request_id_ctx.get()
 
 
-# ------------------------------------------------------------------------------
-# Sensitive Credential & Password Scrubbing Patterns
-# ------------------------------------------------------------------------------
+# Scrubbing patterns
 _URI_PASSWORD_PATTERN = re.compile(r"(://[^:\s@]+:)([^@\s]+)(@)", re.IGNORECASE)
 
 _PREFIX_SECRET_PATTERNS = [
@@ -126,9 +123,7 @@ def get_sanitized_db_info(url_str: str) -> Tuple[str, str, str]:
         return "database", "masked_host", "masked_db"
 
 
-# ------------------------------------------------------------------------------
-# Log Formatters: Console (Human) & JSON Lines (Cloud/Production)
-# ------------------------------------------------------------------------------
+# Log formatters
 ANSI_RESET = "\033[0m"
 ANSI_COLORS = {
     "DEBUG": "\033[36m",      # Cyan
@@ -153,6 +148,11 @@ class SensitiveFilter(logging.Filter):
     Preserves numeric and boolean types so logging format specifiers (%d, %f) work.
     """
     def filter(self, record: logging.LogRecord) -> bool:
+        # Uvicorn's third access-log argument is the full path plus query.
+        # Legacy verification links must never reach the log with their token.
+        if record.name == "uvicorn.access" and isinstance(record.args, tuple) and len(record.args) == 5:
+            client, method, path, version, code = record.args
+            record.args = (client, method, str(path).partition("?")[0], version, code)
         if isinstance(record.msg, str):
             record.msg = redact_secrets_from_text(record.msg)
         if record.args:
@@ -271,9 +271,7 @@ class StructuredJsonFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
-# ------------------------------------------------------------------------------
-# Subsystem Normalization & Factory
-# ------------------------------------------------------------------------------
+# Subsystem logger factory
 _NORMALIZED_LOGGERS = {
     "app.db.session": "fastac.db",
     "app.db": "fastac.db",
@@ -345,7 +343,6 @@ def setup_logging(log_level: Optional[str] = None, log_format: Optional[str] = N
     else:
         formatter = StandardConsoleFormatter()
 
-    # Clear existing handlers to prevent duplicate outputs
     root_fastac.handlers.clear()
 
     handler = logging.StreamHandler(sys.stdout)
@@ -367,5 +364,4 @@ def setup_logging(log_level: Optional[str] = None, log_format: Optional[str] = N
     return root_fastac
 
 
-# Default root export
 logger = get_logger("fastac")

@@ -29,14 +29,14 @@ export function DataTablePagination<TData>({
   const totalCount = table.getFilteredRowModel().rows.length;
 
   return (
-    <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-2 py-3 text-xs text-muted-foreground border-t border-border">
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-2 py-3 text-sm text-muted-foreground border-t border-border">
       <div className="flex-1 text-center sm:text-left">
         {selectedCount > 0 ? (
           <span>
-            {selectedCount} of {totalCount} row(s) selected.
+            {selectedCount} of {totalCount} selected
           </span>
         ) : (
-          <span>Total {totalCount} record(s)</span>
+          <span>{totalCount} {totalCount === 1 ? "record" : "records"}</span>
         )}
       </div>
       <div className="flex flex-wrap items-center justify-center sm:justify-end gap-6 lg:gap-8">

@@ -24,6 +24,7 @@ export default function AdminSystemHealthPage() {
       const data = await adminApi.getSystemHealth();
       setHealth(data);
     } catch (err) {
+      setHealth(null);
       console.error("Failed to load system health:", err);
     } finally {
       setLoading(false);
@@ -81,15 +82,23 @@ export default function AdminSystemHealthPage() {
       ]
     : [];
 
+  if (!loading && !health) return (
+    <section role="alert" className="space-y-4 rounded-xl border bg-card p-6">
+      <h1 className="text-xl font-semibold">System health unavailable</h1>
+      <p>The last check failed. Service status is unknown.</p>
+      <Button disabled={refreshing} onClick={fetchHealth}>Retry</Button>
+    </section>
+  );
+
   const healthyCount = services.filter((s) => s.healthy).length;
 
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="System Infrastructure & Health"
-        description="Real-time connectivity probes, latency telemetry, and service availability diagnostics."
+        title="System health"
+        description="Check connectivity, latency and service availability."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "System Health" }]}
-        badge={loading ? "Checking..." : health?.status === "healthy" ? "All Systems Operational" : "Attention Needed"}
+        badge={loading ? "Checking..." : health?.status === "healthy" ? "All systems operational" : "Attention needed"}
         actions={
           <Button
             variant="outline"
@@ -99,7 +108,7 @@ export default function AdminSystemHealthPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync Probes</span>
+            <span>Refresh checks</span>
           </Button>
         }
       />
@@ -108,39 +117,39 @@ export default function AdminSystemHealthPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <AdminStatCard
           title="Overall Platform Status"
-          value={loading ? "..." : (health?.status || "unknown").toUpperCase()}
+          value={loading ? "..." : health?.status === "healthy" ? "Healthy" : (health?.status ?? "Unknown")}
           changeLabel={health ? `Last probe ${new Date(health.timestamp).toLocaleTimeString()}` : "Awaiting probe"}
-          icon={<CheckCircle2 className={`size-4 ${health?.status === "healthy" ? "text-emerald-500" : "text-amber-500"}`} />}
+          icon={<CheckCircle2 className={`size-4 ${health?.status === "healthy" ? "text-success" : "text-warning"}`} />}
           subtitle={`${healthyCount} / ${services.length || 0} probes healthy`}
         />
         <AdminStatCard
           title="PostgreSQL Ping"
           value={loading ? "..." : typeof dbPing === "number" ? `${dbPing}ms` : "N/A"}
           changeLabel={dbConnected ? "Pool responsive" : "Probe degraded"}
-          icon={<Database className="size-4 text-sky-500" />}
+          icon={<Database className="size-4 text-primary" />}
           subtitle={dbConnected ? "SQL select(1) passed" : "Database unreachable"}
         />
         <AdminStatCard
           title="Redis Cache"
           value={loading ? "..." : redisHealthy ? (typeof redisPing === "number" ? `${redisPing}ms` : "Online") : "Offline"}
           changeLabel={String(health?.redis?.mode || health?.redis?.backend || "Working memory")}
-          icon={<Zap className="size-4 text-amber-500" />}
+          icon={<Zap className="size-4 text-warning" />}
           subtitle={redisHealthy ? "Task state & rate limits" : "Using local fallback"}
         />
         <AdminStatCard
           title="AI Provider Gateway"
-          value={loading ? "..." : aiAvailable ? aiProviderName.toUpperCase() : "DEGRADED"}
+          value={loading ? "..." : aiAvailable ? aiProviderName : "Degraded"}
           changeLabel={aiModelName}
-          icon={<Cpu className="size-4 text-emerald-500" />}
+          icon={<Cpu className="size-4 text-success" />}
           subtitle={`${health?.active_sessions_count ?? 0} active user sessions`}
         />
       </div>
 
       {/* Services Diagnostics Table */}
-      <div className="rounded-xl border border-border bg-card p-6 shadow-2xs space-y-4">
+      <div className="rounded-xl border border-border bg-card p-6 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-border">
-          <h3 className="text-sm font-semibold text-foreground">Infrastructure Component Probes</h3>
-          <span className="text-xs font-mono text-muted-foreground">
+          <h3 className="text-base font-semibold text-foreground">Infrastructure Component Probes</h3>
+          <span className="text-xs text-muted-foreground">
             {loading ? "Running probes..." : `${healthyCount} / ${services.length} Systems Healthy`}
           </span>
         </div>
@@ -151,8 +160,8 @@ export default function AdminSystemHealthPage() {
               <div className="flex items-center gap-3">
                 <div className={`size-2.5 rounded-full shrink-0 ${svc.healthy ? "bg-emerald-500" : "bg-amber-500"}`} />
                 <div>
-                  <span className="text-xs font-semibold text-foreground block">{svc.name}</span>
-                  <span className="text-[11px] text-muted-foreground font-mono">{svc.details}</span>
+                  <span className="text-base font-semibold text-foreground block">{svc.name}</span>
+                  <span className="text-sm text-muted-foreground font-mono">{svc.details}</span>
                 </div>
               </div>
 
@@ -160,8 +169,8 @@ export default function AdminSystemHealthPage() {
                 <span className="text-muted-foreground">{svc.type}</span>
                 <span className="text-muted-foreground">{svc.latency}</span>
                 <span
-                  className={`inline-flex rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                    svc.healthy ? "bg-emerald-500/10 text-emerald-500" : "bg-amber-500/10 text-amber-500"
+                  className={`inline-flex rounded px-2 py-0.5 text-sm font-semibold  ${
+                    svc.healthy ? "bg-emerald-500/10 text-success" : "bg-amber-500/10 text-warning"
                   }`}
                 >
                   {svc.status}

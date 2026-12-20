@@ -853,7 +853,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       };
 
       try {
-        // Phase 1: Scroll cleanly all the way to Line 1 / top=0
+        // Scroll to top first
         if (win.workbench?.commands?.executeCommand) {
           await win.workbench.commands.executeCommand('revealLine', { lineNumber: 1, at: 'top' }).catch(() => {});
           await waitPaint();
@@ -875,7 +875,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
           await waitPaint();
         }
 
-        // Phase 2: Incremental downward sweep across the entire virtualized buffer
+        // Sweep downward through virtualized buffer
         const stepDelta = Math.max(120, Math.floor(viewportHeight * 0.55));
         let prevMaxTop = -1;
         let prevMaxLine = 0;
@@ -1604,9 +1604,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     return false;
   }
 
-  // ==========================================
   // MULTI-FILE WORKSPACE ORCHESTRATION METHODS
-  // ==========================================
 
   private stripVsCodeAriaDecorations(raw: string): string {
     let cleaned = (raw || '').trim();
@@ -1872,7 +1870,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
     );
     const target = tabIdx >= 0 ? tabs[tabIdx] : null;
 
-    // Layer 1: VS Code Native Workbench Command (1-indexed)
+    // Try workbench command (1-indexed)
     const win = window as any;
     if (win.workbench?.commands?.executeCommand && tabIdx >= 0 && tabIdx < 9) {
       try {
@@ -1887,7 +1885,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       }
     }
 
-    // Layer 2: Synthetic Mouse Interaction with proper button and which codes
+    // Fallback: synthetic click
     if (target) {
       const tabEl = target.element;
       const clickTarget = (tabEl.querySelector('.label-name, .tab-label, .monaco-icon-label') as HTMLElement) || tabEl;
@@ -1943,7 +1941,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       }
     }
 
-    // Layer 3: Breadcrumbs Picker Fallback (for unopened sibling files)
+    // Fallback: breadcrumbs picker
     const openedFromBreadcrumbs = await this.openFileViaBreadcrumbs(fileName);
     if (openedFromBreadcrumbs) {
       await new Promise((r) => setTimeout(r, 200));
@@ -1956,7 +1954,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       }
     }
 
-    // Layer 4: Workspace Explorer Tree Fallback
+    // Fallback: explorer tree
     console.warn(`[FastAC] Direct tab click did not activate ${fileName}, falling back to Explorer tree...`);
     const openedFromTree = await this.openWorkspaceFile(fileName);
     if (openedFromTree) {
@@ -2781,7 +2779,7 @@ export class VsCodeWebAdapter extends BaseEditorAdapter {
       }
     }
 
-    // 2. High-precision DOM Tab Switching Fallback for remaining files
+    // Fallback: DOM tab switch
     const remainingFiles = Object.entries(fileMap).filter(([fn]) => !updatedFiles.includes(fn));
     for (const [fileName, code] of remainingFiles) {
       let opened = await this.openWorkspaceFile(fileName);

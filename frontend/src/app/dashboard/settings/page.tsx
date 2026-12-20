@@ -8,8 +8,6 @@ import {
   Check,
   Copy,
   Loader2,
-  AlertCircle,
-  CheckCircle2,
   ExternalLink,
   Laptop,
   Lock,
@@ -20,19 +18,17 @@ import { authApi, parseErrorMessage } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import Link from "next/link";
 
 export default function CustomerSettingsPage() {
-  const { user, refreshUser, resendVerification } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { theme, setTheme } = useTheme();
 
   const [draftDisplayName, setDraftDisplayName] = React.useState<string | null>(null);
   const displayName = draftDisplayName ?? user?.display_name ?? "";
   const setDisplayName = (val: string) => setDraftDisplayName(val);
   const [savingProfile, setSavingProfile] = React.useState(false);
-  const [resendingEmail, setResendingEmail] = React.useState(false);
   const [copiedId, setCopiedId] = React.useState(false);
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
@@ -54,18 +50,6 @@ export default function CustomerSettingsPage() {
     }
   };
 
-  const handleResendVerification = async () => {
-    try {
-      setResendingEmail(true);
-      await resendVerification();
-      toast.success("Verification link dispatched to your inbox.");
-    } catch (err) {
-      toast.error(parseErrorMessage(err, "Failed to send verification email."));
-    } finally {
-      setResendingEmail(false);
-    }
-  };
-
   const copyUserId = () => {
     if (!user?.id) return;
     navigator.clipboard.writeText(user.id);
@@ -79,10 +63,10 @@ export default function CustomerSettingsPage() {
       {/* Page Header */}
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          Profile &amp; Preferences
+          Profile and preferences
         </h1>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          Manage your developer profile details, appearance themes, and privacy settings.
+        <p className="text-sm text-muted-foreground mt-0.5">
+          Update your display name and choose how FastAC looks.
         </p>
       </div>
 
@@ -91,10 +75,10 @@ export default function CustomerSettingsPage() {
         <div className="lg:col-span-2 space-y-6">
           {/* Profile Details Card */}
           <Card className="border-border bg-card">
-            <CardHeader className="pb-3 border-b border-border/50">
+            <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                <User className="size-4 text-indigo-500" />
-                <span>Developer Profile</span>
+                <User className="size-4 text-primary" />
+                <span>Profile</span>
               </CardTitle>
               <CardDescription className="text-xs">
                 Your public identity across FastAC and extension sessions.
@@ -103,22 +87,24 @@ export default function CustomerSettingsPage() {
             <CardContent className="pt-4 space-y-4">
               <form onSubmit={handleUpdateProfile} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    Display Name
+                  <label htmlFor="display-name" className="text-sm font-medium text-foreground">
+                    Display name
                   </label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Input
+                      id="display-name"
+                      maxLength={100}
                       type="text"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="e.g. Alex Chen"
-                      className="max-w-md h-9 text-xs"
+                      className="min-w-0 flex-1 basis-48 h-10 text-sm"
                     />
                     <Button
                       type="submit"
                       size="sm"
                       disabled={savingProfile || displayName === user?.display_name}
-                      className="h-9 px-4 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
+                      className="h-9 px-4 text-sm font-medium bg-primary hover:bg-primary/90 text-primary-foreground"
                     >
                       {savingProfile ? (
                         <>
@@ -126,75 +112,50 @@ export default function CustomerSettingsPage() {
                           <span>Saving...</span>
                         </>
                       ) : (
-                        <span>Save Changes</span>
+                        <span>Save changes</span>
                       )}
                     </Button>
                   </div>
                 </div>
               </form>
 
-              <div className="pt-2 border-t border-border/50 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="pt-2 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
-                  <span className="text-muted-foreground block text-[11px] mb-1 font-medium">
-                    Primary Email
+                  <span className="text-muted-foreground block text-xs mb-1 font-medium">
+                    Primary email
                   </span>
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-foreground font-medium">
                       {user?.email || "—"}
                     </span>
-                    {user?.email_verified ? (
-                      <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-400 border-emerald-500/20 py-0 h-4.5">
-                        <CheckCircle2 className="size-2.5 mr-1" />
-                        Verified
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-400 border-amber-500/20 py-0 h-4.5">
-                        <AlertCircle className="size-2.5 mr-1" />
-                        Unverified
-                      </Badge>
-                    )}
                   </div>
-                  {!user?.email_verified && (
-                    <Button
-                      variant="link"
-                      size="sm"
-                      disabled={resendingEmail}
-                      onClick={handleResendVerification}
-                      className="h-auto p-0 text-[11px] text-indigo-400 hover:text-indigo-300 mt-1"
-                    >
-                      {resendingEmail ? "Sending email..." : "Resend verification link"}
-                    </Button>
-                  )}
                 </div>
 
                 <div>
-                  <span className="text-muted-foreground block text-[11px] mb-1 font-medium">
-                    Account Role
+                  <span className="text-muted-foreground block text-xs mb-1 font-medium">
+                    Account role
                   </span>
                   <div className="flex items-center gap-2">
-                    <Badge variant="secondary" className="font-mono text-[11px] uppercase tracking-wider">
-                      {user?.role || "USER"}
-                    </Badge>
-                    <span className="text-[11px] text-muted-foreground">Individual Account</span>
+                    <span className="capitalize">{user?.role?.toLowerCase().replaceAll("_", " ")}</span>
                   </div>
                 </div>
 
                 <div>
-                  <span className="text-muted-foreground block text-[11px] mb-1 font-medium">
-                    Authentication Provider
+                  <span className="text-muted-foreground block text-xs mb-1 font-medium">
+                    Sign-in method
                   </span>
                   <div className="flex items-center gap-1.5 font-mono text-foreground">
                     <Lock className="size-3 text-muted-foreground" />
-                    <span>{user?.auth_provider?.toUpperCase() || "LOCAL"}</span>
+                    <span>{user?.auth_provider?.toUpperCase() === "GOOGLE" ? "Google" : "Email and password"}</span>
                   </div>
                 </div>
 
                 <div>
-                  <span className="text-muted-foreground block text-[11px] mb-1 font-medium">
+                  <span className="text-muted-foreground block text-xs mb-1 font-medium">
                     Account ID
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] text-muted-foreground truncate max-w-[140px]">
+                    <span className="font-mono text-sm text-muted-foreground truncate max-w-[140px]">
                       {user?.id || "—"}
                     </span>
                     <button
@@ -204,7 +165,7 @@ export default function CustomerSettingsPage() {
                       title="Copy Account ID"
                     >
                       {copiedId ? (
-                        <Check className="size-3 text-emerald-400" />
+                        <Check className="size-3 text-success" />
                       ) : (
                         <Copy className="size-3" />
                       )}
@@ -217,59 +178,24 @@ export default function CustomerSettingsPage() {
 
           {/* Theme & Appearance Card */}
           <Card className="border-border bg-card">
-            <CardHeader className="pb-3 border-b border-border/50">
+            <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                <Palette className="size-4 text-purple-500" />
-                <span>Interface Theme</span>
+                <Palette className="size-4 text-primary" />
+                <span>Appearance</span>
               </CardTitle>
               <CardDescription className="text-xs">
-                Select your preferred appearance mode for the customer portal.
+                Choose a theme or follow your device setting.
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-4">
-              <div className="grid grid-cols-3 gap-3 max-w-md">
-                <button
-                  type="button"
-                  onClick={() => setTheme("dark")}
-                  className={`p-3 rounded-lg border text-xs font-medium flex flex-col items-center gap-2 transition cursor-pointer ${
-                    theme === "dark"
-                      ? "border-indigo-500 bg-indigo-500/10 text-indigo-400 shadow-xs"
-                      : "border-border bg-background/50 text-muted-foreground hover:text-foreground hover:border-border/80"
-                  }`}
-                >
-                  <div className="size-6 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center">
-                    <div className="size-2.5 rounded-full bg-indigo-400" />
-                  </div>
-                  <span>Dark</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTheme("light")}
-                  className={`p-3 rounded-lg border text-xs font-medium flex flex-col items-center gap-2 transition cursor-pointer ${
-                    theme === "light"
-                      ? "border-indigo-500 bg-indigo-500/10 text-indigo-400 shadow-xs"
-                      : "border-border bg-background/50 text-muted-foreground hover:text-foreground hover:border-border/80"
-                  }`}
-                >
-                  <div className="size-6 rounded-full bg-zinc-100 border border-zinc-300 flex items-center justify-center">
-                    <div className="size-2.5 rounded-full bg-indigo-600" />
-                  </div>
-                  <span>Light</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTheme("system")}
-                  className={`p-3 rounded-lg border text-xs font-medium flex flex-col items-center gap-2 transition cursor-pointer ${
-                    theme === "system"
-                      ? "border-indigo-500 bg-indigo-500/10 text-indigo-400 shadow-xs"
-                      : "border-border bg-background/50 text-muted-foreground hover:text-foreground hover:border-border/80"
-                  }`}
-                >
-                  <div className="size-6 rounded-full bg-gradient-to-tr from-zinc-900 to-zinc-100 border border-zinc-500 flex items-center justify-center" />
-                  <span>System</span>
-                </button>
+              <div className="grid grid-cols-3 gap-2 max-w-md">
+                {["light","dark","system"].map(option =>
+                  <button key={option} type="button" aria-pressed={theme===option}
+                    className="flex min-h-11 items-center justify-center gap-1 rounded-lg border text-sm font-medium capitalize hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                    onClick={() => setTheme(option)}>
+                    {option}
+                  </button>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -279,38 +205,22 @@ export default function CustomerSettingsPage() {
         <div className="space-y-6">
           {/* Privacy & Zero-Retention Notice */}
           <Card className="border-border bg-card">
-            <CardHeader className="pb-3 border-b border-border/50">
+            <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                <Shield className="size-4 text-emerald-500" />
-                <span>Code Privacy</span>
+                <Shield className="size-4 text-success" />
+                <span>Code privacy</span>
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-4 text-xs space-y-3 text-muted-foreground">
-              <p className="leading-relaxed">
-                FastAC enforces strict <span className="text-foreground font-medium">zero source code persistence</span>.
-              </p>
-              <div className="space-y-2 text-[11px]">
-                <div className="flex items-start gap-2">
-                  <Check className="size-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>Problem context and solution tokens are processed in-flight and not stored.</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <Check className="size-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>No proprietary code is used for public model training.</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <Check className="size-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>Argon2id password hashing with multi-device session rotation.</span>
-                </div>
-              </div>
+              <p className="text-sm leading-relaxed">Read the <Link href="/privacy" className="text-primary underline">privacy policy</Link> for details about how FastAC processes code and account information.</p>
             </CardContent>
           </Card>
 
           {/* Quick Links Card */}
           <Card className="border-border bg-card">
-            <CardHeader className="pb-3 border-b border-border/50">
+            <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-sm font-semibold">
-                Security &amp; Account Actions
+                Account security
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-4 space-y-2">
@@ -319,8 +229,8 @@ export default function CustomerSettingsPage() {
                 className="flex items-center justify-between p-2.5 rounded-lg border border-border/60 hover:bg-muted/50 transition text-xs group"
               >
                 <div className="flex items-center gap-2.5">
-                  <Lock className="size-3.5 text-indigo-400" />
-                  <span className="font-medium text-foreground">Change Password &amp; Sessions</span>
+                  <Lock className="size-3.5 text-primary" />
+                  <span className="font-medium text-foreground">Password and sessions</span>
                 </div>
                 <ExternalLink className="size-3 text-muted-foreground group-hover:text-foreground transition" />
               </Link>
@@ -330,19 +240,19 @@ export default function CustomerSettingsPage() {
                 className="flex items-center justify-between p-2.5 rounded-lg border border-border/60 hover:bg-muted/50 transition text-xs group"
               >
                 <div className="flex items-center gap-2.5">
-                  <Laptop className="size-3.5 text-purple-400" />
-                  <span className="font-medium text-foreground">Connected Chrome Devices</span>
+                  <Laptop className="size-3.5 text-primary" />
+                  <span className="font-medium text-foreground">Connected devices</span>
                 </div>
                 <ExternalLink className="size-3 text-muted-foreground group-hover:text-foreground transition" />
               </Link>
 
-              <div className="pt-3 border-t border-border/50">
-                <span className="text-[11px] text-muted-foreground block mb-1">
+              <div className="pt-3 border-t border-border">
+                <span className="text-sm text-muted-foreground block mb-1">
                   Need to close your account?
                 </span>
                 <Link
                   href="/dashboard/support"
-                  className="text-xs text-rose-400 hover:text-rose-300 transition font-medium"
+                  className="text-xs text-destructive hover:text-destructive transition font-medium"
                 >
                   Contact support for account deletion →
                 </Link>

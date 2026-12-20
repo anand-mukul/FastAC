@@ -95,10 +95,9 @@ export default function AdminAIProvidersPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="AI Engines & Dynamic Routing"
-        description="Switch primary AI reasoning provider at runtime without downtime. Changes persist across application restarts."
+        title="AI providers"
+        description="Choose which provider handles new requests."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "AI Routing" }]}
-        badge="Zero Downtime Switching"
         actions={
           <Button
             variant="outline"
@@ -108,24 +107,24 @@ export default function AdminAIProvidersPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />
 
       {/* Active Routing Banner */}
-      <div className="rounded-xl border border-primary/30 bg-primary/5 p-5 shadow-2xs">
+      <div className="rounded-xl border border-primary/30 bg-primary/5 p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
               <Sparkles className="size-5" />
             </div>
             <div>
-              <span className="text-[11px] font-mono text-muted-foreground uppercase tracking-wider block">
+              <span className="text-xs text-muted-foreground block">
                 Live Production Engine
               </span>
               <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-lg font-bold font-mono uppercase text-foreground">
+                <span className="text-lg font-bold font-mono text-foreground">
                   {data?.active_provider || "DEEPSEEK"}
                 </span>
                 <span className="text-sm font-mono text-muted-foreground">•</span>
@@ -137,7 +136,7 @@ export default function AdminAIProvidersPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded bg-emerald-500/10 px-2.5 py-1 text-xs font-mono font-medium text-emerald-500 border border-emerald-500/20">
+            <span className="inline-flex items-center gap-1.5 rounded bg-emerald-500/10 px-2.5 py-1 text-xs font-mono font-medium text-success border border-emerald-500/20">
               <div className="size-1.5 rounded-full bg-emerald-500" />
               Routing Active
             </span>
@@ -157,7 +156,7 @@ export default function AdminAIProvidersPage() {
           return (
             <div
               key={provider.id}
-              className={`rounded-xl border bg-card p-6 flex flex-col justify-between shadow-2xs transition-all ${
+              className={`rounded-xl border bg-card p-6 flex flex-col justify-between  transition-all ${
                 isActive
                   ? "border-primary ring-1 ring-primary/40 bg-card"
                   : "border-border hover:border-border/80"
@@ -168,14 +167,14 @@ export default function AdminAIProvidersPage() {
                 <div className="flex items-center justify-between pb-3 border-b border-border">
                   <div className="flex items-center gap-2">
                     <Cpu className="size-4 text-primary" />
-                    <h3 className="text-sm font-semibold text-foreground">{provider.name}</h3>
+                    <h3 className="text-base font-semibold text-foreground">{provider.name}</h3>
                   </div>
                   {isActive ? (
-                    <Badge variant="default" className="font-mono text-[10px] gap-1">
+                    <Badge variant="default" className="font-mono text-xs gap-1">
                       <Check className="size-3" /> ACTIVE
                     </Badge>
                   ) : (
-                    <Badge variant="outline" className="font-mono text-[10px]">
+                    <Badge variant="outline" className="font-mono text-xs">
                       STANDBY
                     </Badge>
                   )}
@@ -185,11 +184,11 @@ export default function AdminAIProvidersPage() {
                 <div className="mt-4 flex items-center justify-between text-xs">
                   <span className="text-muted-foreground">Credentials:</span>
                   {provider.configured ? (
-                    <span className="inline-flex items-center gap-1 text-emerald-500 font-mono text-[11px]">
+                    <span className="inline-flex items-center gap-1 text-success font-mono text-xs">
                       <CheckCircle2 className="size-3" /> Configured
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-rose-500 font-mono text-[11px]">
+                    <span className="inline-flex items-center gap-1 text-destructive font-mono text-xs">
                       <XCircle className="size-3" /> Missing Key
                     </span>
                   )}
@@ -197,7 +196,7 @@ export default function AdminAIProvidersPage() {
 
                 {/* Model Selector */}
                 <div className="mt-4 space-y-1.5">
-                  <label className="text-[11px] font-mono text-muted-foreground uppercase block">
+                  <label className="text-xs text-muted-foreground block">
                     Reasoning Model
                   </label>
                   <select
@@ -220,15 +219,15 @@ export default function AdminAIProvidersPage() {
 
                 {/* Probe Diagnostics */}
                 {test && (
-                  <div className="mt-4 rounded-lg bg-muted/40 p-2.5 text-xs font-mono border border-border/50">
+                  <div className="mt-4 rounded-lg bg-muted/40 p-2.5 text-xs font-mono border border-border">
                     <div className="flex items-center justify-between">
                       <span className="text-muted-foreground">Response Latency:</span>
-                      <span className={test.available ? "text-emerald-500 font-bold" : "text-rose-500 font-bold"}>
+                      <span className={test.available ? "text-success font-bold" : "text-destructive font-bold"}>
                         {test.available ? `${test.latency_ms}ms` : "Error"}
                       </span>
                     </div>
                     {test.error && (
-                      <p className="mt-1 text-[10px] text-rose-500 line-clamp-2">{test.error}</p>
+                      <p className="mt-1 text-xs text-destructive line-clamp-2">{test.error}</p>
                     )}
                   </div>
                 )}

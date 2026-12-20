@@ -15,7 +15,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AccountView } from './components/AccountView';
 import { AuthGate } from './components/AuthGate';
-import { EmailVerificationGate } from './components/EmailVerificationGate';
 import { SafeAutoPilot } from './components/SafeAutoPilot';
 import { Toast, ToastNotification, ToastVariant } from './components/Toast';
 import { AnalyticsService } from './services/analytics-service';
@@ -44,7 +43,7 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
     refreshStatus,
   } = useEditorStatus();
 
-  const { user, subscription, refreshAuth, logout } = useAuth();
+  const { user, subscription, refreshAuth, isLoading: loadingSession } = useAuth();
   const userRole = (user?.role || '').toUpperCase();
   const isPrivileged = userRole === 'ADMIN';
   const hasAutopilot = isPrivileged || (subscription?.entitlements?.includes('autopilot') ?? false);
@@ -192,6 +191,21 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
     window.addEventListener('online', handleOnlineOrFocus);
     window.addEventListener('focus', handleOnlineOrFocus);
 
+    const handleSettingsChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area !== 'local' || !changes.fastac_settings_v1) return;
+      const next = changes.fastac_settings_v1.newValue;
+      if (!next || typeof next !== 'object') return;
+      if (['managed', 'byok', 'free'].includes(next.aiMode)) {
+        setAiMode(next.aiMode as AIMode);
+      }
+      if (typeof next.activeProvider === 'string' && next.activeProvider) {
+        setActiveProvider(next.activeProvider);
+      }
+    };
+    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.addListener(handleSettingsChange);
+    }
+
     // If still offline after initial mount, perform one quiet background re-check
     retryTimer = setTimeout(() => {
       if (!cancelled && !ReliabilityEngine.getMetrics().backendOnline) {
@@ -204,6 +218,9 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
       if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener('online', handleOnlineOrFocus);
       window.removeEventListener('focus', handleOnlineOrFocus);
+      if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+        chrome.storage.onChanged.removeListener(handleSettingsChange);
+      }
     };
   }, [checkBackendStatus]);
 
@@ -233,11 +250,10 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
 
   return (
     <div className="w-full h-full bg-slate-950 text-slate-100 flex flex-col select-none font-sans overflow-hidden">
-      {/* Sticky Apple Frosted Header */}
       <Header
         onRefresh={handleFullRefresh}
         onOpenSettings={() => setIsSettingsOpen((prev) => !prev)}
-        planName={isPrivileged ? 'Admin Pass' : (subscription?.plan_name || 'Free')}
+        planName={isPrivileged ? "Admin" : subscription?.plan_name}
         isLoading={loading || isRefreshing}
         isSidePanel={isSidePanel}
       />
@@ -288,7 +304,6 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
           </div>
         )}
 
-      {/* Scrollable Content Region */}
       <div className="flex-1 overflow-y-auto px-3 py-2.5 flex flex-col gap-2.5">
         {isSettingsOpen ? (
           <div className="flex-1 flex flex-col animate-fade-in pb-2">
@@ -307,20 +322,12 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
               onOpenFullAccount={() => setActiveSubView('full_account')}
             />
           </div>
-        ) : loading && !problemContext && !editorStatus && activeSubView === 'code' ? (
-          <LoadingState message="Connecting to CodeChef editor & FastAC engine..." />
         ) : !user ? (
-          <AuthGate onNotify={showToast} />
-        ) : !user.email_verified && activeSubView !== 'full_account' ? (
-          <EmailVerificationGate
-            user={user}
-            onVerified={refreshAuth}
-            onNotify={showToast}
-            onLogout={logout}
-          />
+          loadingSession ? <LoadingState message="Checking your session…" /> : <AuthGate />
+        ) : loading && !problemContext && !editorStatus && activeSubView === 'code' ? (
+          <LoadingState message="Connecting to your editor…" />
         ) : (
           <main className="flex flex-col gap-2.5 pb-1">
-            {/* Active Problem Context Pill Card */}
             {(activeSubView === 'code' || activeSubView === 'autopilot') && (
               <ProblemCard
                 problem={problemContext}
@@ -331,7 +338,6 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
               />
             )}
 
-            {/* Apple HIG Segmented Navigation */}
             {activeSubView !== 'full_account' && (
               <nav
                 role="tablist"
@@ -385,7 +391,6 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
               </nav>
             )}
 
-            {/* Tab 1: AI Code Practice */}
             {activeSubView === 'code' && (
               <div className="flex flex-col gap-2.5 animate-fade-in">
                 <AIActions
@@ -399,7 +404,6 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
               </div>
             )}
 
-            {/* Tab 2: Practice Assistant (Safe AutoPilot) */}
             {activeSubView === 'autopilot' && (
               <div className="animate-fade-in">
                 <SafeAutoPilot
@@ -411,14 +415,12 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
               </div>
             )}
 
-            {/* Tab 3: Smart Clipboard */}
             {activeSubView === 'clipboard' && (
               <div className="animate-fade-in">
                 <SmartClipboard onNotify={showToast} />
               </div>
             )}
 
-            {/* Full Account & Diagnostics Detail View */}
             {activeSubView === 'full_account' && (
               <div className="animate-fade-in flex flex-col gap-2.5">
                 <button
@@ -435,15 +437,13 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
         )}
       </div>
 
-      {/* Floating Apple-style Toast */}
       <Toast
         notification={activeToast}
         onDismiss={handleDismissToast}
         duration={3000}
       />
 
-      {/* Sticky Utilitarian Footer */}
-      <footer className="shrink-0 px-3 py-1.5 border-t fa-glass-bar flex items-center justify-between text-[11px] text-slate-400">
+      {user && <footer className="shrink-0 px-3 py-1.5 border-t fa-glass-bar flex items-center justify-between text-[11px] text-slate-400">
         <button
           type="button"
           onClick={() => {
@@ -484,7 +484,7 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
             {backendOnline ? getFooterAIStatus() : 'Offline • Retry'}
           </span>
         </button>
-      </footer>
+      </footer>}
     </div>
   );
 };

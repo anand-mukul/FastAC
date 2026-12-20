@@ -1,4 +1,6 @@
 "use client";
+import { useAuth } from "@/lib/auth-context";
+import { canManageUsers } from "@/lib/permissions";
 
 import * as React from "react";
 import Link from "next/link";
@@ -29,6 +31,7 @@ export default function AdminUserDetailPage() {
   const [loading, setLoading] = React.useState(true);
   const [noteText, setNoteText] = React.useState("");
   const [submittingNote, setSubmittingNote] = React.useState(false);
+  const canEdit = canManageUsers(useAuth().user?.role);
   const [activeTab, setActiveTab] = React.useState<"overview" | "subscription" | "payments" | "devices" | "notes">("overview");
 
   const loadUser = React.useCallback(async () => {
@@ -105,7 +108,7 @@ export default function AdminUserDetailPage() {
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <div className="text-xs text-muted-foreground animate-pulse">Loading customer profile...</div>
+        <div className="text-sm text-muted-foreground animate-pulse">Loading customer profile...</div>
       </div>
     );
   }
@@ -113,9 +116,9 @@ export default function AdminUserDetailPage() {
   if (!data || !data.user) {
     return (
       <div className="rounded-xl border border-border bg-card p-8 text-center space-y-4">
-        <AlertCircle className="mx-auto size-8 text-rose-500" />
-        <h3 className="text-sm font-semibold text-foreground">User Not Found</h3>
-        <p className="text-xs text-muted-foreground">The requested user ID does not exist or has been removed.</p>
+        <AlertCircle className="mx-auto size-8 text-destructive" />
+        <h3 className="text-base font-semibold text-foreground">User Not Found</h3>
+        <p className="text-sm text-muted-foreground">The requested user ID does not exist or has been removed.</p>
         <Button variant="outline" size="sm" onClick={() => router.push("/admin/users")}>
           Back to Users
         </Button>
@@ -134,7 +137,7 @@ export default function AdminUserDetailPage() {
       <div>
         <Link
           href="/admin/users"
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-3 transition-colors"
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-3 transition-colors"
         >
           <ArrowLeft className="size-3.5" />
           <span>Back to Customers</span>
@@ -142,8 +145,8 @@ export default function AdminUserDetailPage() {
         <AdminPageHeader
           title={user.display_name || user.email}
           description={`Customer ID: ${user.id}`}
-          badge={user.account_status.toUpperCase()}
-          actions={
+          badge={user.account_status.toLowerCase().replaceAll("_"," ")}
+          actions={canEdit &&
             <div className="flex items-center gap-2">
               <Button
                 variant={isSuspended ? "default" : "outline"}
@@ -169,7 +172,7 @@ export default function AdminUserDetailPage() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex border-b border-border space-x-6 text-xs font-medium">
+      <div className="flex border-b border-border space-x-6 text-sm font-medium">
         {[
           { key: "overview", label: "Overview" },
           { key: "subscription", label: "Subscription & Quotas" },
@@ -195,31 +198,31 @@ export default function AdminUserDetailPage() {
       {activeTab === "overview" && (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <div className="rounded-xl border border-border bg-card p-5 space-y-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Account Information</h3>
+            <h3 className="text-sm font-semibold text-muted-foreground">Account Information</h3>
             <div className="space-y-3 text-xs">
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Display Name</span>
                 <span className="font-medium text-foreground">{user.display_name || "—"}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Email Address</span>
                 <span className="font-mono text-foreground">{user.email}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Role</span>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {user.role}
+                <Badge variant="outline" className="font-mono text-xs">
+                  {user.role.toLowerCase().replaceAll("_"," ")}
                 </Badge>
               </div>
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Email Verified</span>
                 <span className="font-medium text-foreground">{user.email_verified ? "Yes" : "No"}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-border/50">
-                <span className="text-muted-foreground">Account Status</span>
-                <span className="font-mono uppercase font-semibold text-foreground">{user.account_status}</span>
+              <div className="flex justify-between py-1 border-b border-border">
+                <span className="text-muted-foreground">Account status</span>
+                <span className="font-mono font-semibold text-foreground">{user.account_status.toLowerCase().replaceAll("_"," ")}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Registered At</span>
                 <span className="font-mono text-muted-foreground">{new Date(user.created_at).toLocaleString()}</span>
               </div>
@@ -227,21 +230,21 @@ export default function AdminUserDetailPage() {
           </div>
 
           <div className="rounded-xl border border-border bg-card p-5 space-y-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live Telemetry</h3>
+            <h3 className="text-sm font-semibold text-muted-foreground">Live Telemetry</h3>
             <div className="space-y-3 text-xs">
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Active Sessions</span>
                 <span className="font-mono font-medium text-foreground">{(data.sessions || data.active_sessions || []).filter((s) => (s.session_status || 'ACTIVE').toUpperCase() === 'ACTIVE').length} active</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Bound Devices</span>
                 <span className="font-mono font-medium text-foreground">{data.devices?.length || 0} registered</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Current Plan</span>
                 <span className="font-mono font-semibold text-primary">{sub?.plan_name || "FREE"}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-border/50">
+              <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Total Payments</span>
                 <span className="font-mono text-foreground">{data.payments?.length || 0} transaction(s)</span>
               </div>
@@ -255,34 +258,34 @@ export default function AdminUserDetailPage() {
         <div className="rounded-xl border border-border bg-card p-6 space-y-6">
           <div className="flex items-center justify-between pb-4 border-b border-border">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Active Plan & Entitlements</h3>
-              <p className="text-xs text-muted-foreground">Server-enforced quotas for individual customer</p>
+              <h3 className="text-base font-semibold text-foreground">Active Plan & Entitlements</h3>
+              <p className="text-sm text-muted-foreground">Server-enforced quotas for individual customer</p>
             </div>
-            <Badge variant="default" className="font-mono uppercase">
-              {sub?.status || "INACTIVE"}
+            <Badge variant="default" className="font-mono">
+              {sub?.status?.toLowerCase() || "Inactive"}
             </Badge>
           </div>
 
           {sub ? (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="rounded-lg border border-border p-4 bg-muted/20">
-                <span className="text-xs text-muted-foreground">Assigned Plan</span>
+                <span className="text-sm text-muted-foreground">Assigned Plan</span>
                 <p className="mt-1 text-lg font-bold font-mono text-foreground">{sub.plan_name}</p>
-                <span className="text-[11px] text-muted-foreground">Expires: {sub.current_period_end ? new Date(sub.current_period_end).toLocaleDateString() : "Never"}</span>
+                <span className="text-sm text-muted-foreground">Expires: {sub.current_period_end ? new Date(sub.current_period_end).toLocaleDateString() : "Never"}</span>
               </div>
               <div className="rounded-lg border border-border p-4 bg-muted/20">
-                <span className="text-xs text-muted-foreground">AI Requests Recorded</span>
+                <span className="text-sm text-muted-foreground">AI Requests Recorded</span>
                 <p className="mt-1 text-lg font-bold font-mono text-foreground">{data.ai_requests_count ?? sub.usage_today ?? sub.daily_ai_solves_used ?? 0}</p>
-                <span className="text-[11px] text-muted-foreground">Account total</span>
+                <span className="text-sm text-muted-foreground">Account total</span>
               </div>
               <div className="rounded-lg border border-border p-4 bg-muted/20">
-                <span className="text-xs text-muted-foreground">Device Limit</span>
+                <span className="text-sm text-muted-foreground">Device Limit</span>
                 <p className="mt-1 text-lg font-bold font-mono text-foreground">{sub.device_limit} Allowed</p>
-                <span className="text-[11px] text-muted-foreground">Extension + Web Client</span>
+                <span className="text-sm text-muted-foreground">Extension + Web Client</span>
               </div>
             </div>
           ) : (
-            <p className="text-xs text-muted-foreground">Customer is on the Free tier.</p>
+            <p className="text-sm text-muted-foreground">Customer is on the Free tier.</p>
           )}
         </div>
       )}
@@ -309,11 +312,11 @@ export default function AdminUserDetailPage() {
                     <td className="p-3 font-mono text-muted-foreground">{p.provider_payment_id || p.payment_id || "—"}</td>
                     <td className="p-3 font-mono font-semibold text-foreground">₹{p.amount_rupees.toLocaleString()}</td>
                     <td className="p-3">
-                      <span className="inline-flex rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-mono font-medium uppercase text-emerald-500">
+                      <span className="inline-flex rounded bg-emerald-500/10 px-1.5 py-0.5 text-xs font-mono font-medium text-success">
                         {p.status || p.payment_status}
                       </span>
                     </td>
-                    <td className="p-3 font-mono text-muted-foreground uppercase">{p.provider}</td>
+                    <td className="p-3 font-mono text-muted-foreground">{p.provider}</td>
                     <td className="p-3 font-mono text-muted-foreground">{new Date(p.created_at).toLocaleDateString()}</td>
                   </tr>
                 ))
@@ -352,10 +355,10 @@ export default function AdminUserDetailPage() {
                     <td className="p-3 font-mono text-muted-foreground">{d.extension_version || "1.0.0"}</td>
                     <td className="p-3">
                       <span
-                        className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-mono uppercase ${
+                        className={`inline-flex rounded px-1.5 py-0.5 text-xs font-mono  ${
                           (d.device_status || "").toUpperCase() === "ACTIVE"
-                            ? "bg-emerald-500/10 text-emerald-500"
-                            : "bg-rose-500/10 text-rose-500"
+                            ? "bg-emerald-500/10 text-success"
+                            : "bg-rose-500/10 text-destructive"
                         }`}
                       >
                         {d.device_status}
@@ -365,12 +368,12 @@ export default function AdminUserDetailPage() {
                       {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : "Recently"}
                     </td>
                     <td className="p-3 text-right">
-                      {(d.device_status || "").toUpperCase() === "ACTIVE" && (
+                      {canEdit && (d.device_status || "").toUpperCase() === "ACTIVE" && (
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() => handleRevokeDevice(d.device_id)}
-                          className="h-7 text-xs text-rose-500 hover:text-rose-600"
+                          className="h-7 text-xs text-destructive hover:text-destructive"
                         >
                           Revoke
                         </Button>
@@ -393,7 +396,7 @@ export default function AdminUserDetailPage() {
       {/* Tab: Admin Notes */}
       {activeTab === "notes" && (
         <div className="space-y-4">
-          <form onSubmit={handleAddNote} className="flex gap-2">
+          {canEdit && <form onSubmit={handleAddNote} className="flex gap-2">
             <Input
               placeholder="Add an internal note about this user (visible only to administrators)..."
               value={noteText}
@@ -404,13 +407,13 @@ export default function AdminUserDetailPage() {
               <Send className="size-3.5" />
               <span>{submittingNote ? "Adding..." : "Add Note"}</span>
             </Button>
-          </form>
+          </form>}
 
           <div className="rounded-xl border border-border bg-card divide-y divide-border/60">
             {data.notes?.length ? (
               data.notes.map((n) => (
                 <div key={n.id} className="p-4 space-y-1 text-xs">
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <div className="flex items-center justify-between text-sm text-muted-foreground">
                     <span className="font-mono">Actor: {n.admin_email || (n.admin_id ? `${n.admin_id.slice(0, 8)}...` : "Admin")}</span>
                     <span>{new Date(n.created_at).toLocaleString()}</span>
                   </div>

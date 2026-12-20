@@ -1,6 +1,6 @@
 /**
  * FastAC — Account, Devices, Sessions, Subscriptions, Feedback & Support (AccountView.tsx)
- * Apple-inspired grouped settings & diagnostics panel with non-blocking confirmations.
+ * Grouped settings & diagnostics panel.
  */
 
 import React, { useState, useEffect } from 'react';
@@ -373,15 +373,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
               <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium fa-well text-slate-300 shrink-0">
                 {isAdmin ? 'Admin' : (subscription?.plan_name || 'Free tier')}
               </span>
-              {user.email_verified ? (
-                <span className="text-emerald-400 flex items-center" title="Email verified">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                </span>
-              ) : (
-                <span className="px-1.5 py-0.5 rounded-md text-[9.5px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/25 shrink-0">
-                  Unverified
-                </span>
-              )}
+
             </div>
 
             <div className="flex items-center gap-1 text-[11px] text-slate-400 mt-0.5 min-w-0">
@@ -416,7 +408,6 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       </div>
 
-      {/* Apple Segmented Sub-Tabs */}
       <div role="tablist" aria-label="Account sections" className="fa-segment-track flex items-center gap-0.5 text-[10.5px] overflow-x-auto no-scrollbar">
         <button
           role="tab"
@@ -473,26 +464,9 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </button>
       </div>
 
-      {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="flex flex-col gap-2.5 pb-4">
-          {!user.email_verified && (
-            <div className="p-2.5 bg-amber-500/10 border border-amber-500/25 rounded-xl flex items-center justify-between text-amber-300 text-xs">
-              <div className="flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-[11px]">Email unverified. Check your inbox.</span>
-              </div>
-              <button
-                onClick={async () => {
-                  await AuthService.resendVerification(user.email);
-                  onNotify?.(`Verification email sent to ${user.email}`, false);
-                }}
-                className="text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer"
-              >
-                Resend
-              </button>
-            </div>
-          )}
+
 
           {/* Plan & Quota Hero Card */}
           <div className="fa-card p-3 flex flex-col gap-2.5">
@@ -566,7 +540,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                     let url = `${webUrl}/dashboard`;
                     try {
                       const code = await AuthService.createHandoffCode();
-                      url = `${webUrl}/dashboard?handoff_code=${encodeURIComponent(code)}`;
+                      url = `${webUrl}/dashboard#handoff_code=${encodeURIComponent(code)}`;
                     } catch {}
                     if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
                       chrome.tabs.create({ url });
@@ -636,7 +610,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                   let url = `${webUrl}/admin`;
                   try {
                     const code = await AuthService.createHandoffCode();
-                    url = `${webUrl}/admin?handoff_code=${encodeURIComponent(code)}`;
+                    url = `${webUrl}/admin#handoff_code=${encodeURIComponent(code)}`;
                   } catch {}
                   if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
                     chrome.tabs.create({ url });
@@ -731,7 +705,6 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       )}
 
-      {/* TAB 2: USAGE & LOGS */}
       {activeTab === 'usage' && (
         <div className="flex flex-col gap-2.5 pb-4">
           <div className="fa-card p-3 flex flex-col gap-2.5">
@@ -772,7 +745,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
               <div className="p-2 fa-well flex flex-col gap-0.5">
                 <span className="text-slate-400 text-[9.5px] uppercase font-semibold">Active Model</span>
                 <span className="font-mono text-slate-200 truncate">
-                  {reliabilityMetrics?.lastModelUsed || 'openrouter/free'}
+                  {reliabilityMetrics?.lastModelUsed || (isAdmin || userTier > 0 ? 'Managed default' : 'openrouter/free')}
                 </span>
               </div>
               <div className="p-2 fa-well flex flex-col gap-0.5">
@@ -905,7 +878,6 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       )}
 
-      {/* TAB 3: PLANS & BILLING */}
       {activeTab === 'plans' && (
         <div className="flex flex-col gap-2.5 pb-4">
           <div className="flex items-center justify-between text-slate-300 px-0.5">
@@ -1116,7 +1088,6 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       )}
 
-      {/* TAB 4: DEVICES & SECURITY */}
       {activeTab === 'security' && (
         <div className="flex flex-col gap-2.5 pb-4">
           <div className="fa-card p-2.5 text-[10.5px] text-slate-400 flex items-start gap-2">
@@ -1281,7 +1252,6 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
         </div>
       )}
 
-      {/* TAB 5: SUPPORT & FEEDBACK */}
       {activeTab === 'support' && (
         <div className="fa-card p-3 flex flex-col gap-3 pb-4">
           <div role="tablist" aria-label="Support options" className="fa-segment-track flex items-center gap-1 text-xs">

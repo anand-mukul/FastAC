@@ -1,0 +1,36 @@
+# FastAC
+
+> FastAC is a Chrome (Manifest V3) extension and web portal that adds a coding assistant to CodeChef Practice and VS Code Web Cloud Labs.
+
+## Key Capabilities
+
+- Analyze and explain practice problem statements inside the Chrome side panel.
+- Generate, optimize, and fix solutions across C++, Java, Python, SQL, C#, JavaScript, and TypeScript.
+- Review code before copying or applying edits directly into Ace, Monaco, or VS Code Web editors.
+- Work across multi-file lab workspaces and export edited files.
+- Optional Bring Your Own Key (BYOK) encrypted locally via Web Crypto AES-GCM on the AutoPilot Pass.
+
+## Plans and Pricing (INR, one-time, non-auto-renewing)
+
+- Free Tier: INR 0 (5 requests/day, 1 device, analyze/explain/generate).
+- Core Pass: INR 21 for 24 hours (25 requests/day, 1 device, includes optimize/fix/one-click insert).
+- AutoPilot Pass: INR 61 for 7 days (100 requests/day, up to 3 devices, includes multi-file editing and BYOK).
+
+Payments are processed via Razorpay. Passes expire automatically without recurring billing.
+
+## Public Pages
+
+- [Home](https://fastac.vercel.app/): Product overview, interactive code demo, plans, and FAQ.
+- [Pricing](https://fastac.vercel.app/pricing): Plans, quotas, payment methods, and billing FAQs.
+- [Contact](https://fastac.vercel.app/contact): Support email (mukulanand.dev@gmail.com) and billing assistance details.
+- [Privacy Policy](https://fastac.vercel.app/privacy): Data minimization, extension permissions, and BYOK security.
+- [Terms of Service](https://fastac.vercel.app/terms): Usage rules, quotas, and pass terms.
+- [Refund Policy](https://fastac.vercel.app/refund): Cancellation and refund eligibility.
+- [Delivery Policy](https://fastac.vercel.app/shipping): Digital delivery and instant pass activation details.
+
+## Extension Permissions Summary
+
+- `activeTab` and `sidePanel`: Read active problem context and render the side panel UI.
+- `storage`: Store session state, preferences, and encrypted BYOK keys.
+- `clipboardRead` and `clipboardWrite`: Copy and paste actions on explicit user request.
+- Host access is restricted to `codechef.com`, `fastac.vercel.app`, and `fastac.onrender.com`.

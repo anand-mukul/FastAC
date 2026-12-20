@@ -36,7 +36,7 @@ class TaskPlanner:
         plan_steps: List[Dict] = []
         affected_files_summary: List[str] = [s["file_path"] for s in relevant_slices]
 
-        # Step 1: Inspection steps
+        # Inspect
         for s in relevant_slices:
             symbols_in_file = ", ".join(s["symbols_present"]) if s["symbols_present"] else "structure"
             plan_steps.append({
@@ -46,7 +46,7 @@ class TaskPlanner:
                 "reason": f"Inspect existing definitions of {symbols_in_file} and verify field accessors.",
             })
 
-        # Step 2: Implementation steps
+        # Implement
         # If it's a Spring Boot project, sequence: Model/Entity -> Service -> Controller
         def sort_key(s):
             path = s["file_path"].lower()
@@ -73,7 +73,7 @@ class TaskPlanner:
                     "reason": f"Implement required methods matching the contract for: '{task_description}'.",
                 })
 
-        # Step 3: Verification / Test steps
+        # Verify
         test_files = [f["file_path"] for f in files if f.get("is_test")]
         for tf in test_files[:2]:
             plan_steps.append({

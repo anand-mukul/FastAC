@@ -719,7 +719,6 @@ export const SafeAutoPilot: React.FC<SafeAutoPilotProps> = ({
         </div>
       </div>
 
-      {/* Apple 4-Stage Pipeline Stepper */}
       <div className="grid grid-cols-4 gap-1.5">
         {PIPELINE_STAGES.map((stage, idx) => {
           const isComplete = currentIdx > idx || currentStep === 'VERIFIED' || currentStep === 'COMPLETED';

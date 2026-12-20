@@ -105,7 +105,7 @@ export default function AdminCouponsPage() {
         return (
           <div className="flex items-center gap-2">
             <Tag className="size-3.5 text-primary" />
-            <span className="font-mono font-bold tracking-wider text-xs text-foreground">
+            <span className="font-mono font-bold tracking-wider text-sm text-foreground">
               {c.code}
             </span>
           </div>
@@ -116,7 +116,7 @@ export default function AdminCouponsPage() {
       accessorKey: "discount_percent",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Discount" />,
       cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono text-emerald-500 border-emerald-500/20 bg-emerald-500/10 text-xs">
+        <Badge variant="outline" className="font-mono text-success border-emerald-500/20 bg-emerald-500/10 text-xs">
           {row.getValue("discount_percent")}% OFF
         </Badge>
       ),
@@ -133,7 +133,7 @@ export default function AdminCouponsPage() {
           <div className="flex items-center gap-2 font-mono text-xs">
             <span className="text-foreground font-semibold">{used}</span>
             <span className="text-muted-foreground">/ {cap}</span>
-            <span className="text-[10px] text-muted-foreground">({pct}%)</span>
+            <span className="text-sm text-muted-foreground">({pct}%)</span>
           </div>
         );
       },
@@ -149,7 +149,7 @@ export default function AdminCouponsPage() {
             className="inline-flex items-center gap-1.5 text-xs font-mono transition-opacity hover:opacity-80"
           >
             {active ? (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-2 py-0.5 text-emerald-500">
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-2 py-0.5 text-success">
                 <CheckCircle2 className="size-3" /> Active
               </span>
             ) : (
@@ -166,7 +166,7 @@ export default function AdminCouponsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Created" />,
       cell: ({ row }) => {
         const val = row.getValue("created_at") as string;
-        return <span className="font-mono text-xs text-muted-foreground">{val ? new Date(val).toLocaleDateString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{val ? new Date(val).toLocaleDateString() : "—"}</span>;
       },
     },
     {
@@ -176,7 +176,7 @@ export default function AdminCouponsPage() {
           variant="ghost"
           size="icon"
           onClick={() => handleDelete(row.original.id)}
-          className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
+          className="size-7 text-destructive hover:text-destructive hover:bg-rose-500/10"
         >
           <Trash2 className="size-3.5" />
           <span className="sr-only">Delete</span>
@@ -188,10 +188,9 @@ export default function AdminCouponsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Promotional Coupons"
-        description="Create and audit discount codes, redemption velocity, and checkout campaign incentives."
+        title="Coupons"
+        description="Create discounts and track how often customers redeem them."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Coupons" }]}
-        badge={`${coupons.length} Promo Codes`}
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -202,7 +201,7 @@ export default function AdminCouponsPage() {
               className="h-8 gap-1.5 text-xs"
             >
               <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              <span>Sync</span>
+              <span>Refresh</span>
             </Button>
             <Button
               size="sm"
@@ -242,20 +241,20 @@ export default function AdminCouponsPage() {
             <div className="space-y-4 py-4 text-xs">
               <div className="space-y-1.5">
                 <label className="font-medium text-foreground">
-                  Coupon Code <span className="text-rose-500">*</span>
+                  Coupon Code <span className="text-destructive">*</span>
                 </label>
                 <Input
                   placeholder="e.g., SUMMER50, DEVSPECIAL"
                   value={code}
                   onChange={(e) => setCode(e.target.value.toUpperCase())}
                   required
-                  className="font-mono uppercase text-xs"
+                  className="font-mono text-xs"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label className="font-medium text-foreground">
-                  Description <span className="text-rose-500">*</span>
+                  Description <span className="text-destructive">*</span>
                 </label>
                 <Input
                   placeholder="e.g., Summer contest 20% launch discount"

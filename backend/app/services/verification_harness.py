@@ -462,9 +462,7 @@ class VerificationHarness:
             ]
         return []
 
-    # =========================================================================
     # Universal Markdown / Box-Drawing Table Parser + SQLite Sandbox Oracle
-    # =========================================================================
 
     @staticmethod
     def _strip_markdown_decorations(text: str) -> str:

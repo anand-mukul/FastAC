@@ -89,10 +89,10 @@ export default function AdminFeatureFlagsPage() {
         const f = row.original;
         return (
           <div className="flex flex-col">
-            <span className="font-semibold text-xs text-foreground">{f.name}</span>
-            <span className="font-mono text-[11px] text-muted-foreground">{f.key}</span>
+            <span className="font-semibold text-sm text-foreground">{f.name}</span>
+            <span className="font-mono text-sm text-muted-foreground">{f.key}</span>
             {f.description && (
-              <span className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">{f.description}</span>
+              <span className="text-sm text-muted-foreground line-clamp-1 mt-0.5">{f.description}</span>
             )}
           </div>
         );
@@ -109,7 +109,7 @@ export default function AdminFeatureFlagsPage() {
             className="inline-flex items-center gap-1.5 text-xs font-mono transition-opacity hover:opacity-80"
           >
             {f.is_enabled ? (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-2 py-0.5 text-emerald-500 font-semibold">
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-2 py-0.5 text-success font-semibold">
                 <CheckCircle2 className="size-3" /> Enabled
               </span>
             ) : (
@@ -131,7 +131,7 @@ export default function AdminFeatureFlagsPage() {
             <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">
               <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
             </div>
-            <span className="font-mono text-xs text-foreground font-semibold">{pct}%</span>
+            <span className="font-mono text-sm text-foreground font-semibold">{pct}%</span>
           </div>
         );
       },
@@ -140,7 +140,7 @@ export default function AdminFeatureFlagsPage() {
       accessorKey: "target_audience",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Audience" />,
       cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono text-[10px] uppercase">
+        <Badge variant="outline" className="font-mono text-xs">
           {row.getValue("target_audience")}
         </Badge>
       ),
@@ -170,7 +170,7 @@ export default function AdminFeatureFlagsPage() {
               setRolloutPct(f.rollout_percentage);
               setTargetAudience(f.target_audience);
             }}
-            className="h-7 gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="h-7 gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <Sliders className="size-3.5" />
             <span>Configure</span>
@@ -183,10 +183,9 @@ export default function AdminFeatureFlagsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Feature Flags & Gradual Rollouts"
-        description="Gate experimental capabilities, configure rollout percentages, and manage target user segments."
+        title="Feature flags"
+        description="Choose who gets access to each feature."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Feature Flags" }]}
-        badge={`${flags.length} Flags Registered`}
         actions={
           <Button
             variant="outline"
@@ -196,7 +195,7 @@ export default function AdminFeatureFlagsPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />

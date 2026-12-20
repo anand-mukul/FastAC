@@ -1,20 +1,20 @@
-# Environment files — NEVER commit these
-.env
-.env.local
-.env.production
-.env.*.local
+# Environment & secrets
+.env*
+!.env.example
+!.env.production.example
 
 # Dependencies
 node_modules/
 
-# Build output
+# Build outputs & packages
 dist/
 build/
+*.zip
+*.crx
+*.xpi
 
-# Logs
+# Logs & OS
 *.log
 npm-debug.log*
-
-# OS files
 .DS_Store
 Thumbs.db

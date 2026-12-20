@@ -20,18 +20,7 @@ import {
   Check,
   ChevronRight,
 } from "lucide-react";
-import {
-  BarChart,
-  Bar,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-  Cell,
-} from "recharts";
+import { TrendPanel, Ranking } from "@/components/admin/metric-charts";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminStatCard } from "@/components/admin/admin-stat-card";
 import { Button } from "@/components/ui/button";
@@ -54,20 +43,25 @@ export default function AdminAIAnalyticsPage() {
   const [selectedIncident, setSelectedIncident] = React.useState<AdminAIFailureItem | null>(null);
   const [copiedId, setCopiedId] = React.useState(false);
 
+  const sequence = React.useRef(0);
   const fetchData = React.useCallback(async () => {
+    const request = ++sequence.current;
     try {
       setRefreshing(true);
       const [costRes, failureRes] = await Promise.all([
         adminApi.getAIDetailedAnalytics(days).catch(() => null),
         adminApi.getAIFailureAnalytics(days, 50).catch(() => null),
       ]);
-      if (costRes) setCostData(costRes);
-      if (failureRes) setFailureData(failureRes);
+      if (request !== sequence.current) return;
+      setCostData(costRes);
+      setFailureData(failureRes);
     } catch (err) {
       console.error("Failed to load AI analytics:", err);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === sequence.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [days]);
 
@@ -75,7 +69,6 @@ export default function AdminAIAnalyticsPage() {
     void Promise.resolve().then(() => fetchData());
   }, [fetchData]);
 
-  // Model Failures Chart Data
   const modelFailuresChartData = React.useMemo(() => {
     if (!failureData?.failures_by_model) return [];
     return Object.entries(failureData.failures_by_model).map(([model, count]) => ({
@@ -85,7 +78,6 @@ export default function AdminAIAnalyticsPage() {
     }));
   }, [failureData]);
 
-  // Failure Categories Chart Data
   const categoryChartData = React.useMemo(() => {
     if (!failureData?.failures_by_category) return [];
     return Object.entries(failureData.failures_by_category).map(([cat, count]) => ({
@@ -95,7 +87,6 @@ export default function AdminAIAnalyticsPage() {
     }));
   }, [failureData]);
 
-  // Filtered Incidents Feed
   const filteredIncidents = React.useMemo(() => {
     if (!failureData?.recent_incidents) return [];
     return failureData.recent_incidents.filter((inc) => {
@@ -108,7 +99,6 @@ export default function AdminAIAnalyticsPage() {
     });
   }, [failureData, incidentFilter]);
 
-  // Cost Data Calculations
   const modelChartData = costData?.cost_by_model?.map((item) => ({
     model: item.model.replace("deepseek-", "DS ").replace("gemini-", "Gemini "),
     costInr: item.cost_inr,
@@ -116,7 +106,7 @@ export default function AdminAIAnalyticsPage() {
   })) || [];
 
   const timelineData = costData?.daily_cost_timeline?.map((item) => ({
-    date: item.date.slice(5),
+    date: item.date,
     costInr: item.cost_inr,
     costUsd: item.cost_usd,
   })) || [];
@@ -133,30 +123,32 @@ export default function AdminAIAnalyticsPage() {
   const errorBudgetConsumed = failureData?.slo?.error_budget_consumed_percent ?? 0;
   const isSloMet = sliAvailability >= targetSlo;
 
-  const latP50 = failureData?.latencies?.p50_latency_ms ?? failureData?.p50_latency_ms ?? 0;
-  const latP90 = failureData?.latencies?.p90_latency_ms ?? Math.round(latP50 * 1.5);
-  const latP95 = failureData?.latencies?.p95_latency_ms ?? failureData?.p95_latency_ms ?? Math.round(latP50 * 2.0);
-  const latP99 = failureData?.latencies?.p99_latency_ms ?? Math.round(latP50 * 2.8);
+  const latP50 = failureData?.latencies?.p50_latency_ms ?? failureData?.p50_latency_ms;
+  const latP90 = failureData?.latencies?.p90_latency_ms;
+  const latP95 = failureData?.latencies?.p95_latency_ms ?? failureData?.p95_latency_ms;
+  const latP99 = failureData?.latencies?.p99_latency_ms;
 
   const funnel = failureData?.cascade_funnel;
+
+  const formatLatency = (value?: number | null) => value == null ? "—" : value.toLocaleString() + " ms";
 
   const getCategoryBadgeClass = (category?: string) => {
     switch (category) {
       case "EMPTY_RESPONSE":
-        return "bg-rose-500/15 text-rose-400 border-rose-500/30";
+        return "bg-rose-500/15 text-destructive border-rose-500/30";
       case "TIMEOUT":
-        return "bg-amber-500/15 text-amber-400 border-amber-500/30";
+        return "bg-amber-500/15 text-warning border-amber-500/30";
       case "CONNECTION_ERROR":
-        return "bg-orange-500/15 text-orange-400 border-orange-500/30";
+        return "bg-orange-500/15 text-warning border-orange-500/30";
       case "TOKEN_TRUNCATION":
-        return "bg-purple-500/15 text-purple-400 border-purple-500/30";
+        return "bg-primary/15 text-primary border-primary/30";
       case "JSON_DECODE_ERROR":
       case "VALIDATION_ERROR":
-        return "bg-blue-500/15 text-blue-400 border-blue-500/30";
+        return "bg-blue-500/15 text-primary border-blue-500/30";
       case "RATE_LIMITED":
-        return "bg-yellow-500/15 text-yellow-400 border-yellow-500/30";
+        return "bg-yellow-500/15 text-warning border-yellow-500/30";
       case "AUTH_ERROR":
-        return "bg-red-500/15 text-red-400 border-red-500/30";
+        return "bg-red-500/15 text-destructive border-red-500/30";
       default:
         return "bg-slate-500/15 text-slate-400 border-slate-500/30";
     }
@@ -171,16 +163,16 @@ export default function AdminAIAnalyticsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="AI Observability, Model Failures & Cost Analytics"
-        description="Comprehensive monitoring of model failures, fallback recoveries, latency percentiles, and token expenditures."
+        title="AI analytics"
+        description="Review failures, fallback attempts, response times and costs by model."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "AI Reliability & Cost" }]}
-        badge="Live Telemetry Engine"
         actions={
           <div className="flex items-center gap-2">
             <select
               value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-              className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground focus:outline-hidden"
+              aria-label="Reporting period"
+              onChange={(e) => { sequence.current++; setLoading(true); setCostData(null); setFailureData(null); setSelectedIncident(null); setDays(Number(e.target.value)); }}
+              className="h-8 rounded-lg border border-border bg-card px-2.5 text-sm font-medium text-foreground focus:outline-hidden"
             >
               <option value={1}>Last 24 Hours</option>
               <option value={7}>Last 7 Days</option>
@@ -195,17 +187,16 @@ export default function AdminAIAnalyticsPage() {
               className="h-8 gap-1.5 text-xs"
             >
               <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              <span>Sync</span>
+              <span>Refresh</span>
             </Button>
           </div>
         }
       />
 
-      {/* Primary View Switcher */}
-      <div className="flex items-center gap-1 border-b border-border pb-2">
+      <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
         <button
           onClick={() => setActiveTab("reliability")}
-          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all cursor-pointer ${
             activeTab === "reliability"
               ? "bg-primary text-primary-foreground shadow-xs font-semibold"
               : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
@@ -214,7 +205,7 @@ export default function AdminAIAnalyticsPage() {
           <Activity className="size-3.5" />
           <span>Reliability & Model Failures</span>
           {failureData && failureData.failed_calls > 0 && (
-            <Badge variant="destructive" className="ml-1 text-[10px] px-1.5 py-0 h-4">
+            <Badge variant="destructive" className="ml-1 text-xs px-1.5 py-0 h-4">
               {failureData.failed_calls}
             </Badge>
           )}
@@ -222,7 +213,7 @@ export default function AdminAIAnalyticsPage() {
 
         <button
           onClick={() => setActiveTab("cost")}
-          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all cursor-pointer ${
             activeTab === "cost"
               ? "bg-primary text-primary-foreground shadow-xs font-semibold"
               : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
@@ -233,50 +224,54 @@ export default function AdminAIAnalyticsPage() {
         </button>
       </div>
 
-      {activeTab === "reliability" && (
+      {!(activeTab === "reliability" ? failureData : costData) && (
+        <p role="status" className="rounded-xl border bg-card p-6 text-sm">
+          {loading ? "Loading analytics…" : "Data unavailable for this period. Use Sync to retry."}
+        </p>
+      )}
+      {activeTab === "reliability" && failureData && (
         <div className="space-y-6">
-          {/* Availability SLO & Error Budget Banner */}
-          <div className="rounded-xl border border-border bg-card p-5 shadow-2xs">
+          {/* SLO & error budget */}
+          <div className="rounded-xl border border-border bg-card p-5">
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className={`size-5 ${isSloMet ? "text-emerald-400" : "text-rose-400"}`} />
-                  <h3 className="text-sm font-semibold text-foreground">
+                  <ShieldCheck className={`size-5 ${isSloMet ? "text-success" : "text-destructive"}`} />
+                  <h3 className="text-base font-semibold text-foreground">
                     Availability SLO Target: {targetSlo}% (Rolling {days}d)
                   </h3>
                   <Badge
                     variant={isSloMet ? "default" : "destructive"}
-                    className="text-[10px] font-mono px-2 py-0.5"
+                    className="text-xs font-mono px-2 py-0.5"
                   >
                     {isSloMet ? "SLO Compliant" : "SLO Breached"}
                   </Badge>
                 </div>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   Availability SLI measured end-to-end across model cascade waterfalls. Auto-healed fallbacks are counted as preserved uptime.
                 </p>
               </div>
 
               <div className="flex items-center gap-6">
                 <div>
-                  <div className="text-[10px] text-muted-foreground uppercase font-medium">Availability SLI</div>
-                  <div className={`text-xl font-bold font-mono ${isSloMet ? "text-emerald-400" : "text-rose-400"}`}>
+                  <div className="text-sm text-muted-foreground font-medium">Availability SLI</div>
+                  <div className={`text-xl font-bold font-mono ${isSloMet ? "text-success" : "text-destructive"}`}>
                     {loading ? "..." : `${sliAvailability.toFixed(2)}%`}
                   </div>
                 </div>
 
                 <div className="border-l border-border pl-6">
-                  <div className="text-[10px] text-muted-foreground uppercase font-medium">Error Budget Burn</div>
+                  <div className="text-sm text-muted-foreground font-medium">Error Budget Burn</div>
                   <div className="flex items-center gap-2">
                     <span className="text-xl font-bold font-mono text-foreground">
                       {loading ? "..." : `${errorBudgetConsumed.toFixed(1)}%`}
                     </span>
-                    <span className="text-[11px] text-muted-foreground">consumed</span>
+                    <span className="text-sm text-muted-foreground">consumed</span>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Visual Budget Bar */}
             <div className="mt-4 pt-3 border-t border-border/60">
               <div className="w-full bg-muted/60 h-2 rounded-full overflow-hidden">
                 <div
@@ -293,7 +288,6 @@ export default function AdminAIAnalyticsPage() {
             </div>
           </div>
 
-          {/* Reliability KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <AdminStatCard
               title="AI Failure Rate"
@@ -307,9 +301,9 @@ export default function AdminAIAnalyticsPage() {
               }
               icon={
                 errorRateStatus === "healthy" ? (
-                  <CheckCircle2 className="size-4 text-emerald-500" />
+                  <CheckCircle2 className="size-4 text-success" />
                 ) : (
-                  <AlertTriangle className="size-4 text-rose-500" />
+                  <AlertTriangle className="size-4 text-destructive" />
                 )
               }
               subtitle={`${failureData?.failed_calls ?? 0} failures / ${failureData?.total_ai_calls ?? 0} total requests`}
@@ -319,37 +313,35 @@ export default function AdminAIAnalyticsPage() {
               title="Fallback Recovery Rate"
               value={loading ? "..." : `${(failureData?.fallback_recovery_rate_percent ?? 100).toFixed(1)}%`}
               changeLabel="Auto-healed by secondary cascade"
-              icon={<RotateCcw className="size-4 text-emerald-400" />}
+              icon={<RotateCcw className="size-4 text-success" />}
               subtitle={`${failureData?.recovered_fallbacks ?? 0} saved of ${failureData?.total_fallbacks ?? 0} triggered`}
             />
 
             <AdminStatCard
               title="P50 Response Latency"
-              value={loading ? "..." : `${latP50.toLocaleString()}ms`}
+              value={loading ? "..." : formatLatency(latP50)}
               changeLabel="Median end-to-end response"
-              icon={<Clock className="size-4 text-sky-400" />}
-              subtitle={`P95: ${latP95.toLocaleString()}ms • P99: ${latP99.toLocaleString()}ms`}
+              icon={<Clock className="size-4 text-primary" />}
+              subtitle={`P95: ${formatLatency(latP95)} • P99: ${formatLatency(latP99)}`}
             />
 
             <AdminStatCard
               title="Active Primary Engine"
               value={loading ? "..." : (costData?.active_primary_provider || "deepseek").toUpperCase()}
               changeLabel="Auto fallback cascade ready"
-              icon={<Sparkles className="size-4 text-indigo-400" />}
+              icon={<Sparkles className="size-4 text-primary" />}
               subtitle={`Model: ${costData?.active_primary_model || "deepseek-coder"}`}
             />
           </div>
 
-          {/* Latency Distribution Percentiles & Cascade Waterfall Funnel */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Latency Percentile Curves */}
-            <div className="rounded-xl border border-border bg-card p-5 shadow-2xs space-y-4">
+            <div className="rounded-xl border border-border bg-card p-5 space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-border">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">Latency Percentiles (Distribution)</h3>
-                  <p className="text-xs text-muted-foreground">Measured from request dispatch to final token resolution</p>
+                  <h3 className="text-base font-semibold text-foreground">Latency Percentiles (Distribution)</h3>
+                  <p className="text-sm text-muted-foreground">Measured from request dispatch to final token resolution</p>
                 </div>
-                <Badge variant="outline" className="text-[10px] font-mono">
+                <Badge variant="outline" className="text-xs font-mono">
                   Percentile SLA
                 </Badge>
               </div>
@@ -362,24 +354,23 @@ export default function AdminAIAnalyticsPage() {
                   { label: "P99 (Tail)", val: latP99, target: "< 5,000ms" },
                 ].map((pct, idx) => (
                   <div key={idx} className="rounded-lg border border-border/80 bg-muted/20 p-3 text-center space-y-1">
-                    <div className="text-[10px] text-muted-foreground font-medium">{pct.label}</div>
+                    <div className="text-sm text-muted-foreground font-medium">{pct.label}</div>
                     <div className="text-base font-bold font-mono text-foreground">
-                      {loading ? "..." : `${pct.val.toLocaleString()}ms`}
+                      {loading ? "..." : formatLatency(pct.val)}
                     </div>
-                    <div className="text-[9px] text-emerald-400 font-mono">{pct.target}</div>
+                    <div className="text-xs text-success font-mono">{pct.target}</div>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Model Fallback Cascade Funnel */}
-            <div className="rounded-xl border border-border bg-card p-5 shadow-2xs space-y-3">
+            <div className="rounded-xl border border-border bg-card p-5 space-y-3">
               <div className="flex items-center justify-between pb-3 border-b border-border">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">Model Cascade Resilience Funnel</h3>
-                  <p className="text-xs text-muted-foreground">Step-down progression from primary calls to fallback recovery</p>
+                  <h3 className="text-base font-semibold text-foreground">Model Cascade Resilience Funnel</h3>
+                  <p className="text-sm text-muted-foreground">Step-down progression from primary calls to fallback recovery</p>
                 </div>
-                <Badge variant="outline" className="text-[10px] font-mono">
+                <Badge variant="outline" className="text-xs font-mono">
                   Gateway Waterfall
                 </Badge>
               </div>
@@ -393,7 +384,7 @@ export default function AdminAIAnalyticsPage() {
                   <span className="font-bold">{funnel?.total_requests ?? failureData?.total_ai_calls ?? 0}</span>
                 </div>
 
-                <div className="flex items-center justify-between p-2 rounded-md bg-emerald-500/10 text-emerald-400">
+                <div className="flex items-center justify-between p-2 rounded-md bg-emerald-500/10 text-success">
                   <span className="flex items-center gap-1.5 font-sans">
                     <CheckCircle2 className="size-3.5" />
                     Primary Hop Fulfilled (Direct):
@@ -403,7 +394,7 @@ export default function AdminAIAnalyticsPage() {
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between p-2 rounded-md bg-amber-500/10 text-amber-400">
+                <div className="flex items-center justify-between p-2 rounded-md bg-amber-500/10 text-warning">
                   <span className="flex items-center gap-1.5 font-sans">
                     <RotateCcw className="size-3.5" />
                     Auto-Healed by Secondary Fallback:
@@ -411,7 +402,7 @@ export default function AdminAIAnalyticsPage() {
                   <span className="font-bold">{funnel?.fallback_recovered ?? failureData?.recovered_fallbacks ?? 0}</span>
                 </div>
 
-                <div className="flex items-center justify-between p-2 rounded-md bg-rose-500/10 text-rose-400">
+                <div className="flex items-center justify-between p-2 rounded-md bg-rose-500/10 text-destructive">
                   <span className="flex items-center gap-1.5 font-sans">
                     <XCircle className="size-3.5" />
                     Terminal Cascade Exhaustion:
@@ -422,16 +413,14 @@ export default function AdminAIAnalyticsPage() {
             </div>
           </div>
 
-          {/* Model Failure & Error Category Visual Breakdown */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Failures by Model */}
-            <div className="rounded-xl border border-border bg-card p-5 shadow-2xs">
+            <div className="rounded-xl border border-border bg-card p-5">
               <div className="flex items-center justify-between pb-3 border-b border-border">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">Failures by Model</h3>
-                  <p className="text-xs text-muted-foreground">Which upstream providers fail or timeout most frequently</p>
+                  <h3 className="text-base font-semibold text-foreground">Failures by Model</h3>
+                  <p className="text-sm text-muted-foreground">Which upstream providers fail or timeout most frequently</p>
                 </div>
-                <Badge variant="outline" className="text-[10px] font-mono">
+                <Badge variant="outline" className="text-xs font-mono">
                   {modelFailuresChartData.length} models tracked
                 </Badge>
               </div>
@@ -439,44 +428,22 @@ export default function AdminAIAnalyticsPage() {
               <div className="h-60 pt-4 w-full">
                 {modelFailuresChartData.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-muted-foreground text-xs gap-1.5">
-                    <CheckCircle2 className="size-6 text-emerald-500/60" />
+                    <CheckCircle2 className="size-6 text-success" />
                     <span>Zero model failures recorded in this period!</span>
                   </div>
                 ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={modelFailuresChartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-border/40" />
-                      <XAxis dataKey="model" tickLine={false} axisLine={false} className="text-[10px] text-muted-foreground" />
-                      <YAxis tickLine={false} axisLine={false} className="text-[10px] font-mono text-muted-foreground" />
-                      <Tooltip
-                        content={({ active, payload }) => {
-                          if (active && payload && payload.length) {
-                            const d = payload[0].payload;
-                            return (
-                              <div className="rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs shadow-md font-mono">
-                                <p className="font-sans font-semibold text-foreground">{d.fullName}</p>
-                                <p className="text-rose-400">{d.failures} failure incidents</p>
-                              </div>
-                            );
-                          }
-                          return null;
-                        }}
-                      />
-                      <Bar dataKey="failures" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                  <Ranking rows={modelFailuresChartData.map(row => ({ name: row.fullName, value: row.failures }))} />
                 )}
               </div>
             </div>
 
-            {/* Failures by Taxonomy Category */}
-            <div className="rounded-xl border border-border bg-card p-5 shadow-2xs">
+            <div className="rounded-xl border border-border bg-card p-5">
               <div className="flex items-center justify-between pb-3 border-b border-border">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">Failure Taxonomy Breakdown</h3>
-                  <p className="text-xs text-muted-foreground">Distribution across Empty Responses, Truncations, and Timeouts</p>
+                  <h3 className="text-base font-semibold text-foreground">Failure Taxonomy Breakdown</h3>
+                  <p className="text-sm text-muted-foreground">Distribution across Empty Responses, Truncations, and Timeouts</p>
                 </div>
-                <Badge variant="outline" className="text-[10px] font-mono">
+                <Badge variant="outline" className="text-xs font-mono">
                   Category Rollup
                 </Badge>
               </div>
@@ -484,70 +451,32 @@ export default function AdminAIAnalyticsPage() {
               <div className="h-60 pt-4 w-full">
                 {categoryChartData.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-muted-foreground text-xs gap-1.5">
-                    <CheckCircle2 className="size-6 text-emerald-500/60" />
+                    <CheckCircle2 className="size-6 text-success" />
                     <span>No error categories logged in this timeframe.</span>
                   </div>
                 ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={categoryChartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-border/40" />
-                      <XAxis dataKey="category" tickLine={false} axisLine={false} className="text-[10px] text-muted-foreground" />
-                      <YAxis tickLine={false} axisLine={false} className="text-[10px] font-mono text-muted-foreground" />
-                      <Tooltip
-                        content={({ active, payload }) => {
-                          if (active && payload && payload.length) {
-                            const d = payload[0].payload;
-                            return (
-                              <div className="rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs shadow-md font-mono">
-                                <p className="font-sans font-semibold text-foreground">{d.rawCategory}</p>
-                                <p className="text-amber-400">{d.count} occurrences</p>
-                              </div>
-                            );
-                          }
-                          return null;
-                        }}
-                      />
-                      <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                        {categoryChartData.map((entry, index) => (
-                          <Cell
-                            key={`cell-${index}`}
-                            fill={
-                              entry.rawCategory === "EMPTY_RESPONSE"
-                                ? "#f43f5e"
-                                : entry.rawCategory === "TIMEOUT"
-                                ? "#f59e0b"
-                                : entry.rawCategory === "TOKEN_TRUNCATION"
-                                ? "#a855f7"
-                                : "#38bdf8"
-                            }
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
+                  <Ranking rows={categoryChartData.map(row => ({ name: row.category, value: row.count }))} />
                 )}
               </div>
             </div>
           </div>
 
-          {/* Live Recent AI Incidents & Failure Audit Feed */}
-          <div className="rounded-xl border border-border bg-card p-5 shadow-2xs space-y-4">
+          <div className="rounded-xl border border-border bg-card p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-border">
               <div>
-                <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
                   <span>Recent AI Incident Audit Feed</span>
-                  <Badge variant="outline" className="text-[11px] font-mono font-normal">
+                  <Badge variant="outline" className="text-xs font-mono font-normal">
                     {filteredIncidents.length} events
                   </Badge>
                 </h3>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   Click any incident to open the OpenTelemetry Cascade Waterfall Trace Drawer
                 </p>
               </div>
 
-              {/* Filter Pills */}
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] text-muted-foreground flex items-center gap-1 mr-1">
+                <span className="text-sm text-muted-foreground flex items-center gap-1 mr-1">
                   <Filter className="size-3" /> Filter:
                 </span>
                 {[
@@ -560,7 +489,7 @@ export default function AdminAIAnalyticsPage() {
                   <button
                     key={f.id}
                     onClick={() => setIncidentFilter(f.id)}
-                    className={`text-[11px] px-2.5 py-1 rounded-md transition-colors cursor-pointer border ${
+                    className={`text-xs px-2.5 py-1 rounded-md transition-colors cursor-pointer border ${
                       incidentFilter === f.id
                         ? "bg-primary text-primary-foreground border-primary font-medium"
                         : "bg-muted/40 text-muted-foreground hover:bg-muted border-border"
@@ -572,7 +501,6 @@ export default function AdminAIAnalyticsPage() {
               </div>
             </div>
 
-            {/* Incidents Table */}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -585,7 +513,7 @@ export default function AdminAIAnalyticsPage() {
                     <th className="py-2.5 px-3 text-right">Duration</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/60 font-mono text-[11px]">
+                <tbody className="divide-y divide-border/60 font-mono text-xs">
                   {filteredIncidents.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-8 text-center text-muted-foreground font-sans">
@@ -610,7 +538,7 @@ export default function AdminAIAnalyticsPage() {
                         </td>
                         <td className="py-2.5 px-3">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${getCategoryBadgeClass(
+                            className={`inline-flex items-center px-2 py-0.5 rounded text-sm font-semibold border ${getCategoryBadgeClass(
                               inc.failure_category
                             )}`}
                           >
@@ -619,12 +547,12 @@ export default function AdminAIAnalyticsPage() {
                         </td>
                         <td className="py-2.5 px-3 font-sans">
                           {inc.success ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-400 text-[11px] font-medium">
+                            <span className="inline-flex items-center gap-1 text-success text-sm font-medium">
                               <CheckCircle2 className="size-3" />
                               <span>Recovered via Fallback</span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-rose-400 text-[11px] font-medium">
+                            <span className="inline-flex items-center gap-1 text-destructive text-sm font-medium">
                               <XCircle className="size-3" />
                               <span>Failed (Unrecovered)</span>
                             </span>
@@ -646,21 +574,19 @@ export default function AdminAIAnalyticsPage() {
         </div>
       )}
 
-      {/* Interactive Trace Inspection Drawer / Modal */}
       {selectedIncident && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in duration-150">
           <div className="relative w-full max-w-2xl rounded-xl border border-border bg-card p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
-            {/* Modal Header */}
             <div className="flex items-start justify-between border-b border-border pb-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <Activity className="size-4 text-primary" />
                   <h3 className="text-base font-semibold text-foreground">Incident Trace Inspection</h3>
-                  <Badge variant={selectedIncident.success ? "default" : "destructive"} className="text-[10px]">
+                  <Badge variant={selectedIncident.success ? "default" : "destructive"} className="text-xs">
                     {selectedIncident.success ? "Auto-Healed" : "Terminal Failure"}
                   </Badge>
                 </div>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   OpenTelemetry GenAI Cascade Trail & Correlation Metadata
                 </p>
               </div>
@@ -672,43 +598,41 @@ export default function AdminAIAnalyticsPage() {
               </button>
             </div>
 
-            {/* Request Details Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 rounded-lg bg-muted/30 text-xs">
               <div>
-                <span className="text-[10px] text-muted-foreground uppercase font-medium">Task / Feature</span>
+                <span className="text-sm text-muted-foreground font-medium">Task / Feature</span>
                 <p className="font-semibold text-foreground">{selectedIncident.feature_name.toUpperCase()}</p>
               </div>
               <div>
-                <span className="text-[10px] text-muted-foreground uppercase font-medium">Timestamp</span>
+                <span className="text-sm text-muted-foreground font-medium">Timestamp</span>
                 <p className="font-mono text-foreground">{selectedIncident.timestamp}</p>
               </div>
               <div>
-                <span className="text-[10px] text-muted-foreground uppercase font-medium">Total Duration</span>
+                <span className="text-sm text-muted-foreground font-medium">Total Duration</span>
                 <p className="font-mono text-foreground">{selectedIncident.duration_ms ? `${selectedIncident.duration_ms}ms` : "-"}</p>
               </div>
               <div className="sm:col-span-2">
-                <span className="text-[10px] text-muted-foreground uppercase font-medium">Request ID</span>
+                <span className="text-sm text-muted-foreground font-medium">Request ID</span>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="font-mono text-sky-400 text-[11px] truncate">{selectedIncident.request_id || "N/A"}</span>
+                  <span className="font-mono text-primary text-xs truncate">{selectedIncident.request_id || "N/A"}</span>
                   {selectedIncident.request_id && (
                     <button
                       onClick={() => handleCopyRequestId(selectedIncident.request_id!)}
                       className="text-muted-foreground hover:text-foreground cursor-pointer p-0.5"
                     >
-                      {copiedId ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+                      {copiedId ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
                     </button>
                   )}
                 </div>
               </div>
               <div>
-                <span className="text-[10px] text-muted-foreground uppercase font-medium">Cost (USD)</span>
+                <span className="text-sm text-muted-foreground font-medium">Cost (USD)</span>
                 <p className="font-mono text-foreground">${selectedIncident.cost_usd ? selectedIncident.cost_usd.toFixed(6) : "0.000000"}</p>
               </div>
             </div>
 
-            {/* Cascade Waterfall Timeline */}
             <div className="space-y-3">
-              <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">
+              <h4 className="text-base font-semibold text-foreground">
                 Multi-Hop Cascade Waterfall
               </h4>
 
@@ -725,7 +649,7 @@ export default function AdminAIAnalyticsPage() {
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-[11px] text-muted-foreground">
+                          <span className="font-mono font-bold text-sm text-muted-foreground">
                             Attempt #{hop.attempt}
                           </span>
                           <span className="font-semibold text-foreground">
@@ -736,7 +660,7 @@ export default function AdminAIAnalyticsPage() {
                           <span className="font-mono text-muted-foreground">{hop.duration_ms}ms</span>
                           <Badge
                             variant={hop.status === "success" ? "default" : "destructive"}
-                            className="text-[10px] px-1.5 py-0"
+                            className="text-xs px-1.5 py-0"
                           >
                             {hop.status.toUpperCase()}
                           </Badge>
@@ -744,7 +668,7 @@ export default function AdminAIAnalyticsPage() {
                       </div>
 
                       {hop.error_type && (
-                        <div className="text-[11px] text-rose-400 font-mono mt-1">
+                        <div className="text-xs text-destructive font-mono mt-1">
                           <span className="font-semibold">[{hop.error_type}]</span> {hop.error_message}
                         </div>
                       )}
@@ -752,17 +676,16 @@ export default function AdminAIAnalyticsPage() {
                   ))}
                 </div>
               ) : (
-                <div className="p-3 rounded-lg border border-border bg-muted/20 text-xs text-muted-foreground">
+                <div className="p-3 rounded-lg border border-border bg-muted/20 text-sm text-muted-foreground">
                   <p>Primary model: <span className="font-mono text-foreground">{selectedIncident.model_identifier}</span></p>
                   <p className="mt-1">Error category: <span className="font-mono text-foreground">{selectedIncident.failure_category}</span></p>
                   {selectedIncident.error_message && (
-                    <p className="mt-1 text-rose-400 font-mono text-[11px]">{selectedIncident.error_message}</p>
+                    <p className="mt-1 text-destructive font-mono text-xs">{selectedIncident.error_message}</p>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Modal Actions */}
             <div className="flex justify-end pt-2 border-t border-border">
               <Button size="sm" variant="outline" onClick={() => setSelectedIncident(null)}>
                 Close
@@ -772,22 +695,21 @@ export default function AdminAIAnalyticsPage() {
         </div>
       )}
 
-      {activeTab === "cost" && (
+      {activeTab === "cost" && costData && (
         <div className="space-y-6">
-          {/* Cost KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <AdminStatCard
               title="Tokens Consumed"
               value={loading ? "..." : totalTokens.toLocaleString()}
               changeLabel="Prompt + Completion tokens"
-              icon={<Cpu className="size-4 text-sky-500" />}
+              icon={<Cpu className="size-4 text-primary" />}
               subtitle="Official rate registry accounting"
             />
             <AdminStatCard
               title="Total AI Cost (INR)"
               value={loading ? "..." : `₹${totalCostInr.toFixed(2)}`}
               changeLabel={`$${totalCostUsd.toFixed(4)} USD`}
-              icon={<DollarSign className="size-4 text-emerald-500" />}
+              icon={<DollarSign className="size-4 text-success" />}
               subtitle="Blended multi-provider cost"
             />
             <AdminStatCard
@@ -801,90 +723,37 @@ export default function AdminAIAnalyticsPage() {
               title="Avg Cost / 1k Solves"
               value={loading ? "..." : "₹1.42"}
               changeLabel="~ $0.016 USD per 1k"
-              icon={<Zap className="size-4 text-amber-500" />}
+              icon={<Zap className="size-4 text-warning" />}
               subtitle="Optimized with DeepSeek"
             />
           </div>
 
-          {/* Cost Charts Section */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Model Cost Comparison */}
-            <div className="rounded-xl border border-border bg-card p-5 shadow-2xs">
+            <div className="rounded-xl border border-border bg-card p-5">
               <div className="flex items-center justify-between pb-3 border-b border-border">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">Expenditure by Model</h3>
-                  <p className="text-xs text-muted-foreground">Calculated using official API pricing tiers</p>
+                  <h3 className="text-base font-semibold text-foreground">Expenditure by Model</h3>
+                  <p className="text-sm text-muted-foreground">Calculated using official API pricing tiers</p>
                 </div>
-                <span className="text-xs font-mono text-muted-foreground">₹ INR</span>
+                <span className="text-xs text-muted-foreground">₹ INR</span>
               </div>
 
               <div className="h-60 pt-4 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={modelChartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-border/40" />
-                    <XAxis dataKey="model" tickLine={false} axisLine={false} className="text-[10px] text-muted-foreground" />
-                    <YAxis tickLine={false} axisLine={false} tickFormatter={(v) => `₹${v}`} className="text-[10px] font-mono text-muted-foreground" />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          const d = payload[0].payload;
-                          return (
-                            <div className="rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs shadow-md font-mono">
-                              <p className="font-sans font-semibold text-foreground">{d.model}</p>
-                              <p className="text-sky-400">₹{d.costInr.toFixed(4)}</p>
-                              <p className="text-[10px] text-muted-foreground">${d.costUsd.toFixed(6)} USD</p>
-                            </div>
-                          );
-                        }
-                        return null;
-                      }}
-                    />
-                    <Bar dataKey="costInr" fill="#38bdf8" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <Ranking rows={modelChartData.map(row => ({ name: row.model, value: row.costInr, usd: row.costUsd }))} />
               </div>
             </div>
 
-            {/* Expenditure Timeline */}
-            <div className="rounded-xl border border-border bg-card p-5 shadow-2xs">
+            <div className="rounded-xl border border-border bg-card p-5">
               <div className="flex items-center justify-between pb-3 border-b border-border">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">Daily AI Cost Intake</h3>
-                  <p className="text-xs text-muted-foreground">Rolling token expense trajectory</p>
+                  <h3 className="text-base font-semibold text-foreground">Daily AI Cost Intake</h3>
+                  <p className="text-sm text-muted-foreground">Rolling token expense trajectory</p>
                 </div>
-                <span className="text-xs font-mono text-muted-foreground">₹ INR</span>
+                <span className="text-xs text-muted-foreground">₹ INR</span>
               </div>
 
               <div className="h-60 pt-4 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={timelineData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="aiCostGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.25} />
-                        <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-border/40" />
-                    <XAxis dataKey="date" tickLine={false} axisLine={false} className="text-[10px] text-muted-foreground" />
-                    <YAxis tickLine={false} axisLine={false} tickFormatter={(v) => `₹${v}`} className="text-[10px] font-mono text-muted-foreground" />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          const d = payload[0].payload;
-                          return (
-                            <div className="rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs shadow-md font-mono">
-                              <p className="font-sans font-semibold text-foreground">{d.date}</p>
-                              <p className="text-sky-400">₹{d.costInr.toFixed(4)}</p>
-                              <p className="text-[10px] text-muted-foreground">${d.costUsd.toFixed(6)} USD</p>
-                            </div>
-                          );
-                        }
-                        return null;
-                      }}
-                    />
-                    <Area type="monotone" dataKey="costInr" stroke="#38bdf8" strokeWidth={2} fillOpacity={1} fill="url(#aiCostGrad)" />
-                  </AreaChart>
-                </ResponsiveContainer>
+                <TrendPanel data={timelineData} label="Cost" />
               </div>
             </div>
           </div>

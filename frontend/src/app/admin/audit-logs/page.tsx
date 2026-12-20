@@ -55,7 +55,7 @@ export default function AdminAuditLogsPage() {
         return (
           <div className="flex items-center gap-2">
             <Shield className="size-3.5 text-primary" />
-            <span className="font-mono font-semibold text-xs text-foreground">
+            <span className="font-mono font-semibold text-sm text-foreground">
               {action}
             </span>
           </div>
@@ -69,7 +69,7 @@ export default function AdminAuditLogsPage() {
         const l = row.original;
         const actorId = l.admin_user_id || l.admin_id;
         return (
-          <span className="font-mono text-xs text-muted-foreground">
+          <span className="font-mono text-sm text-muted-foreground">
             {l.admin_email || (actorId ? `Admin (${actorId.slice(0, 8)})` : "System")}
           </span>
         );
@@ -82,11 +82,11 @@ export default function AdminAuditLogsPage() {
         const l = row.original;
         return (
           <div className="flex items-center gap-1.5 font-mono text-xs">
-            <Badge variant="outline" className="text-[10px] uppercase">
+            <Badge variant="outline" className="text-xs">
               {l.resource_type || "SYSTEM"}
             </Badge>
             {l.resource_id && (
-              <span className="text-muted-foreground text-[11px] truncate max-w-[120px]">
+              <span className="text-muted-foreground text-xs truncate max-w-[120px]">
                 {l.resource_id}
               </span>
             )}
@@ -98,7 +98,7 @@ export default function AdminAuditLogsPage() {
       accessorKey: "ip_address",
       header: ({ column }) => <DataTableColumnHeader column={column} title="IP Address" />,
       cell: ({ row }) => (
-        <span className="font-mono text-xs text-muted-foreground">
+        <span className="font-mono text-sm text-muted-foreground">
           {row.getValue("ip_address") || "127.0.0.1"}
         </span>
       ),
@@ -108,7 +108,7 @@ export default function AdminAuditLogsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Timestamp" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="font-mono text-xs text-muted-foreground">{dt ? new Date(dt).toLocaleString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleString() : "—"}</span>;
       },
     },
     {
@@ -120,7 +120,7 @@ export default function AdminAuditLogsPage() {
             variant="ghost"
             size="sm"
             onClick={() => setSelectedLog(l)}
-            className="h-7 gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="h-7 gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <Eye className="size-3.5" />
             <span>Details</span>
@@ -133,10 +133,9 @@ export default function AdminAuditLogsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Immutable Audit Logs"
-        description="Tamper-evident trail of administrative mutations, provider switches, fee grants, and policy changes."
+        title="Audit log"
+        description="Review changes to accounts, plans and platform settings."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Audit Logs" }]}
-        badge="SOC2 / Compliance Trail"
         actions={
           <Button
             variant="outline"
@@ -146,7 +145,7 @@ export default function AdminAuditLogsPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />
@@ -176,18 +175,18 @@ export default function AdminAuditLogsPage() {
           <div className="space-y-3 py-2 text-xs">
             <div className="grid grid-cols-2 gap-3 text-muted-foreground">
               <div>
-                <span className="text-[10px] uppercase font-mono block">Admin Actor</span>
+                <span className="text-xs font-mono block">Admin Actor</span>
                 <span className="font-mono text-foreground">{selectedLog?.admin_email || selectedLog?.admin_user_id || selectedLog?.admin_id || "System"}</span>
               </div>
               <div>
-                <span className="text-[10px] uppercase font-mono block">IP Address</span>
+                <span className="text-xs font-mono block">IP Address</span>
                 <span className="font-mono text-foreground">{selectedLog?.ip_address || "127.0.0.1"}</span>
               </div>
             </div>
 
             <div className="space-y-1">
-              <span className="text-[10px] uppercase font-mono text-muted-foreground block">Payload Details</span>
-              <pre className="max-h-60 overflow-auto rounded-lg bg-muted/60 p-3 font-mono text-[11px] text-foreground border border-border">
+              <span className="text-xs font-mono text-muted-foreground block">Payload Details</span>
+              <pre className="max-h-60 overflow-auto rounded-lg bg-muted/60 p-3 font-mono text-sm text-foreground border border-border">
                 {(() => {
                   if (selectedLog?.details) return JSON.stringify(selectedLog.details, null, 2);
                   if (selectedLog?.details_json) {

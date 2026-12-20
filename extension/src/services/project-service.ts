@@ -1,5 +1,5 @@
 /**
- * FastAC — Phase 7 Project Intelligence Service
+ * Project Intelligence Service
  * Provides typed methods for multi-file project import, architecture analysis,
  * task planning, coordinated patch application, and diagnostic error repair.
  */

@@ -12,6 +12,7 @@ from fastapi import HTTPException, status
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
+    require_verified_account,
     generate_secure_token,
     hash_token,
 )
@@ -77,12 +78,11 @@ class SessionService:
         Enforces plan-level concurrent session limit.
         Returns: (session, access_token, raw_refresh_token)
         """
+        require_verified_account(user.email_verified)
         now = utc_now()
 
-        # Clean expired sessions in a single bulk UPDATE without separate SELECT/commit
         await cls.clean_expired_sessions(db, user.id, commit=False)
 
-        # Retrieve active sessions
         active_sessions_query = select(UserSession).where(
             and_(
                 UserSession.user_id == user.id,
@@ -120,13 +120,11 @@ class SessionService:
                 old_s.revoked_at = now
                 revoked_ids.append(old_s.id)
 
-        # If previous session on this device existed, revoke it
         if existing_device_session:
             existing_device_session.session_status = SessionStatus.REVOKED.value
             existing_device_session.revoked_at = now
             revoked_ids.append(existing_device_session.id)
 
-        # Generate tokens
         raw_refresh_token = generate_secure_token(48)
         refresh_token_hash = hash_token(raw_refresh_token)
         expires_at = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
@@ -153,7 +151,6 @@ class SessionService:
         for rid in revoked_ids:
             await AuthCache.invalidate_session(rid)
 
-        # Generate short-lived JWT access token
         access_token = create_access_token(
             data={"sub": user.id, "email": user.email, "session_id": new_session.id, "device_id": device_id}
         )
@@ -189,7 +186,8 @@ class SessionService:
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        user_query = select(User).where(User.id == session.user_id)
+        # Serialize issuance with revocation and password resets on the user row.
+        user_query = select(User).where(User.id == session.user_id).with_for_update()
         user_res = await db.execute(user_query)
         user = user_res.scalars().first()
 
@@ -199,10 +197,14 @@ class SessionService:
                 detail="User account is suspended or disabled.",
             )
 
-        # REUSE DETECTION: If session was revoked or expired, revoke ALL active sessions
+        require_verified_account(user.email_verified)
+        if device_id and device_id != session.device_id:
+            raise HTTPException(status_code=403, detail="Session device mismatch.")
+        await db.refresh(session)
+
+        # Reuse detection: revoke all active sessions on compromised refresh token.
         sess_expires = ensure_utc(session.expires_at) or now
         if (session.session_status or "").upper() != SessionStatus.ACTIVE.value or sess_expires <= now:
-            # Compromise detected! Invalidate all sessions for this user immediately
             revoke_all_q = select(UserSession).where(
                 and_(UserSession.user_id == user.id, UserSession.session_status == SessionStatus.ACTIVE.value)
             )
@@ -246,11 +248,15 @@ class SessionService:
                 detail="This device has been revoked. Re-registration required.",
             )
 
-        # Mark old session rotated (revoked)
-        session.session_status = SessionStatus.REVOKED.value
-        session.revoked_at = now
+        # Only one concurrent refresh may consume this session.
+        rotated = await db.execute(
+            update(UserSession)
+            .where(UserSession.id == session.id, UserSession.session_status == SessionStatus.ACTIVE.value)
+            .values(session_status=SessionStatus.REVOKED.value, revoked_at=now)
+        )
+        if rotated.rowcount != 1:
+            raise HTTPException(status_code=401, detail="Session is no longer active.")
 
-        # Create new rotated session
         new_raw_refresh_token = generate_secure_token(48)
         new_hash = hash_token(new_raw_refresh_token)
         new_session = UserSession(
@@ -270,7 +276,6 @@ class SessionService:
         from app.services.auth_cache import AuthCache
         await AuthCache.invalidate_session(session.id)
 
-        # Issue new short-lived access token
         new_access_token = create_access_token(
             data={"sub": user.id, "email": user.email, "session_id": new_session.id, "device_id": session.device_id}
         )

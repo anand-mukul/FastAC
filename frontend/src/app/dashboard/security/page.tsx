@@ -20,7 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 
 export default function CustomerSecurityPage() {
-  const { user } = useAuth();
+  const { user, clearSession } = useAuth();
 
   // Password state
   const [currentPassword, setCurrentPassword] = React.useState("");
@@ -66,7 +66,8 @@ export default function CustomerSecurityPage() {
     try {
       setChangingPassword(true);
       await authApi.changePassword(currentPassword, newPassword);
-      toast.success("Password changed successfully.");
+      clearSession();
+      toast.success("Password changed. Sign in again with your new password.");
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -112,10 +113,10 @@ export default function CustomerSecurityPage() {
       {/* Page Header */}
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          Security &amp; Sessions
+          Security and sessions
         </h1>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          Manage your account credentials, password updates, and active device logins.
+        <p className="text-sm text-muted-foreground mt-0.5">
+          Change your password or sign out of other devices.
         </p>
       </div>
 
@@ -123,58 +124,66 @@ export default function CustomerSecurityPage() {
         {/* Left Column: Password Management */}
         <div className="space-y-6">
           <Card className="border-border bg-card">
-            <CardHeader className="pb-3 border-b border-border/50">
+            <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                <KeyRound className="size-4 text-indigo-500" />
-                <span>Change Password</span>
+                <KeyRound className="size-4 text-primary" />
+                <span>Change password</span>
               </CardTitle>
               <CardDescription className="text-xs">
-                Update your account password with Argon2id cryptographic protection.
+                Use 8–128 characters with uppercase and lowercase letters and a number. Changing your password signs you out on all devices.
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-4 space-y-4">
               {!isLocalAuth ? (
-                <div className="p-3 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground flex items-start gap-2">
-                  <ShieldAlert className="size-4 text-indigo-400 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-lg bg-muted/40 border border-border text-sm text-muted-foreground flex items-start gap-2">
+                  <ShieldAlert className="size-4 text-primary shrink-0 mt-0.5" />
                   <span>
-                    Your account uses Google OAuth authentication. Password changes are managed via your Google Account.
+                    Your account uses Google sign-in. Change your password in your Google Account.
                   </span>
                 </div>
               ) : (
                 <form onSubmit={handleChangePassword} className="space-y-3 text-xs">
                   <div className="space-y-1">
-                    <label className="font-medium text-foreground">Current Password</label>
+                    <label htmlFor="current-password" className="font-medium text-foreground">Current password</label>
                     <Input
+                      id="current-password"
+                      autoComplete="current-password"
                       type="password"
                       required
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       placeholder="••••••••••••"
-                      className="h-9 text-xs"
+                      className="h-11 text-base"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-medium text-foreground">New Password</label>
+                    <label htmlFor="new-password" className="font-medium text-foreground">New password</label>
                     <Input
+                      id="new-password"
+                      autoComplete="new-password"
+                      minLength={8} maxLength={128}
                       type="password"
                       required
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="At least 8 characters"
-                      className="h-9 text-xs"
+                      className="h-11 text-base"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-medium text-foreground">Confirm New Password</label>
+                    <label htmlFor="confirm-new-password" className="font-medium text-foreground">Confirm new password</label>
                     <Input
+                      id="confirm-new-password"
+                      autoComplete="new-password"
+                      minLength={8} maxLength={128}
                       type="password"
                       required
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter new password"
-                      className="h-9 text-xs"
+                      className="h-11 text-base"
                     />
                   </div>
 
@@ -182,15 +191,15 @@ export default function CustomerSecurityPage() {
                     <Button
                       type="submit"
                       disabled={changingPassword || !currentPassword || !newPassword || !confirmPassword}
-                      className="w-full h-9 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
+                      className="w-full h-11 text-sm font-medium bg-primary hover:bg-primary/90 text-primary-foreground"
                     >
                       {changingPassword ? (
                         <>
                           <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                          <span>Updating Password...</span>
+                          <span>Updating password…</span>
                         </>
                       ) : (
-                        <span>Update Password</span>
+                        <span>Update password</span>
                       )}
                     </Button>
                   </div>
@@ -199,39 +208,36 @@ export default function CustomerSecurityPage() {
             </CardContent>
           </Card>
 
-          {/* Account Security Overview Card */}
+          {/* Account security Overview Card */}
           <Card className="border-border bg-card">
-            <CardHeader className="pb-3 border-b border-border/50">
+            <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                <Shield className="size-4 text-emerald-500" />
-                <span>Security Overview</span>
+                <Shield className="size-4 text-success" />
+                <span>Security overview</span>
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-4 space-y-3 text-xs">
-              <div className="flex items-center justify-between pb-2 border-b border-border/50">
-                <span className="text-muted-foreground">Account Status</span>
-                <Badge variant="outline" className="bg-emerald-500/10 text-emerald-400 border-emerald-500/20 text-[10px]">
+              <div className="flex items-center justify-between pb-2 border-b border-border">
+                <span className="text-muted-foreground">Account status</span>
+                <Badge variant="outline" className="bg-emerald-500/10 text-success border-emerald-500/20 text-xs">
                   Active
                 </Badge>
               </div>
 
-              <div className="flex items-center justify-between pb-2 border-b border-border/50">
-                <span className="text-muted-foreground">Email Verification</span>
+              <div className="flex items-center justify-between pb-2 border-b border-border">
+                <span className="text-muted-foreground">Email verification</span>
                 {user?.email_verified ? (
-                  <Badge variant="outline" className="bg-emerald-500/10 text-emerald-400 border-emerald-500/20 text-[10px]">
+                  <Badge variant="outline" className="bg-emerald-500/10 text-success border-emerald-500/20 text-xs">
                     Verified
                   </Badge>
                 ) : (
-                  <Badge variant="outline" className="bg-amber-500/10 text-amber-400 border-amber-500/20 text-[10px]">
+                  <Badge variant="outline" className="bg-amber-500/10 text-warning border-amber-500/20 text-xs">
                     Unverified
                   </Badge>
                 )}
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Hash Algorithm</span>
-                <span className="font-mono text-[11px] text-foreground">Argon2id (Memory 64MB)</span>
-              </div>
+
             </CardContent>
           </Card>
         </div>
@@ -239,14 +245,14 @@ export default function CustomerSecurityPage() {
         {/* Right Column: Active Sessions */}
         <div className="lg:col-span-2 space-y-6">
           <Card className="border-border bg-card">
-            <CardHeader className="pb-3 border-b border-border/50 flex flex-row items-center justify-between">
+            <CardHeader className="pb-3 border-b border-border flex flex-wrap items-center justify-between gap-3">
               <div>
                 <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                  <Laptop className="size-4 text-indigo-500" />
-                  <span>Active Browser Sessions</span>
+                  <Laptop className="size-4 text-primary" />
+                  <span>Active sessions</span>
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Browser sessions currently authenticated to your FastAC account.
+                  Review devices signed in to FastAC.
                 </CardDescription>
               </div>
 
@@ -256,7 +262,7 @@ export default function CustomerSecurityPage() {
                   size="sm"
                   disabled={revokingAll}
                   onClick={handleRevokeAllSessions}
-                  className="h-8 text-xs text-rose-400 hover:text-rose-300 border-rose-500/30 hover:bg-rose-500/10"
+                  className="h-8 text-xs text-destructive hover:text-destructive border-rose-500/30 hover:bg-rose-500/10"
                 >
                   {revokingAll ? (
                     <Loader2 className="size-3.5 animate-spin mr-1.5" />
@@ -270,11 +276,11 @@ export default function CustomerSecurityPage() {
             <CardContent className="pt-4">
               {loadingSessions ? (
                 <div className="py-8 flex flex-col items-center justify-center gap-2 text-muted-foreground text-xs">
-                  <Loader2 className="size-5 animate-spin text-indigo-500" />
+                  <Loader2 className="size-5 animate-spin text-primary" />
                   <span>Loading active sessions...</span>
                 </div>
               ) : sessions.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground">
+                <div className="py-8 text-center text-sm text-muted-foreground">
                   No other active browser sessions found.
                 </div>
               ) : (
@@ -285,7 +291,7 @@ export default function CustomerSecurityPage() {
                       className="p-3.5 rounded-lg border border-border/60 bg-background/50 flex items-center justify-between gap-4 text-xs"
                     >
                       <div className="flex items-center gap-3">
-                        <div className="size-9 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
+                        <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
                           <Globe className="size-4" />
                         </div>
                         <div className="space-y-0.5">
@@ -294,16 +300,16 @@ export default function CustomerSecurityPage() {
                               {session.device_name || session.browser_name || "Web Portal Session"}
                             </span>
                             {session.is_current ? (
-                              <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-400 border-emerald-500/20 py-0">
+                              <Badge variant="outline" className="text-xs bg-emerald-500/10 text-success border-emerald-500/20 py-0">
                                 This Device
                               </Badge>
                             ) : (
-                              <Badge variant="secondary" className="text-[10px] py-0">
+                              <Badge variant="secondary" className="text-xs py-0">
                                 Active
                               </Badge>
                             )}
                           </div>
-                          <div className="flex items-center gap-3 text-[11px] text-muted-foreground font-mono">
+                          <div className="flex items-center gap-3 text-sm text-muted-foreground font-mono">
                             <span>Device ID: {session.device_id.slice(0, 12)}...</span>
                             <span>•</span>
                             <span className="flex items-center gap-1">
@@ -320,7 +326,7 @@ export default function CustomerSecurityPage() {
                           size="sm"
                           disabled={revokingId === session.id}
                           onClick={() => handleRevokeSession(session.id)}
-                          className="h-8 text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
+                          className="h-8 text-xs text-destructive hover:text-destructive hover:bg-rose-500/10"
                         >
                           {revokingId === session.id ? (
                             <Loader2 className="size-3.5 animate-spin" />

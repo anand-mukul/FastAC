@@ -163,10 +163,9 @@ export default function AdminSettingsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Global Platform Settings"
-        description="Emergency switches, broadcast announcements, rate capping, and customer onboarding controls."
+        title="Platform settings"
+        description="Manage registration, announcements, usage limits and maintenance."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Settings" }]}
-        badge="Live Production Configuration"
         actions={
           <Button
             variant="outline"
@@ -176,25 +175,25 @@ export default function AdminSettingsPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />
 
       <form onSubmit={handleSave} className="space-y-6">
         {/* Maintenance Mode & Safety */}
-        <div className="rounded-xl border border-border bg-card p-6 shadow-2xs space-y-4">
+        <div className="rounded-xl border border-border bg-card p-6 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-border">
             <div className="flex items-center gap-2">
-              <ShieldAlert className="size-4 text-amber-500" />
-              <h3 className="text-sm font-semibold text-foreground">Maintenance Mode</h3>
+              <ShieldAlert className="size-4 text-warning" />
+              <h3 className="text-base font-semibold text-foreground">Maintenance Mode</h3>
             </div>
             {maintenanceMode ? (
-              <Badge variant="destructive" className="font-mono text-[10px]">
+              <Badge variant="destructive" className="font-mono text-xs">
                 MAINTENANCE ACTIVE
               </Badge>
             ) : (
-              <Badge variant="outline" className="font-mono text-[10px] text-emerald-500 border-emerald-500/20 bg-emerald-500/10">
+              <Badge variant="outline" className="font-mono text-xs text-success border-emerald-500/20 bg-emerald-500/10">
                 NORMAL OPERATION
               </Badge>
             )}
@@ -202,8 +201,8 @@ export default function AdminSettingsPage() {
 
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
-              <span className="text-xs font-medium text-foreground">Enable Platform Maintenance Mode</span>
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
+              <span className="text-sm font-medium text-foreground">Enable Platform Maintenance Mode</span>
+              <p className="text-sm text-muted-foreground leading-relaxed">
                 When enabled, non-admin API requests will return 503 Service Unavailable with maintenance instructions. Admin access remains active.
               </p>
             </div>
@@ -220,10 +219,10 @@ export default function AdminSettingsPage() {
         </div>
 
         {/* Global Broadcast Announcement */}
-        <div className="rounded-xl border border-border bg-card p-6 shadow-2xs space-y-4">
+        <div className="rounded-xl border border-border bg-card p-6 space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-border">
             <Megaphone className="size-4 text-primary" />
-            <h3 className="text-sm font-semibold text-foreground">Broadcast Announcement Banner</h3>
+            <h3 className="text-base font-semibold text-foreground">Broadcast Announcement Banner</h3>
           </div>
 
           <div className="space-y-2 text-xs">
@@ -236,17 +235,17 @@ export default function AdminSettingsPage() {
               onChange={(e) => setAnnouncementBanner(e.target.value)}
               className="text-xs"
             />
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-sm text-muted-foreground">
               Leave blank to disable the announcement banner for users.
             </span>
           </div>
         </div>
 
         {/* AI & Registration Caps */}
-        <div className="rounded-xl border border-border bg-card p-6 shadow-2xs space-y-6">
+        <div className="rounded-xl border border-border bg-card p-6 space-y-6">
           <div className="flex items-center gap-2 pb-3 border-b border-border">
-            <Cpu className="size-4 text-sky-500" />
-            <h3 className="text-sm font-semibold text-foreground">AI Quota Safety & Customer Access</h3>
+            <Cpu className="size-4 text-primary" />
+            <h3 className="text-base font-semibold text-foreground">AI Quota Safety & Customer Access</h3>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
@@ -262,7 +261,7 @@ export default function AdminSettingsPage() {
                 onChange={(e) => setDailyCap(Number(e.target.value))}
                 className="font-mono text-xs"
               />
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-sm text-muted-foreground">
                 Emergency breaker: stops all AI generation if total requests exceed this threshold in a 24h window.
               </span>
             </div>
@@ -270,7 +269,7 @@ export default function AdminSettingsPage() {
             <div className="flex items-start justify-between gap-4 pt-1">
               <div className="space-y-1">
                 <span className="font-medium text-foreground block">Allow New User Registrations</span>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   If disabled, new user signups via `/api/auth/register` will be rejected.
                 </p>
               </div>
@@ -289,7 +288,7 @@ export default function AdminSettingsPage() {
 
         {/* Save Bar */}
         <div className="flex items-center justify-between pt-2">
-          <span className="text-xs text-muted-foreground font-mono">
+          <span className="text-sm text-muted-foreground font-mono">
             Last updated: {settings?.updated_at ? new Date(settings.updated_at).toLocaleString() : "Never"}
           </span>
           <Button type="submit" size="sm" disabled={saving} className="gap-1.5 text-xs">
@@ -300,13 +299,13 @@ export default function AdminSettingsPage() {
       </form>
 
       {/* Extension OTA & Remote DOM Selectors */}
-      <form onSubmit={handleSaveOta} className="rounded-xl border border-border bg-card p-6 shadow-2xs space-y-6">
+      <form onSubmit={handleSaveOta} className="rounded-xl border border-border bg-card p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border">
           <div className="flex items-center gap-2">
-            <Blocks className="size-4 text-violet-500" />
+            <Blocks className="size-4 text-primary" />
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Extension OTA & Remote Selectors</h3>
-              <p className="text-[11px] text-muted-foreground">
+              <h3 className="text-base font-semibold text-foreground">Extension OTA & Remote Selectors</h3>
+              <p className="text-sm text-muted-foreground">
                 Push live version gates, deprecated model remaps, and CodeChef DOM selectors without republishing the extension.
               </p>
             </div>
@@ -314,10 +313,10 @@ export default function AdminSettingsPage() {
           <div className="flex items-center gap-3">
             <Badge
               variant="outline"
-              className={`font-mono text-[10px] ${
+              className={`font-mono text-xs ${
                 otaEnabled
-                  ? "text-emerald-500 border-emerald-500/20 bg-emerald-500/10"
-                  : "text-amber-500 border-amber-500/20 bg-amber-500/10"
+                  ? "text-success border-emerald-500/20 bg-emerald-500/10"
+                  : "text-warning border-amber-500/20 bg-amber-500/10"
               }`}
             >
               {otaEnabled ? "OTA OVERRIDES ACTIVE" : "OTA OVERRIDES DISABLED"}
@@ -329,7 +328,7 @@ export default function AdminSettingsPage() {
                 onChange={(e) => setOtaEnabled(e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-muted peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-violet-500" />
+              <div className="w-11 h-6 bg-muted peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary" />
             </label>
           </div>
         </div>
@@ -393,7 +392,7 @@ export default function AdminSettingsPage() {
               value={otaRemapsText}
               onChange={(e) => setOtaRemapsText(e.target.value)}
               spellCheck={false}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] leading-relaxed focus:outline-hidden focus:ring-1 focus:ring-primary"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm leading-relaxed focus:outline-hidden focus:ring-1 focus:ring-primary"
             />
           </div>
           <div className="space-y-1.5">
@@ -403,7 +402,7 @@ export default function AdminSettingsPage() {
               value={otaSelectorsText}
               onChange={(e) => setOtaSelectorsText(e.target.value)}
               spellCheck={false}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] leading-relaxed focus:outline-hidden focus:ring-1 focus:ring-primary"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm leading-relaxed focus:outline-hidden focus:ring-1 focus:ring-primary"
             />
           </div>
         </div>
@@ -415,7 +414,7 @@ export default function AdminSettingsPage() {
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <span className="text-xs text-muted-foreground font-mono">
+          <span className="text-sm text-muted-foreground font-mono">
             OTA updated: {otaConfig?.updated_at ? new Date(otaConfig.updated_at).toLocaleString() : "Defaults"}
           </span>
           <div className="flex items-center gap-2">

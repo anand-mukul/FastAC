@@ -139,15 +139,16 @@ export const AIActions: React.FC<AIActionsProps> = ({
     };
     loadSession();
 
+    if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) return;
     const storageListener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
       if (areaName !== 'local') return;
       if (changes[MULTIFILE_SESSION_STORAGE_KEY]) {
         setMultiFileSession(changes[MULTIFILE_SESSION_STORAGE_KEY].newValue || null);
       }
     };
-    chrome.storage?.onChanged?.addListener(storageListener);
+    chrome.storage.onChanged.addListener(storageListener);
     return () => {
-      chrome.storage?.onChanged?.removeListener(storageListener);
+      chrome.storage.onChanged.removeListener(storageListener);
     };
   }, []);
 
@@ -1066,7 +1067,6 @@ export const AIActions: React.FC<AIActionsProps> = ({
 
   return (
     <div className="flex flex-col gap-2.5">
-      {/* Apple Segmented Mode Toggle */}
       <div role="tablist" aria-label="Practice mode" className="fa-segment-track flex items-center text-[11.5px]">
         <button
           role="tab"

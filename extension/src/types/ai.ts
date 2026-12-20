@@ -1,5 +1,5 @@
 /**
- * FastAC — Phase 3 AI Backend Contracts & Data Transfer Objects (DTO)
+ * AI backend DTOs
  */
 
 export interface ExampleCaseDTO {

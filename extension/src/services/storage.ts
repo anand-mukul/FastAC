@@ -11,6 +11,8 @@
  */
 
 import { CryptoVault, EncryptedPayload } from './crypto-vault';
+import { resetAiModeFields, resolveAiModeForAccount } from './ai-mode';
+import type { SubscriptionSummary, UserProfile } from '../types/auth';
 
 export type AIMode = 'managed' | 'byok' | 'free';
 
@@ -19,6 +21,8 @@ export interface UserSettings {
   backendUrl: string;
   activeProvider: string;
   aiMode: AIMode;
+  aiModeOwnerUserId?: string;
+  aiModeExplicit?: boolean;
   selectedModel: string;
   byokVault: Record<string, string>;
   safeWorkflowEnabled: boolean;
@@ -116,6 +120,8 @@ const DEFAULT_SETTINGS: UserSettings = {
   backendUrl: getDefaultApiBaseUrl(),
   activeProvider: 'openrouter',
   aiMode: 'free',
+  aiModeOwnerUserId: undefined,
+  aiModeExplicit: false,
   selectedModel: DEFAULT_FREE_MODEL,
   byokVault: {},
   safeWorkflowEnabled: true,
@@ -260,6 +266,8 @@ export class StorageService {
             backendUrl: this.sanitizeBackendUrl(raw.backendUrl),
             activeProvider: typeof raw.activeProvider === 'string' ? raw.activeProvider : 'openrouter',
             aiMode: (['managed', 'byok', 'free'].includes(raw.aiMode) ? raw.aiMode : 'free') as AIMode,
+            aiModeOwnerUserId: typeof raw.aiModeOwnerUserId === 'string' && raw.aiModeOwnerUserId ? raw.aiModeOwnerUserId : undefined,
+            aiModeExplicit: raw.aiModeExplicit === true,
             selectedModel: normalizeSelectedModel(raw.selectedModel),
             byokVault: vault, // Loaded strictly from decrypted vault
             safeWorkflowEnabled: typeof raw.safeWorkflowEnabled === 'boolean' ? raw.safeWorkflowEnabled : true,
@@ -418,6 +426,52 @@ export class StorageService {
         chrome.storage.local.set({ [ENGINE_STATUS_KEY]: status }, () => resolve());
       });
     }
+  }
+
+  public static async clearByokVault(): Promise<void> {
+    this.memorySessionVault = {};
+    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+      await chrome.storage.session.remove([SESSION_VAULT_KEY]).catch(() => {});
+    }
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await chrome.storage.local.remove([ENCRYPTED_VAULT_KEY]).catch(() => {});
+    }
+  }
+
+  public static async resetAiModePreference(options: { clearVault?: boolean } = {}): Promise<void> {
+    if (options.clearVault) {
+      await this.clearByokVault();
+    }
+    const resetFields = resetAiModeFields();
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const res = await chrome.storage.local.get([SETTINGS_KEY]);
+      const raw = res?.[SETTINGS_KEY] && typeof res[SETTINGS_KEY] === 'object' ? res[SETTINGS_KEY] : {};
+      const updated = {
+        ...DEFAULT_SETTINGS,
+        ...raw,
+        ...resetFields,
+        byokVault: {},
+        lastUpdated: Date.now(),
+      };
+      await chrome.storage.local.set({ [SETTINGS_KEY]: updated });
+    } else {
+      this.memorySettings = {
+        ...this.memorySettings,
+        ...resetFields,
+        byokVault: {},
+        lastUpdated: Date.now(),
+      };
+    }
+  }
+
+  public static async reconcileAiMode(
+    user: UserProfile | null | undefined,
+    subscription: SubscriptionSummary | null | undefined
+  ): Promise<UserSettings> {
+    const current = await this.getSettings();
+    const { patch } = resolveAiModeForAccount(current, user, subscription);
+    if (!patch) return current;
+    return this.saveSettings(patch);
   }
 
   /**

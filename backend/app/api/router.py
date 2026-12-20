@@ -33,20 +33,20 @@ api_router = APIRouter(prefix="/api")
 api_router.include_router(health.router)
 api_router.include_router(extension_config.router)
 
-# Phase 6: Authentication, Devices & Sessions
+# Authentication, Devices & Sessions
 api_router.include_router(auth.router)
 api_router.include_router(devices.router)
 api_router.include_router(sessions.router)
 
-# Phase 6: Subscriptions, Entitlements & Payments
+# Subscriptions, Entitlements & Payments
 api_router.include_router(subscriptions.router)
 api_router.include_router(payments.router)
 
-# Phase 7: Multi-File Project Intelligence & Spring Boot Agent
+# Multi-File Project Intelligence & Spring Boot Agent
 api_router.include_router(projects.router)
 api_router.include_router(tasks.router)
 
-# Phase 8: Analytics, Admin Governance, Feedback, Feature Requests & Support
+# Analytics, Admin Governance, Feedback, Feature Requests & Support
 api_router.include_router(analytics.router)
 api_router.include_router(admin.router)
 api_router.include_router(feedback.router)

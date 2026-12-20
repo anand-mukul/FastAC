@@ -111,7 +111,7 @@ async def lifespan(app: FastAPI):
     await init_db()
     await _init_active_ai_provider()
 
-    # Warm shared platform settings and OTA config caches on startup so first requests avoid Redis misses
+    # Warm shared platform settings and OTA config caches on startup.
     try:
         from app.db.session import async_session_factory
         from app.services.platform_settings import seed_platform_settings_cache
@@ -183,8 +183,6 @@ app = FastAPI(
 # Idempotency cache: key -> (timestamp, status_code, body_bytes, headers_dict)
 _idempotency_cache: Dict[str, Tuple[float, int, bytes, Dict[str, str]]] = {}
 
-# Configure CORS Middleware
-# Allows localhost dev servers and Chrome Extension origins (chrome-extension://*)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -229,7 +227,7 @@ app.add_middleware(
 
 def _build_idempotency_cache_key(request: Request, raw_key: str) -> str:
     """Scopes Idempotency-Key strictly by HTTP method, route path, and caller identity."""
-    auth_hdr = request.headers.get("authorization", "")
+    auth_hdr = request.headers.get("authorization", "") or request.cookies.get("fastac_access_token", "")
     if auth_hdr:
         caller_scope = hashlib.sha256(auth_hdr.encode("utf-8")).hexdigest()[:16]
     else:
@@ -249,7 +247,9 @@ async def security_and_tracing_middleware(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
     request.state.request_id = request_id
     set_request_id(request_id)
-    idempotency_key = request.headers.get("idempotency-key")
+    # Authentication mutations must never replay a cached token or cookie.
+    is_auth = request.url.path.startswith("/api/auth/")
+    idempotency_key = None if is_auth else request.headers.get("idempotency-key")
     scoped_idem_key = _build_idempotency_cache_key(request, idempotency_key) if (idempotency_key and request.method == "POST") else None
 
     from app.services.platform_settings import get_platform_settings, sync_active_ai_provider_from_cache
@@ -309,6 +309,18 @@ async def security_and_tracing_middleware(request: Request, call_next):
             if cached and (time.time() - cached[0]) < 15.0:
                 _, cached_status, cached_body, cached_headers = cached
 
+        if cached_body is not None and (request.headers.get("authorization") or request.cookies.get("fastac_access_token")):
+            # Cached data must not remain readable after logout or credential
+            # revocation. On denial let the endpoint return its normal error.
+            from app.db.session import async_session_factory
+            from app.services.entitlement_service import bearer_scheme, resolve_user_and_session
+            try:
+                async with async_session_factory() as db:
+                    await resolve_user_and_session(
+                        await bearer_scheme(request), db, request.headers.get("x-device-id"), request,
+                    )
+            except HTTPException:
+                cached_body = None
         if cached_body is not None:
             logger.info("Idempotent request cache hit (key=%s)", scoped_idem_key[:12])
             resp_headers = dict(cached_headers)
@@ -345,7 +357,9 @@ async def security_and_tracing_middleware(request: Request, call_next):
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Referrer-Policy"] = "no-referrer" if is_auth else "strict-origin-when-cross-origin"
+        if is_auth:
+            response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-XSS-Protection"] = "1; mode=block"
 
         if settings.ENVIRONMENT == "production":
@@ -431,12 +445,15 @@ async def custom_http_exception_handler(request: Request, exc: StarletteHTTPExce
         503: "SERVICE_UNAVAILABLE",
         504: "GATEWAY_TIMEOUT",
     }
-    error_code = code_map.get(exc.status_code, f"HTTP_{exc.status_code}")
+    error_code = getattr(exc, "error_code", None) or code_map.get(exc.status_code, f"HTTP_{exc.status_code}")
     request_id = getattr(request.state, "request_id", "unknown")
 
-    headers = {"X-Request-ID": request_id}
+    headers = {**(exc.headers or {}), "X-Request-ID": request_id}
+    retry_after = None
     if exc.status_code == 429:
-        headers["Retry-After"] = "5"
+        raw_retry = headers.get("Retry-After", "")
+        retry_after = int(raw_retry) if raw_retry.isdigit() else 5
+        headers["Retry-After"] = str(retry_after)
 
     return JSONResponse(
         status_code=exc.status_code,
@@ -446,7 +463,7 @@ async def custom_http_exception_handler(request: Request, exc: StarletteHTTPExce
             "error_code": error_code,
             "detail": exc.detail,
             "request_id": request_id,
-            "retry_after": 5 if exc.status_code == 429 else None,
+            "retry_after": retry_after,
             "timestamp": time.time(),
         },
     )

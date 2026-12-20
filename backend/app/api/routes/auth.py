@@ -5,13 +5,19 @@ Provides registration, Argon2id login, token refresh rotation, email verificatio
 
 from datetime import timedelta
 from typing import Optional
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select, and_
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.security import (
+    AuthError,
+    require_verified_account,
     enforce_scoped_rate_limit,
     hash_password,
     verify_password,
@@ -21,10 +27,11 @@ from app.core.security import (
     resolve_rate_limit_client_id,
     validate_password_strength,
 )
-from app.db.base import utc_now
+from app.db.base import generate_uuid, utc_now
 from app.db.session import get_db
 from app.models.user import User
-from app.models.enums import AccountStatus, AuthProvider, UserRole
+from app.models.enums import AccountStatus, AuthProvider, SessionStatus, UserRole
+from app.models.session import UserSession
 from app.schemas.auth import (
     ForgotPasswordRequest,
     RefreshTokenRequest,
@@ -80,6 +87,54 @@ def _clear_web_auth_cookies(response: Response) -> None:
     response.delete_cookie(key="fastac_refresh_token", path="/api/auth", secure=is_prod, samesite="lax")
 
 
+def _delivery_error() -> AuthError:
+    return AuthError(
+        status.HTTP_503_SERVICE_UNAVAILABLE, "EMAIL_DELIVERY_FAILED",
+        "Email delivery is unavailable. Please request another email in a few minutes.",
+    )
+
+
+async def _issue_email_token(db: AsyncSession, user: User, *, reset: bool) -> None:
+    """Persist only the hash. Restore the previous link if delivery fails."""
+    token = generate_secure_token(32)
+    digest = hash_token(token)
+    if reset:
+        hash_col, expires_col = User.reset_token_hash, User.reset_expires_at
+        ttl = settings.PASSWORD_RESET_TOKEN_EXPIRE_HOURS
+        send = NotificationService.send_password_reset_email
+    else:
+        hash_col, expires_col = User.verification_token_hash, User.verification_expires_at
+        ttl = settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS
+        send = NotificationService.send_verification_email
+
+    old_hash = getattr(user, hash_col.key)
+    old_expiry = getattr(user, expires_col.key)
+    uid, email = user.id, user.email
+    statement = update(User).where(
+        User.id == uid, User.account_status == AccountStatus.ACTIVE.value, hash_col == old_hash
+    )
+    if not reset:
+        statement = statement.where(User.email_verified.is_(False))
+    result = await db.execute(statement.values({
+        hash_col: digest, expires_col: utc_now() + timedelta(hours=ttl),
+    }))
+    await db.commit()
+    if result.rowcount != 1:
+        return  # A concurrent request superseded this one.
+    try:
+        delivered = await send(email, token)
+    except Exception:
+        # Never attach SMTP exception text, which may contain auth secrets.
+        delivered = False
+    if not delivered:
+        await db.execute(
+            update(User).where(User.id == uid, hash_col == digest)
+            .values({hash_col: old_hash, expires_col: old_expiry})
+        )
+        await db.commit()
+        raise _delivery_error()
+
+
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register_user(
     payload: UserRegisterRequest,
@@ -99,48 +154,46 @@ async def register_user(
 
     email = normalize_email(payload.email)
 
-    # Validate password strength
     valid_pwd, reason = validate_password_strength(payload.password)
     if not valid_pwd:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
 
-    # Check duplicate email
-    query = select(User).where(User.email == email)
-    result = await db.execute(query)
-    if result.scalars().first():
-        # Prevent account enumeration with generic message
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="An account with this email address already exists.",
-        )
-
-    pwd_hash = hash_password(payload.password)
-    verif_token = generate_secure_token(32)
-    verif_hash = hash_token(verif_token)
-    verif_expires = utc_now() + timedelta(hours=settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS)
+    # Return the same public shape on duplicate signup. Never return the
+    # existing user's profile, change their credentials or trigger a login.
+    name = payload.display_name.strip() or "Developer"
+    receipt = UserResponse(
+        id=generate_uuid(), email=email, display_name=name, email_verified=False, created_at=utc_now(),
+    )
+    pwd_hash = await run_in_threadpool(hash_password, payload.password)
+    if await db.scalar(select(User.id).where(User.email == email)):
+        return receipt
 
     user = User(
+        id=receipt.id,
+        created_at=receipt.created_at,
         email=email,
         password_hash=pwd_hash,
-        display_name=payload.display_name.strip() or "Developer",
+        display_name=name,
         email_verified=False,
         auth_provider=AuthProvider.LOCAL.value,
         role=UserRole.USER.value,
         account_status=AccountStatus.ACTIVE.value,
-        verification_token_hash=verif_hash,
-        verification_expires_at=verif_expires,
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if await db.scalar(select(User.id).where(User.email == email)):
+            return receipt
+        raise
     await db.refresh(user)
 
-    # Automatically provision default Free subscription tier
     await SubscriptionService.get_or_create_user_subscription(db, user.id)
 
-    # Send verification notification
-    await NotificationService.send_verification_email(email, verif_token)
+    await _issue_email_token(db, user, reset=False)
 
-    return user
+    return receipt
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -161,12 +214,12 @@ async def login_user(
     await enforce_scoped_rate_limit("auth_login_ip", client_ip, limit=10, window_seconds=60)
     await enforce_scoped_rate_limit("auth_login_email", email_bucket, limit=5, window_seconds=60, apply_test_multiplier=False)
 
-    query = select(User).where(User.email == email)
+    query = select(User).where(User.email == email).with_for_update()
     result = await db.execute(query)
     user = result.scalars().first()
 
     # Generic error message to prevent account enumeration
-    if not user or not verify_password(payload.password, user.password_hash):
+    if not user or not user.password_hash or not await run_in_threadpool(verify_password, payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
@@ -179,7 +232,8 @@ async def login_user(
             detail="Account is disabled or suspended.",
         )
 
-    # Register/associate device
+    require_verified_account(user.email_verified)
+
     device_id = payload.device_id or generate_secure_token(16)
     dev_request = DeviceRegisterRequest(
         device_id=device_id,
@@ -190,11 +244,9 @@ async def login_user(
     )
     await DeviceService.register_device(db, user, dev_request, commit=False)
 
-    # Derive privacy-conscious IP hash from trusted proxy / socket peer
     ip_hash = hash_token(client_ip)[:16]
     user_agent = request.headers.get("user-agent", "")
 
-    # Create active session (enforces concurrent session limit per plan)
     session, access_token, raw_refresh_token = await SessionService.create_session(
         db=db,
         user=user,
@@ -282,54 +334,49 @@ async def login_with_google(
             )
         email = normalize_email(raw_email)
         google_sub = idinfo.get("sub")
+        if not isinstance(google_sub, str) or not google_sub or len(google_sub) > 100:
+            raise HTTPException(status_code=401, detail="Invalid Google identity.")
         display_name = idinfo.get("name") or idinfo.get("given_name") or email.split("@")[0]
-        email_verified = True
+        # Only Google-managed Gmail and Workspace addresses establish
+        # current mailbox ownership. Third-party addresses use our email loop.
+        authoritative = email.endswith("@gmail.com") or bool(idinfo.get("hd"))
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid Google ID token: {str(e)}",
+            detail="Invalid Google ID token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Check existing user by email or google_id
-    query = select(User).where((User.email == email) | (User.google_id == google_sub))
-    result = await db.execute(query)
-    user = result.scalars().first()
-
-    if not user:
+    matches = (await db.scalars(
+        select(User).where((User.email == email) | (User.google_id == google_sub)).with_for_update()
+    )).all()
+    if matches:
+        user = matches[0]
+        if len(matches) != 1 or user.google_id != google_sub or user.email != email:
+            raise AuthError(403, "ACCOUNT_LINK_REQUIRED", "Use your existing sign-in method for this account.")
+    else:
+        from app.services.platform_settings import get_platform_settings
+        if not (await get_platform_settings(db)).get("allow_new_registrations", True):
+            raise HTTPException(status_code=403, detail="New registrations are temporarily disabled.")
         user = User(
-            email=email,
-            password_hash=hash_password(generate_secure_token(32)),
-            display_name=display_name,
-            auth_provider=AuthProvider.GOOGLE.value,
-            google_id=google_sub,
-            email_verified=bool(email_verified),
-            role=UserRole.USER.value,
+            email=email, password_hash=None, display_name=display_name[:100],
+            auth_provider=AuthProvider.GOOGLE.value, google_id=google_sub,
+            email_verified=authoritative, role=UserRole.USER.value,
             account_status=AccountStatus.ACTIVE.value,
         )
         db.add(user)
         await db.commit()
         await db.refresh(user)
-
-        # Provision default Free subscription tier
         await SubscriptionService.get_or_create_user_subscription(db, user.id)
-    else:
-        if not user.google_id and google_sub:
-            user.google_id = google_sub
-        if not user.email_verified and email_verified:
-            user.email_verified = True
-        user.last_login_at = utc_now()
-        await db.commit()
+        if not authoritative:
+            await _issue_email_token(db, user, reset=False)
 
-    if (user.account_status or "").upper() != AccountStatus.ACTIVE.value:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is disabled or suspended.",
-        )
+    if user.account_status != AccountStatus.ACTIVE.value:
+        raise HTTPException(status_code=403, detail="Account is disabled or suspended.")
+    require_verified_account(user.email_verified)
 
-    # Register/associate device (Layer 1)
     device_id = payload.device_id or generate_secure_token(16)
     dev_request = DeviceRegisterRequest(
         device_id=device_id,
@@ -340,12 +387,10 @@ async def login_with_google(
     )
     await DeviceService.register_device(db, user, dev_request, commit=False)
 
-    # Derive privacy-conscious IP hash from trusted proxy / socket peer
     client_ip = resolve_rate_limit_client_id(request)
     ip_hash = hash_token(client_ip)[:16]
     user_agent = request.headers.get("user-agent", "")
 
-    # Create active session (Layer 2 concurrent limits)
     session, access_token, raw_refresh_token = await SessionService.create_session(
         db=db,
         user=user,
@@ -451,70 +496,33 @@ async def verify_email_token(
     now = utc_now()
     token_hash = hash_token(payload.token.strip())
 
-    query = select(User).where(
-        and_(
+    uid = await db.scalar(
+        update(User)
+        .where(
             User.verification_token_hash == token_hash,
             User.verification_expires_at > now,
+            User.email_verified.is_(False),
+            User.account_status == AccountStatus.ACTIVE.value,
         )
+        .values(email_verified=True, verification_token_hash=None, verification_expires_at=None)
+        .returning(User.id)
     )
-    result = await db.execute(query)
-    user = result.scalars().first()
+    if not uid:
+        raise AuthError(400, "INVALID_VERIFICATION_TOKEN", "Invalid or expired verification token.")
 
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired verification token.",
-        )
-
-    user.email_verified = True
-    user.verification_token_hash = None
-    user.verification_expires_at = None
-    await db.commit()
-    from app.services.auth_cache import AuthCache
-    await AuthCache.invalidate_user(user.id)
-
+    # This commits the verification and revocation together, then invalidates
+    # the profile cache. A session created before rollout cannot be resurrected.
+    await SessionService.terminate_all_sessions(db, uid)
     return {"success": True, "message": "Email verified successfully."}
 
 
 @router.get("/verify-email")
-async def verify_email_via_link(
-    request: Request,
-    token: str = Query(..., description="Email verification token"),
-    db: AsyncSession = Depends(get_db),
-):
-    """Allows 1-click verification directly from email link by redirecting to frontend."""
-    await enforce_scoped_rate_limit("auth_verify_link_ip", resolve_rate_limit_client_id(request), limit=10, window_seconds=60)
-    now = utc_now()
-    token_hash = hash_token(token.strip())
-
-    query = select(User).where(
-        and_(
-            User.verification_token_hash == token_hash,
-            User.verification_expires_at > now,
-        )
-    )
-    result = await db.execute(query)
-    user = result.scalars().first()
-
-    if not user:
-        return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/dashboard?error=invalid_token",
-            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
-        )
-
-    user.email_verified = True
-    user.verification_token_hash = None
-    user.verification_expires_at = None
-    await db.commit()
-    from app.services.auth_cache import AuthCache
-    await AuthCache.invalidate_user(user.id)
-
+async def verify_email_via_link(token: str = Query(..., min_length=1, max_length=256)):
+    """Old emails open the confirmation screen. GET never consumes a token."""
     return RedirectResponse(
-        url=f"{settings.FRONTEND_URL}/dashboard?verified=true",
-        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        url=f"{settings.FRONTEND_URL.rstrip('/')}/verify-email#{urlencode({'token': token})}",
+        status_code=status.HTTP_303_SEE_OTHER,
     )
-
-
 
 
 @router.post("/resend-verification", status_code=status.HTTP_200_OK)
@@ -531,15 +539,9 @@ async def resend_verification_email(
     result = await db.execute(query)
     user = result.scalars().first()
 
-    # Always return success to prevent email enumeration
-    if user and not user.email_verified:
-        verif_token = generate_secure_token(32)
-        user.verification_token_hash = hash_token(verif_token)
-        user.verification_expires_at = utc_now() + timedelta(hours=settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS)
-        await db.commit()
-        await NotificationService.send_verification_email(user.email, verif_token)
-
-    return {"success": True, "message": "If the account exists and is unverified, a verification email has been sent."}
+    if user and not user.email_verified and user.account_status == AccountStatus.ACTIVE.value:
+        await _issue_email_token(db, user, reset=False)
+    return {"success": True, "message": "If the account needs verification, check your inbox."}
 
 
 @router.post("/forgot-password", status_code=status.HTTP_200_OK)
@@ -557,50 +559,40 @@ async def forgot_password_request(
     user = result.scalars().first()
 
     if user and (user.account_status or "").upper() == AccountStatus.ACTIVE.value:
-        reset_token = generate_secure_token(32)
-        user.reset_token_hash = hash_token(reset_token)
-        user.reset_expires_at = utc_now() + timedelta(hours=settings.PASSWORD_RESET_TOKEN_EXPIRE_HOURS)
-        await db.commit()
-        await NotificationService.send_password_reset_email(user.email, reset_token)
-
-    return {"success": True, "message": "If an active account exists with this email, password reset instructions have been dispatched."}
+        await _issue_email_token(db, user, reset=True)
+    return {"success": True, "message": "If the account is eligible, check your inbox for reset instructions."}
 
 
 @router.post("/reset-password", status_code=status.HTTP_200_OK)
 async def reset_password_with_token(
     payload: ResetPasswordRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
     """Resets user password given a valid, non-expired reset token."""
     await enforce_scoped_rate_limit("auth_reset_ip", resolve_rate_limit_client_id(request), limit=10, window_seconds=60)
-    now = utc_now()
     token_hash = hash_token(payload.token.strip())
 
     valid_pwd, reason = validate_password_strength(payload.new_password)
     if not valid_pwd:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
 
-    query = select(User).where(
-        and_(
+    pwd_hash = await run_in_threadpool(hash_password, payload.new_password)
+    uid = await db.scalar(
+        update(User)
+        .where(
             User.reset_token_hash == token_hash,
-            User.reset_expires_at > now,
+            User.reset_expires_at > utc_now(),
+            User.account_status == AccountStatus.ACTIVE.value,
         )
+        .values(password_hash=pwd_hash, reset_token_hash=None, reset_expires_at=None)
+        .returning(User.id)
     )
-    result = await db.execute(query)
-    user = result.scalars().first()
-
-    if not user:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token.")
-
-    user.password_hash = hash_password(payload.new_password)
-    user.reset_token_hash = None
-    user.reset_expires_at = None
-
-    # Invalidate all existing sessions upon password change for security
-    await SessionService.terminate_all_sessions(db, user.id)
-
-    await db.commit()
+    if not uid:
+        raise AuthError(400, "INVALID_RESET_TOKEN", "Invalid or expired reset token.")
+    await SessionService.terminate_all_sessions(db, uid)
+    _clear_web_auth_cookies(response)
     return {"success": True, "message": "Password reset successfully. Please log in with your new credentials."}
 
 
@@ -631,12 +623,13 @@ async def update_my_profile(
 @router.post("/change-password", status_code=status.HTTP_200_OK)
 async def change_password(
     payload: ChangePasswordRequest,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Securely updates password when authenticated, requiring current password verification."""
     db_user = (await db.execute(select(User).where(User.id == user.id))).scalars().first()
-    if not db_user or not db_user.password_hash or not verify_password(payload.current_password, db_user.password_hash):
+    if not db_user or not db_user.password_hash or not await run_in_threadpool(verify_password, payload.current_password, db_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect.",
@@ -646,23 +639,24 @@ async def change_password(
     if not valid_pwd:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
 
-    db_user.password_hash = hash_password(payload.new_password)
+    db_user.password_hash = await run_in_threadpool(hash_password, payload.new_password)
+    db_user.reset_token_hash = None
+    db_user.reset_expires_at = None
     await SessionService.terminate_all_sessions(db, db_user.id)
-    await db.commit()
-    from app.services.auth_cache import AuthCache
-    await AuthCache.invalidate_user(db_user.id)
+    _clear_web_auth_cookies(response)
     return {"success": True, "message": "Password changed successfully. Active sessions revoked."}
 
 
 @router.post("/handoff/create", response_model=HandoffCreateResponse)
 async def create_auth_handoff(
-    user: User = Depends(get_current_user),
+    user_and_session=Depends(get_current_user_and_session),
 ):
     """
-    Generates a single-use, 60-second cryptographically secure handoff code for transitioning
-    from Chrome extension to Web portal without exposing long-lived tokens in URLs.
+    Issues a 60-second single-use code bound to the active source session.
+    The target receives a separate session scoped to the browser or extension.
     """
-    code, expires_in = await HandoffService.create_handoff_code(user.id, ttl_seconds=60)
+    user, session = user_and_session
+    code, expires_in = await HandoffService.create_handoff_code(user.id, session.id, ttl_seconds=60)
     return HandoffCreateResponse(handoff_code=code, expires_in=expires_in)
 
 
@@ -675,40 +669,44 @@ async def exchange_auth_handoff(
     x_forwarded_for: Optional[str] = Header(default=None),
 ):
     """
-    Exchanges a single-use handoff code for web portal access and refresh tokens.
+    Exchanges a single-use handoff code for web portal or extension credentials.
     Enforces replay protection and immediately consumes the code.
     """
     client_ip = resolve_rate_limit_client_id(request)
     await enforce_scoped_rate_limit("auth_handoff_exchange_ip", client_ip, limit=10, window_seconds=60)
-    user_id = await HandoffService.consume_handoff_code(payload.handoff_code)
+    user_id, source_id = await HandoffService.consume_handoff_code(payload.handoff_code)
+    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if not user or user.account_status != AccountStatus.ACTIVE.value:
+        raise HTTPException(status_code=403, detail="Account is disabled or suspended.")
+    require_verified_account(user.email_verified)
 
-    query = select(User).where(User.id == user_id)
-    result = await db.execute(query)
-    user = result.scalars().first()
+    source_device = await db.scalar(select(UserSession.device_id).where(
+        UserSession.user_id == user_id, UserSession.id == source_id,
+        UserSession.session_status == SessionStatus.ACTIVE.value, UserSession.expires_at > utc_now(),
+    ))
+    if not source_device:
+        raise HTTPException(status_code=401, detail="Original session is no longer active.")
 
-    if not user or (user.account_status or "").upper() != AccountStatus.ACTIVE.value:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is disabled or suspended.",
-        )
-
-    # Derive privacy-conscious IP hash
-    ip_hash = hash_token(client_ip)[:16]
-    user_agent = request.headers.get("user-agent", "")
-
-    # Create active web portal session
+    web = payload.device_id == "web_portal"
+    if (web == (source_device == "web_portal")
+            or (not web and (payload.device_id.startswith("web_") or payload.device_id == "admin_web_portal"))):
+        raise HTTPException(status_code=400, detail="Invalid handoff destination.")
+    await DeviceService.register_device(
+        db, user, DeviceRegisterRequest(
+            device_id=payload.device_id, device_name="Web portal" if web else "Chrome Extension"
+        ), commit=False,
+    )
     session, access_token, raw_refresh_token = await SessionService.create_session(
-        db=db,
-        user=user,
-        device_id="web_portal",
-        ip_hash=ip_hash,
-        user_agent=user_agent,
+        db=db, user=user, device_id=payload.device_id,
+        ip_hash=hash_token(client_ip)[:16], user_agent=request.headers.get("user-agent", ""),
+        commit=False,
     )
 
     user.last_login_at = utc_now()
     await db.commit()
 
-    _set_web_auth_cookies(response, access_token, raw_refresh_token)
+    if web:
+        _set_web_auth_cookies(response, access_token, raw_refresh_token)
 
     return TokenResponse(
         access_token=access_token,

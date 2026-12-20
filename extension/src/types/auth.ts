@@ -1,5 +1,5 @@
 /**
- * FastAC — Phase 6 Authentication, Device & Subscription Types
+ * Auth, device, and subscription types
  */
 
 export const PLAN_FREE = 'FREE';

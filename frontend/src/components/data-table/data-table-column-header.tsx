@@ -24,7 +24,7 @@ export function DataTableColumnHeader<TData, TValue>({
   className,
 }: DataTableColumnHeaderProps<TData, TValue>) {
   if (!column.getCanSort()) {
-    return <div className={cn("text-xs font-semibold text-muted-foreground uppercase tracking-wider", className)}>{title}</div>;
+    return <div className={cn("text-sm font-semibold text-muted-foreground ", className)}>{title}</div>;
   }
 
   return (
@@ -34,7 +34,7 @@ export function DataTableColumnHeader<TData, TValue>({
           <Button
             variant="ghost"
             size="sm"
-            className="-ml-3 h-8 data-[state=open]:bg-accent text-xs font-semibold text-muted-foreground hover:text-foreground uppercase tracking-wider"
+            className="-ml-3 h-8 data-[state=open]:bg-accent text-sm font-semibold text-muted-foreground hover:text-foreground"
           >
             <span>{title}</span>
             {column.getIsSorted() === "desc" ? (

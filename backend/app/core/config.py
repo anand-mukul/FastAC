@@ -10,9 +10,18 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _resolve_env_files() -> tuple[str, ...]:
+    env = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
+    if env == "production":
+        return (".env.production", "backend/.env.production")
+    if env == "test":
+        return ()
+    return (".env.development", "backend/.env.development")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(".env", "backend/.env"),
+        env_file=_resolve_env_files(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -59,7 +68,7 @@ class Settings(BaseSettings):
     )
 
     # Extension OTA Release & Config Metadata
-    LATEST_EXTENSION_VERSION: str = Field(default="1.0.1", description="Latest released extension semver")
+    LATEST_EXTENSION_VERSION: str = Field(default="1.0.2", description="Latest released extension semver")
     MIN_SUPPORTED_EXTENSION_VERSION: str = Field(default="1.0.0", description="Minimum supported extension semver")
     EXTENSION_DOWNLOAD_URL: Optional[str] = Field(
         default=None,
@@ -254,13 +263,29 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_SECRET: str = Field(default="rzp_test_fastac_dummy_secret", description="Razorpay Secret Key")
     RAZORPAY_WEBHOOK_SECRET: str = Field(default="rzp_webhook_secret_dummy_12345", description="Razorpay Webhook Secret")
 
-    # Email Notification Service (Resend SMTP / Mock)
-    EMAIL_PROVIDER: str = Field(default="mock", description="Email delivery provider: 'mock', 'smtp', 'resend'")
-    SMTP_HOST: Optional[str] = Field(default="smtp.resend.com", description="SMTP host (smtp.resend.com for Resend)")
+    # Email delivery (Resend HTTP API preferred; optional SMTP fallback)
+    EMAIL_PROVIDER: str = Field(default="mock", description="Email delivery provider: 'mock', 'resend', 'smtp'")
+    RESEND_API_KEY: Optional[str] = Field(default=None, description="Resend API key (starts with 're_')")
+    EMAIL_FROM: Optional[str] = Field(default=None, description="Sender identity, e.g. 'FastAC <noreply@mail.example.com>'")
+    SMTP_HOST: Optional[str] = Field(default=None, description="SMTP host (only for EMAIL_PROVIDER=smtp)")
     SMTP_PORT: Optional[int] = Field(default=465, description="SMTP port (465 SSL, 587 STARTTLS)")
-    SMTP_USER: Optional[str] = Field(default="resend", description="SMTP username ('resend' for Resend)")
-    SMTP_PASSWORD: Optional[str] = Field(default=None, description="SMTP password (Resend API key starting with 're_')")
-    SMTP_FROM_EMAIL: str = Field(default="onboarding@resend.dev", description="Notification sender email (e.g. onboarding@resend.dev or your verified domain)")
+    SMTP_USER: Optional[str] = Field(default=None, description="SMTP username (only for EMAIL_PROVIDER=smtp)")
+    SMTP_PASSWORD: Optional[str] = Field(default=None, description="SMTP password (legacy fallback for Resend if RESEND_API_KEY unset)")
+    SMTP_FROM_EMAIL: Optional[str] = Field(default=None, description="Legacy sender fallback when EMAIL_FROM is unset")
+
+    @property
+    def effective_resend_api_key(self) -> str:
+        key = (self.RESEND_API_KEY or "").strip()
+        if key:
+            return key
+        smtp_user = (self.SMTP_USER or "").strip().lower()
+        if smtp_user in {"", "resend"}:
+            return (self.SMTP_PASSWORD or "").strip()
+        return ""
+
+    @property
+    def effective_email_from(self) -> str:
+        return (self.EMAIL_FROM or self.SMTP_FROM_EMAIL or "").strip()
 
     @property
     def cors_origins(self) -> List[str]:
@@ -333,6 +358,25 @@ class Settings(BaseSettings):
             if self.FRONTEND_URL == "http://localhost:3000":
                 self.FRONTEND_URL = "https://fastac.vercel.app"
 
+            origin = urllib.parse.urlsplit(self.FRONTEND_URL)
+            if origin.scheme != "https" or not origin.hostname or origin.username or origin.password or origin.query or origin.fragment:
+                raise ValueError("FRONTEND_URL must be a trusted HTTPS address for account emails.")
+            email_provider = self.EMAIL_PROVIDER.lower().strip()
+            placeholders = ("re_your_", "your_resend_", "placeholder", "changeme", "dummy")
+            if email_provider == "resend":
+                resend_key = self.effective_resend_api_key
+                if not resend_key or not self.effective_email_from:
+                    raise ValueError("Configure RESEND_API_KEY and EMAIL_FROM (or SMTP fallback) before enabling production login.")
+                if any(m in resend_key.lower() for m in placeholders):
+                    raise ValueError("RESEND_API_KEY must be set to a real provider credential in production.")
+            elif email_provider == "smtp":
+                if not all((s or "").strip() for s in (self.SMTP_HOST, self.SMTP_USER, self.SMTP_PASSWORD, self.effective_email_from)):
+                    raise ValueError("Configure an authenticated SMTP or Resend provider before enabling production login.")
+                if any(m in (self.SMTP_PASSWORD or "").strip().lower() for m in placeholders):
+                    raise ValueError("SMTP_PASSWORD must be set to a real provider credential in production.")
+            else:
+                raise ValueError("Configure an authenticated Resend or SMTP provider before enabling production login.")
+
             default_secret = "fastac-phase6-super-secret-jwt-key-change-in-production-min32chars"
             if not self.JWT_SECRET_KEY or self.JWT_SECRET_KEY == default_secret or len(self.JWT_SECRET_KEY) < 32:
                 raise ValueError("JWT_SECRET_KEY must be set to a strong 32+ character secret in production.")
@@ -357,7 +401,6 @@ class Settings(BaseSettings):
 
         # Resolve Upstash REST configuration from REDIS_URL if not explicitly set
         if self.REDIS_URL:
-            import urllib.parse
             try:
                 parsed = urllib.parse.urlparse(self.REDIS_URL)
                 hostname = parsed.hostname or ""

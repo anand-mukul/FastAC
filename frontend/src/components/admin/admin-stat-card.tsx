@@ -28,29 +28,29 @@ export function AdminStatCard({
   return (
     <div
       className={cn(
-        "rounded-xl border border-border bg-card p-4 shadow-2xs hover:border-border/80 transition-colors flex flex-col justify-between",
+        "min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs hover:border-border/80 transition-colors flex flex-col justify-between",
         className
       )}
     >
-      <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+      <div className="flex items-center justify-between text-[13px] font-medium text-muted-foreground">
         <span>{title}</span>
-        {icon && <div className="text-muted-foreground/80">{icon}</div>}
+        {icon && <div className="text-muted-foreground">{icon}</div>}
       </div>
 
       <div className="mt-3 flex items-baseline gap-2">
-        <span className="text-2xl font-bold tracking-tight text-foreground font-mono">
+        <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums break-all">
           {value}
         </span>
       </div>
 
       {(typeof change === "number" || subtitle) && (
-        <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="mt-2.5 flex items-center gap-1.5 text-sm text-muted-foreground">
           {typeof change === "number" && (
             <span
               className={cn(
                 "inline-flex items-center gap-0.5 font-semibold",
-                isPositive && "text-emerald-500",
-                isNegative && "text-rose-500",
+                isPositive && "text-success",
+                isNegative && "text-destructive",
                 isNeutral && "text-muted-foreground"
               )}
             >

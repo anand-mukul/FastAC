@@ -66,7 +66,7 @@ export default function CustomerTicketDetailPage() {
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <div className="text-xs text-muted-foreground animate-pulse">Loading support inquiry...</div>
+        <div className="text-sm text-muted-foreground animate-pulse">Loading support inquiry...</div>
       </div>
     );
   }
@@ -74,9 +74,9 @@ export default function CustomerTicketDetailPage() {
   if (!ticket) {
     return (
       <div className="rounded-xl border border-border bg-card p-8 text-center space-y-4">
-        <AlertCircle className="mx-auto size-8 text-rose-500" />
-        <h3 className="text-sm font-semibold text-foreground">Ticket Not Found</h3>
-        <p className="text-xs text-muted-foreground">The requested ticket does not exist or you do not have permission to view it.</p>
+        <AlertCircle className="mx-auto size-8 text-destructive" />
+        <h3 className="text-base font-semibold text-foreground">Ticket Not Found</h3>
+        <p className="text-sm text-muted-foreground">The requested ticket does not exist or you do not have permission to view it.</p>
         <Link
           href="/dashboard/support"
           className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
@@ -94,7 +94,7 @@ export default function CustomerTicketDetailPage() {
       <div>
         <Link
           href="/dashboard/support"
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-3 transition-colors"
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-3 transition-colors"
         >
           <ArrowLeft className="size-3.5" />
           <span>Back to All Inquiries</span>
@@ -103,15 +103,15 @@ export default function CustomerTicketDetailPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
                 {ticket.subject}
               </h1>
-              <Badge variant="outline" className="font-mono text-[10px] uppercase">
+              <Badge variant="outline" className="font-mono text-xs">
                 {ticket.status}
               </Badge>
             </div>
-            <p className="text-xs text-muted-foreground font-mono">
-              Ticket ID: {ticket.id} • Category: {ticket.category.replace(/_/g, " ").toUpperCase()} • Priority: {ticket.priority}
+            <p className="text-sm text-muted-foreground font-mono">
+              Ticket ID: {ticket.id} • Category: {ticket.category.replace(/_/g, " ").toLowerCase()} • Priority: {ticket.priority}
             </p>
           </div>
 
@@ -123,7 +123,7 @@ export default function CustomerTicketDetailPage() {
             className="h-8 gap-1.5 text-xs self-start sm:self-auto"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         </div>
       </div>
@@ -139,16 +139,16 @@ export default function CustomerTicketDetailPage() {
               return (
                 <div
                   key={msg.id}
-                  className={`rounded-xl border p-4 shadow-2xs space-y-2 text-xs ${
+                  className={`rounded-xl border p-4  space-y-2 text-xs ${
                     isStaff
                       ? "border-primary/40 bg-primary/5 mr-4 sm:mr-12"
                       : "border-border bg-card ml-4 sm:ml-12"
                   }`}
                 >
-                  <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2">
                       <div
-                        className={`flex size-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                        className={`flex size-5 items-center justify-center rounded-full text-xs font-bold ${
                           isStaff ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"
                         }`}
                       >
@@ -158,7 +158,7 @@ export default function CustomerTicketDetailPage() {
                         {isStaff ? "FastAC Support Staff" : "You (Customer)"}
                       </span>
                       {isStaff && (
-                        <Badge variant="default" className="text-[9px] px-1.5 py-0 font-mono">
+                        <Badge variant="default" className="text-xs px-1.5 py-0 font-mono">
                           STAFF
                         </Badge>
                       )}
@@ -175,7 +175,7 @@ export default function CustomerTicketDetailPage() {
               );
             })
         ) : (
-          <div className="rounded-xl border border-border bg-card p-8 text-center text-xs text-muted-foreground">
+          <div className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
             No message history recorded for this ticket.
           </div>
         )}
@@ -183,8 +183,8 @@ export default function CustomerTicketDetailPage() {
 
       {/* Reply Box */}
       {!isClosed ? (
-        <form onSubmit={handleSendReply} className="rounded-xl border border-border bg-card p-4 shadow-2xs space-y-3">
-          <label className="text-xs font-semibold text-foreground block">
+        <form onSubmit={handleSendReply} className="rounded-xl border border-border bg-card p-4 space-y-3">
+          <label className="text-base font-semibold text-foreground block">
             Post Customer Reply
           </label>
           <textarea
@@ -193,10 +193,10 @@ export default function CustomerTicketDetailPage() {
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
             required
-            className="w-full rounded-lg border border-border bg-background p-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden"
+            className="w-full rounded-lg border border-border bg-background p-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden"
           />
           <div className="flex items-center justify-between pt-1">
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-sm text-muted-foreground">
               Replies are delivered directly to the administrative support queue.
             </span>
             <Button type="submit" size="sm" disabled={submittingReply || !replyText.trim()} className="gap-1.5 text-xs">
@@ -206,8 +206,8 @@ export default function CustomerTicketDetailPage() {
           </div>
         </form>
       ) : (
-        <div className="rounded-xl border border-border/80 bg-muted/20 p-4 text-center text-xs text-muted-foreground">
-          This support ticket is marked as {ticket.status.toUpperCase()}. Create a new ticket if you require further assistance.
+        <div className="rounded-xl border border-border/80 bg-muted/20 p-4 text-center text-sm text-muted-foreground">
+          This support ticket is marked as {ticket.status.toLowerCase()}. Create a new ticket if you require further assistance.
         </div>
       )}
     </div>

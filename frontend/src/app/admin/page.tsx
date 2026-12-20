@@ -1,4 +1,6 @@
 "use client";
+import { useAuth } from "@/lib/auth-context";
+import { canAccess } from "@/lib/permissions";
 
 import * as React from "react";
 import Link from "next/link";
@@ -15,17 +17,7 @@ import {
   Sparkles,
   DollarSign,
 } from "lucide-react";
-import {
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-} from "recharts";
+import { TrendPanel, Ranking } from "@/components/admin/metric-charts";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminStatCard } from "@/components/admin/admin-stat-card";
 import {
@@ -43,6 +35,8 @@ export default function AdminDashboardPage() {
   const [systemHealth, setSystemHealth] = React.useState<AdminSystemHealthResponse | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
 
+  const [updated, setUpdated] = React.useState("");
+  const role = useAuth().user?.role;
   const loadData = React.useCallback(async () => {
     try {
       setRefreshing(true);
@@ -53,10 +47,11 @@ export default function AdminDashboardPage() {
         adminApi.getSystemHealth(),
       ]);
 
-      if (revData.status === "fulfilled") setRevenue(revData.value);
-      if (aiData.status === "fulfilled") setAiCost(aiData.value);
-      if (overviewData.status === "fulfilled") setOverview(overviewData.value);
-      if (healthData.status === "fulfilled") setSystemHealth(healthData.value);
+      setUpdated(new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}));
+      setRevenue(revData.status === "fulfilled" ? revData.value : null);
+      setAiCost(aiData.status === "fulfilled" ? aiData.value : null);
+      setOverview(overviewData.status === "fulfilled" ? overviewData.value : null);
+      setSystemHealth(healthData.status === "fulfilled" ? healthData.value : null);
     } catch (err) {
       console.error("Failed loading admin overview:", err);
     } finally {
@@ -75,7 +70,7 @@ export default function AdminDashboardPage() {
   const activeSubs = revenue?.active_paid_subscriptions ?? 0;
   const grossRupees = revenue?.gross_collected_rupees ?? 0;
   const mrrRupees = revenue?.estimated_mrr_rupees ?? 0;
-  const successRate = revenue?.payment_success_rate ?? 100;
+
   const aiTokens = aiCost?.total_tokens_consumed ?? 0;
   const aiCostInr = aiCost?.estimated_total_cost_inr ?? 0;
   const aiCostUsd = aiCost?.estimated_total_cost_usd ?? 0;
@@ -83,7 +78,7 @@ export default function AdminDashboardPage() {
   // Chart data formatting (strictly from live backend telemetry)
   const revenueChartData =
     revenue?.daily_revenue_timeline?.map((item) => ({
-      date: item.date.slice(5),
+      date: item.date,
       revenue: item.amount_rupees,
       payments: item.payment_count,
     })) || [];
@@ -98,153 +93,96 @@ export default function AdminDashboardPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Control Center"
-        description="Unified platform administration, customer subscriptions, revenue telemetry, and AI operations."
+        title="Workspace overview"
+        description="Customers, subscriptions and AI activity over the last 30 days."
         breadcrumbs={[{ label: "Overview" }]}
-        badge="Live Telemetry"
+        badge={updated ? "Checked " + updated : "Loading…"}
         actions={
           <button
             onClick={() => loadData()}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </button>
         }
       />
 
+      {!loading && (!overview || !revenue || !aiCost || !systemHealth) && (
+        <p role="alert" className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">
+          Unavailable: {[!overview && "customers", !revenue && "payments", !aiCost && "AI usage", !systemHealth && "health"].filter(Boolean).join(", ")}. Use Sync to retry.
+        </p>
+      )}
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <AdminStatCard
-          title="Total Users"
-          value={loading ? "..." : totalUsers.toLocaleString()}
+          title="Customers"
+          value={loading ? "..." : overview?.total_users == null ? "—" : totalUsers.toLocaleString()}
           icon={<Users className="size-4" />}
-          subtitle={`${payingUsers} paid subscribers`}
+          subtitle={!revenue ? undefined : `${payingUsers} paid subscribers`}
         />
         <AdminStatCard
-          title="Monthly Recurring Revenue"
-          value={loading ? "..." : `₹${mrrRupees.toLocaleString()}`}
-          icon={<TrendingUp className="size-4 text-emerald-500" />}
-          subtitle={`ARR ~₹${Math.round(mrrRupees * 12).toLocaleString()} • ₹${grossRupees.toLocaleString()} gross`}
+          title="Estimated monthly revenue"
+          value={loading ? "..." : !revenue ? "—" : `₹${mrrRupees.toLocaleString()}`}
+          icon={<TrendingUp className="size-4 text-success" />}
+          subtitle={!revenue ? undefined : `ARR ~₹${Math.round(mrrRupees * 12).toLocaleString()} • ₹${grossRupees.toLocaleString()} gross`}
         />
         <AdminStatCard
-          title="AI Provider Costs"
-          value={loading ? "..." : `₹${aiCostInr.toFixed(2)}`}
-          icon={<Cpu className="size-4 text-sky-500" />}
-          subtitle={`$${aiCostUsd.toFixed(4)} USD • ${aiTokens.toLocaleString()} tokens`}
+          title="AI costs"
+          value={loading ? "..." : !aiCost ? "—" : `₹${aiCostInr.toFixed(2)}`}
+          icon={<Cpu className="size-4 text-primary" />}
+          subtitle={!aiCost ? undefined : `$${aiCostUsd.toFixed(4)} USD • ${aiTokens.toLocaleString()} tokens`}
         />
         <AdminStatCard
-          title="Payment Success Rate"
-          value={loading ? "..." : `${successRate.toFixed(1)}%`}
-          icon={<ShieldCheck className="size-4 text-emerald-500" />}
-          subtitle={`${activeSubs} active paid plans`}
+          title="Active paid plans"
+          value={loading ? "..." : revenue ? activeSubs.toLocaleString() : "—"}
+          icon={<ShieldCheck className="size-4 text-success" />}
+          subtitle="Current subscriptions"
         />
       </div>
 
       {/* Charts & Analytical Breakdown */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Revenue Volume Chart */}
-        <div className="rounded-xl border border-border bg-card p-5 lg:col-span-2 shadow-2xs">
+        <div className="rounded-xl border border-border bg-card p-5 lg:col-span-2">
           <div className="flex items-center justify-between pb-4 border-b border-border">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Revenue Collection Timeline</h3>
-              <p className="text-xs text-muted-foreground">Daily gross payments reconciled via Razorpay</p>
+              <h3 className="text-base font-semibold text-foreground">Daily payment volume</h3>
+              <p className="text-sm text-muted-foreground">Order amounts in INR</p>
             </div>
             <span className="text-xs font-mono font-medium text-muted-foreground">Last 30 Days</span>
           </div>
 
           <div className="h-64 pt-4 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={revenueChartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="revenueGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-border/40" />
-                <XAxis dataKey="date" tickLine={false} axisLine={false} className="text-[10px] text-muted-foreground" />
-                <YAxis
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(val) => `₹${val}`}
-                  className="text-[10px] text-muted-foreground font-mono"
-                />
-                <Tooltip
-                  content={({ active, payload }) => {
-                    if (active && payload && payload.length) {
-                      const data = payload[0].payload;
-                      return (
-                        <div className="rounded-lg border border-border bg-popover px-3 py-2 text-xs shadow-md">
-                          <p className="font-semibold text-foreground">{data.date}</p>
-                          <p className="text-emerald-500 font-mono">₹{data.revenue.toLocaleString()}</p>
-                          <p className="text-[10px] text-muted-foreground">{data.payments} transaction(s)</p>
-                        </div>
-                      );
-                    }
-                    return null;
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="revenue"
-                  stroke="#10b981"
-                  strokeWidth={2}
-                  fillOpacity={1}
-                  fill="url(#revenueGrad)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+            <TrendPanel data={revenueChartData} label="Revenue" />
           </div>
         </div>
 
         {/* AI Model Cost Distribution */}
-        <div className="rounded-xl border border-border bg-card p-5 shadow-2xs flex flex-col justify-between">
+        <div className="rounded-xl border border-border bg-card p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-sm font-semibold text-foreground">AI Cost Breakdown</h3>
-              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
-                {aiCost?.active_primary_provider || systemHealth?.ai_providers?.provider || "Gateway"}
+              <h3 className="text-base font-semibold text-foreground">Cost by model</h3>
+              <span className="rounded-md bg-primary/10 px-2 py-0.5 text-sm font-medium text-primary">
+                {aiCost?.active_primary_provider || systemHealth?.ai_providers?.provider || "Unknown"}
               </span>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">Token expenditure by active reasoning model</p>
+            <p className="mt-1 text-sm text-muted-foreground">Estimated cost for each model</p>
 
             <div className="h-44 pt-4 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={modelBreakdownData} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-border/40" />
-                  <XAxis dataKey="model" tickLine={false} axisLine={false} className="text-[10px] text-muted-foreground" />
-                  <YAxis tickLine={false} axisLine={false} tickFormatter={(v) => `₹${v}`} className="text-[10px] font-mono text-muted-foreground" />
-                  <Tooltip
-                    content={({ active, payload }) => {
-                      if (active && payload && payload.length) {
-                        const d = payload[0].payload;
-                        return (
-                          <div className="rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs shadow-md font-mono">
-                            <p className="font-sans font-semibold text-foreground">{d.model}</p>
-                            <p className="text-sky-400">₹{d.costInr.toFixed(3)}</p>
-                            <p className="text-[10px] text-muted-foreground">${d.costUsd.toFixed(5)} USD</p>
-                          </div>
-                        );
-                      }
-                      return null;
-                    }}
-                  />
-                  <Bar dataKey="costInr" fill="#38bdf8" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+              <Ranking rows={modelBreakdownData.map(row => ({ name: row.model, value: row.costInr, usd: row.costUsd }))} />
             </div>
           </div>
 
           <div className="mt-4 rounded-lg bg-muted/40 p-3 text-xs space-y-1.5 border border-border/60">
             <div className="flex items-center justify-between text-muted-foreground">
               <span>Active Model:</span>
-              <span className="font-mono text-foreground">{aiCost?.active_primary_model || systemHealth?.ai_providers?.model || "Configured Model"}</span>
+              <span className="font-mono text-foreground">{aiCost?.active_primary_model || systemHealth?.ai_providers?.model || "Unavailable"}</span>
             </div>
             <div className="flex items-center justify-between text-muted-foreground">
               <span>Primary Engine:</span>
-              <span className="font-mono text-emerald-500 uppercase">{aiCost?.active_primary_provider || systemHealth?.ai_providers?.provider || "gateway"}</span>
+              <span className="font-mono text-success">{aiCost?.active_primary_provider || systemHealth?.ai_providers?.provider || "Unknown"}</span>
             </div>
           </div>
         </div>
@@ -253,15 +191,15 @@ export default function AdminDashboardPage() {
       {/* Operational Probes & Shortcuts */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {/* Core Platform Services */}
-        <div className="rounded-xl border border-border bg-card p-5 shadow-2xs">
+        <div className="rounded-xl border border-border bg-card p-5">
           <div className="flex items-center justify-between pb-3 border-b border-border">
             <div className="flex items-center gap-2">
               <Server className="size-4 text-primary" />
-              <h3 className="text-sm font-semibold text-foreground">Infrastructure & Health</h3>
+              <h3 className="text-base font-semibold text-foreground">Infrastructure & Health</h3>
             </div>
             <Link
               href="/admin/system-health"
-              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+              className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
             >
               <span>View Diagnostics</span>
               <ArrowRight className="size-3" />
@@ -272,55 +210,55 @@ export default function AdminDashboardPage() {
             <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 p-2.5">
               <div className="flex items-center gap-2">
                 <div className={`size-2 rounded-full ${systemHealth?.database?.connected ? "bg-emerald-500" : "bg-amber-500"}`} />
-                <span className="text-xs font-medium text-foreground">PostgreSQL Database</span>
+                <span className="text-sm font-medium text-foreground">PostgreSQL Database</span>
               </div>
-              <span className={`font-mono text-[11px] ${systemHealth?.database?.connected ? "text-emerald-500" : "text-amber-500"}`}>
-                {loading ? "..." : systemHealth?.database?.connected ? `Connected (${systemHealth.database.ping_ms}ms)` : "Unavailable"}
+              <span className={`font-mono text-xs ${systemHealth?.database?.connected ? "text-success" : "text-warning"}`}>
+                {loading ? "..." : !systemHealth ? "Unknown" : systemHealth?.database?.connected ? `Connected (${systemHealth.database.ping_ms}ms)` : "Unavailable"}
               </span>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 p-2.5">
               <div className="flex items-center gap-2">
                 <div className={`size-2 rounded-full ${(systemHealth?.redis?.available ?? systemHealth?.redis?.connected) ? "bg-emerald-500" : "bg-amber-500"}`} />
-                <span className="text-xs font-medium text-foreground">Redis Working Memory</span>
+                <span className="text-sm font-medium text-foreground">Redis Working Memory</span>
               </div>
-              <span className={`font-mono text-[11px] ${(systemHealth?.redis?.available ?? systemHealth?.redis?.connected) ? "text-emerald-500" : "text-amber-500"}`}>
-                {loading ? "..." : (systemHealth?.redis?.available ?? systemHealth?.redis?.connected) ? "Operational" : "Fallback / Offline"}
+              <span className={`font-mono text-xs ${(systemHealth?.redis?.available ?? systemHealth?.redis?.connected) ? "text-success" : "text-warning"}`}>
+                {loading ? "..." : !systemHealth ? "Unknown" : (systemHealth?.redis?.available ?? systemHealth?.redis?.connected) ? "Operational" : "Fallback / Offline"}
               </span>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 p-2.5">
               <div className="flex items-center gap-2">
                 <div className={`size-2 rounded-full ${systemHealth?.ai_providers?.available ? "bg-emerald-500" : "bg-amber-500"}`} />
-                <span className="text-xs font-medium text-foreground">
+                <span className="text-sm font-medium text-foreground">
                   AI Provider ({String(systemHealth?.ai_providers?.provider || aiCost?.active_primary_provider || "Gateway")})
                 </span>
               </div>
-              <span className={`font-mono text-[11px] ${systemHealth?.ai_providers?.available ? "text-emerald-500" : "text-amber-500"}`}>
-                {loading ? "..." : systemHealth?.ai_providers?.available ? "Active" : "Degraded"}
+              <span className={`font-mono text-xs ${systemHealth?.ai_providers?.available ? "text-success" : "text-warning"}`}>
+                {loading ? "..." : !systemHealth ? "Unknown" : systemHealth?.ai_providers?.available ? "Active" : "Degraded"}
               </span>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 p-2.5">
               <div className="flex items-center gap-2">
                 <div className="size-2 rounded-full bg-primary" />
-                <span className="text-xs font-medium text-foreground">Support & Feedback Queue</span>
+                <span className="text-sm font-medium text-foreground">Support & Feedback Queue</span>
               </div>
-              <span className="font-mono text-[11px] text-foreground">
-                {loading ? "..." : `${systemHealth?.unresolved_tickets_count ?? 0} open tickets`}
+              <span className="font-mono text-sm text-foreground">
+                {loading ? "..." : !systemHealth ? "Unknown" : `${systemHealth?.unresolved_tickets_count ?? 0} open tickets`}
               </span>
             </div>
           </div>
         </div>
 
         {/* Quick Operations Navigation */}
-        <div className="rounded-xl border border-border bg-card p-5 shadow-2xs">
+        <div className="rounded-xl border border-border bg-card p-5">
           <div className="flex items-center justify-between pb-3 border-b border-border">
             <div className="flex items-center gap-2">
               <Activity className="size-4 text-primary" />
-              <h3 className="text-sm font-semibold text-foreground">Administrative Operations</h3>
+              <h3 className="text-base font-semibold text-foreground">Quick links</h3>
             </div>
-            <span className="text-xs text-muted-foreground font-mono">1-Click Access</span>
+
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-2.5">
@@ -328,57 +266,57 @@ export default function AdminDashboardPage() {
               href="/admin/users"
               className="flex flex-col rounded-lg border border-border bg-background p-3 hover:bg-accent hover:border-accent-foreground/20 transition-colors"
             >
-              <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+              <div className="flex items-center justify-between text-base font-semibold text-foreground">
                 <span className="flex items-center gap-1.5">
                   <Users className="size-3.5 text-muted-foreground" />
                   Users
                 </span>
                 <ArrowRight className="size-3 text-muted-foreground" />
               </div>
-              <span className="mt-1 text-[11px] text-muted-foreground">Manage customer accounts & bans</span>
+              <span className="mt-1 text-sm text-muted-foreground">View customer profiles</span>
             </Link>
 
-            <Link
+            {canAccess(role, "/admin/subscriptions") && <Link
               href="/admin/subscriptions"
               className="flex flex-col rounded-lg border border-border bg-background p-3 hover:bg-accent hover:border-accent-foreground/20 transition-colors"
             >
-              <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+              <div className="flex items-center justify-between text-base font-semibold text-foreground">
                 <span className="flex items-center gap-1.5">
                   <Layers className="size-3.5 text-muted-foreground" />
                   Subscriptions
                 </span>
                 <ArrowRight className="size-3 text-muted-foreground" />
               </div>
-              <span className="mt-1 text-[11px] text-muted-foreground">Plans, quotas, and cancellations</span>
-            </Link>
+              <span className="mt-1 text-sm text-muted-foreground">Plans, quotas, and cancellations</span>
+            </Link>}
 
             <Link
               href="/admin/payments"
               className="flex flex-col rounded-lg border border-border bg-background p-3 hover:bg-accent hover:border-accent-foreground/20 transition-colors"
             >
-              <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+              <div className="flex items-center justify-between text-base font-semibold text-foreground">
                 <span className="flex items-center gap-1.5">
                   <DollarSign className="size-3.5 text-muted-foreground" />
                   Payments
                 </span>
                 <ArrowRight className="size-3 text-muted-foreground" />
               </div>
-              <span className="mt-1 text-[11px] text-muted-foreground">Razorpay logs & refunds</span>
+              <span className="mt-1 text-sm text-muted-foreground">Razorpay logs & refunds</span>
             </Link>
 
-            <Link
+            {canAccess(role, "/admin/ai-providers") && <Link
               href="/admin/ai-providers"
               className="flex flex-col rounded-lg border border-border bg-background p-3 hover:bg-accent hover:border-accent-foreground/20 transition-colors"
             >
-              <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+              <div className="flex items-center justify-between text-base font-semibold text-foreground">
                 <span className="flex items-center gap-1.5">
                   <Sparkles className="size-3.5 text-muted-foreground" />
                   AI Switching
                 </span>
                 <ArrowRight className="size-3 text-muted-foreground" />
               </div>
-              <span className="mt-1 text-[11px] text-muted-foreground">Switch DeepSeek, Gemini, OpenRouter</span>
-            </Link>
+              <span className="mt-1 text-sm text-muted-foreground">Switch DeepSeek, Gemini, OpenRouter</span>
+            </Link>}
           </div>
         </div>
       </div>

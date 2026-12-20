@@ -29,6 +29,8 @@ async function proxyToBackend(req: NextRequest): Promise<NextResponse> {
   const targetUrl = `${backendBase}${pathname}${search}`;
 
   const fwdHeaders = new Headers(req.headers);
+  fwdHeaders.delete("x-fastac-proxy-secret");
+  fwdHeaders.delete("x-fastac-client-ip");
   fwdHeaders.delete("host");
   fwdHeaders.delete("connection");
   fwdHeaders.delete("content-length");
@@ -57,6 +59,7 @@ async function proxyToBackend(req: NextRequest): Promise<NextResponse> {
     clearTimeout(timer);
 
     const resHeaders = new Headers(upstream.headers);
+    resHeaders.set("Cache-Control", "private, no-store");
     resHeaders.delete("transfer-encoding");
     resHeaders.delete("connection");
     resHeaders.delete("content-encoding");
@@ -72,6 +75,13 @@ async function proxyToBackend(req: NextRequest): Promise<NextResponse> {
       for (const cookieStr of rawSetCookies) {
         resHeaders.append("set-cookie", cookieStr);
       }
+    }
+
+    // Browser sessions use HttpOnly cookies. Keep bearer credentials out of web responses.
+    if (upstream.ok && rawSetCookies.some(value => value.startsWith("fastac_access_token=")) &&
+        /^\/api\/auth\/(login|refresh|google|handoff\/exchange)$/.test(pathname)) {
+      const { user } = await upstream.json();
+      return NextResponse.json({ user }, { status: upstream.status, headers: resHeaders });
     }
 
     return new NextResponse(upstream.body, {

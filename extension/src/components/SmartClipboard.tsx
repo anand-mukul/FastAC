@@ -525,7 +525,6 @@ export const SmartClipboard: React.FC<SmartClipboardProps> = ({
         </div>
       </div>
 
-      {/* Apple Segmented Insertion Mode */}
       <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800 text-[11px]">
         <span id="fa-insert-mode-label" className="text-slate-400 font-medium">
           Insert mode

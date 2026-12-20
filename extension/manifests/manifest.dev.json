@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "FastAC — AI Coding Companion & Problem Solver [DEV]",
   "short_name": "FastAC Dev",
-  "version": "1.0.1",
-  "description": "Smart algorithmic practice hints, in-editor integration, and natural coding companion for competitive programming and computer science labs (Development Build).",
+  "version": "1.0.2",
+  "description": "AI coding assistant for CodeChef & Cloud Labs. Review solutions, fix errors, and apply edits safely from the Chrome side panel.",
   "permissions": [
     "activeTab",
     "sidePanel",

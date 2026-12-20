@@ -1,7 +1,5 @@
 /**
  * FastAC Web Client — API Service Layer
- * Clean, robust communication with the FastAPI backend.
- * Zero raw template reliance; strict JSON-only contracts.
  */
 
 export const PLAN_FREE = "FREE";
@@ -12,7 +10,7 @@ export interface UserProfile {
   id: string;
   email: string;
   display_name: string;
-  role: "USER" | "ADMIN";
+  role: "USER" | "ADMIN" | "SUPPORT_AGENT" | "AUDITOR" | "FINANCE_OPS";
   auth_provider: string;
   email_verified: boolean;
   account_status: string;
@@ -492,7 +490,8 @@ export function parseErrorMessage(data: unknown, fallback = 'Request failed. Ple
     if (typeof err.detail === 'string') return err.detail;
     if (err.detail && typeof err.detail === 'object') {
       const d = err.detail as Record<string, unknown>;
-      return (d.detail || d.message || d.code || JSON.stringify(d)) as string;
+      const message = d.detail || d.message || d.code;
+      return typeof message === 'string' ? message : fallback;
     }
     if (typeof err.message === 'string') return err.message;
     if (typeof err.error === 'string') return err.error;
@@ -501,142 +500,101 @@ export function parseErrorMessage(data: unknown, fallback = 'Request failed. Ple
   return fallback;
 }
 
-let activeRefreshPromise: Promise<string | null> | null = null;
-const inFlightGetRequests = new Map<string, Promise<unknown>>();
-let inMemoryAccessToken: string | null = null;
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly retryAfter: number;
 
-export function setInMemoryAccessToken(token: string | null): void {
-  inMemoryAccessToken = token;
+  constructor(response: Response, body: unknown) {
+    super(parseErrorMessage(body, "The request failed. Please try again."));
+    this.name = "ApiError";
+    const payload = body as {error_code?: string; detail?: {code?: string}; retry_after?: number} | null;
+    this.status = response.status;
+    this.code = payload?.detail?.code || payload?.error_code || "UNKNOWN";
+    const seconds = Number(response.headers.get("Retry-After") || payload?.retry_after);
+    this.retryAfter = Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 0;
+  }
 }
 
-export function getInMemoryAccessToken(): string | null {
-  return inMemoryAccessToken;
+const authActions = new Set(["login","register","refresh","verify-email","resend-verification","forgot-password","reset-password","handoff/exchange"].map(name => "/api/auth/" + name));
+let activeRefreshPromise: Promise<boolean> | null = null;
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
+let sessionGeneration = 0;
+
+export function clearSessionRequests() {
+  sessionGeneration++;
+  inFlightGetRequests.clear();
 }
 
 export async function fetchWithAuth<T = unknown>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const method = (options.method || 'GET').toUpperCase();
-  const canDedupe = typeof window !== 'undefined' && method === 'GET' && !options.signal;
-  const token = inMemoryAccessToken;
-  const dedupeKey = canDedupe ? `GET:${endpoint}:${token || 'cookie'}` : '';
-
-  if (canDedupe && inFlightGetRequests.has(dedupeKey)) {
-    return inFlightGetRequests.get(dedupeKey) as Promise<T>;
-  }
+  const generation = sessionGeneration;
+  const method = (options.method || "GET").toUpperCase();
+  const dedupe = typeof window !== "undefined" && method === "GET" && !options.signal;
+  const key = generation + ":" + endpoint;
+  if (dedupe && inFlightGetRequests.has(key)) return inFlightGetRequests.get(key) as Promise<T>;
 
   const exec = async (): Promise<T> => {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'FastACWeb',
-      ...(options.headers as Record<string, string> || {}),
-    };
-
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    const headers = new Headers(options.headers);
+    headers.set("Content-Type", "application/json");
+    headers.set("X-Requested-With", "FastACWeb");
+    const request = () => fetch(getApiBaseUrl() + endpoint, { ...options, headers, credentials: "include", cache:"no-store" });
+    let response = await request();
+    const protectedRequest = !authActions.has(endpoint) && typeof window !== "undefined";
+    if (response.status === 401 && protectedRequest && generation === sessionGeneration) {
+      if (await authApi.refreshToken() && generation === sessionGeneration) response = await request();
     }
-
-    const base = getApiBaseUrl();
-    const url = `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-    let response = await fetch(url, { ...options, headers, credentials: 'include' });
-
-    // If 401 Unauthorized, attempt cookie/single-flight token refresh (Skip public login/register loops)
-    const isAuthMutation = endpoint === '/api/auth/login' || endpoint === '/api/auth/register' || endpoint === '/api/auth/refresh';
-    if (response.status === 401 && !isAuthMutation && typeof window !== 'undefined') {
-      const refreshedToken = await authApi.refreshToken();
-      if (refreshedToken) {
-        headers['Authorization'] = `Bearer ${refreshedToken}`;
-        response = await fetch(url, { ...options, headers, credentials: 'include' });
-      }
-    }
-
-    const data = await response.json().catch(() => ({}));
-
+    const data = response.status === 204 ? null : await response.json().catch(() => null);
     if (!response.ok) {
-      throw new Error(parseErrorMessage(data));
+      const error = new ApiError(response, data);
+      if (protectedRequest && generation === sessionGeneration &&
+          (error.status === 401 || error.code === "EMAIL_NOT_VERIFIED" || error.code === "ACCOUNT_DISABLED")) {
+        window.dispatchEvent(new CustomEvent("fastac-session-ended", {detail:error.code}));
+      }
+      throw error;
     }
-
+    if (data === null && response.status !== 204) throw new Error("Unexpected response. Please try again.");
     return data as T;
   };
 
-  if (!canDedupe) {
-    return exec();
-  }
-
-  const promise = exec().finally(() => {
-    inFlightGetRequests.delete(dedupeKey);
-  });
-  inFlightGetRequests.set(dedupeKey, promise);
+  if (!dedupe) return exec();
+  const promise = exec().finally(() => inFlightGetRequests.delete(key));
+  inFlightGetRequests.set(key, promise);
   return promise;
 }
 
-// ----------------- Auth API -----------------
 export const authApi = {
   async register(email: string, password: string, displayName: string) {
-    return fetchWithAuth<UserProfile>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, display_name: displayName }),
+    return fetchWithAuth<UserProfile>("/api/auth/register", {
+      method: "POST", body: JSON.stringify({ email, password, display_name: displayName }),
     });
   },
 
   async login(email: string, password: string) {
-    const data = await fetchWithAuth<{
-      access_token: string;
-      refresh_token: string;
-      token_type: string;
-      expires_in: number;
-      user: UserProfile;
-    }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        email,
-        password,
-        device_id: 'web_portal',
-        device_name: 'FastAC Web Workspace',
-      }),
+    return fetchWithAuth<{user:UserProfile}>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password, device_id:"web_portal", device_name:"FastAC Web Workspace" }),
     });
-    if (data.access_token) {
-      setInMemoryAccessToken(data.access_token);
-    }
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('fastac_web_token');
-      localStorage.removeItem('fastac_refresh_token');
-      localStorage.setItem('fastac_user_role', data.user.role);
-    }
-    return data;
   },
 
-  async refreshToken(): Promise<string | null> {
-    if (typeof window === 'undefined') return null;
+  async refreshToken(): Promise<boolean> {
     if (activeRefreshPromise) return activeRefreshPromise;
-
-    activeRefreshPromise = (async () => {
+    const refresh = async () => {
       try {
-        const base = getApiBaseUrl();
-        const res = await fetch(`${base}/api/auth/refresh`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Device-ID': 'web_portal',
-            'X-Requested-With': 'FastACWeb',
-          },
-          body: JSON.stringify({ device_id: 'web_portal' }),
+        const result = await fetchWithAuth<{user:UserProfile}>("/api/auth/refresh", {
+          method: "POST", body: JSON.stringify({device_id:"web_portal"}),
         });
-        if (!res.ok) return null;
-        const data = await res.json();
-        if (data.access_token) {
-          setInMemoryAccessToken(data.access_token);
-          localStorage.removeItem('fastac_web_token');
-          localStorage.removeItem('fastac_refresh_token');
-          return data.access_token;
+        return result.user?.email_verified === true;
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "EMAIL_NOT_VERIFIED") {
+          window.dispatchEvent(new CustomEvent("fastac-session-ended", {detail:error.code}));
         }
-      } catch {
-        return null;
-      } finally {
-        activeRefreshPromise = null;
+        if (error instanceof ApiError && [401,403].includes(error.status)) return false;
+        throw error;
       }
-      return null;
-    })();
-
+    };
+    // Cookie rotation must be serialized across tabs as well as within this tab.
+    const pending = (async () => navigator.locks ? await navigator.locks.request("fastac-refresh", refresh) : await refresh())();
+    activeRefreshPromise = pending.finally(() => {activeRefreshPromise = null;});
     return activeRefreshPromise;
   },
 
@@ -693,44 +651,16 @@ export const authApi = {
   },
 
   async exchangeHandoffCode(handoffCode: string) {
-    const data = await fetchWithAuth<{
-      access_token: string;
-      refresh_token: string;
-      token_type: string;
-      expires_in: number;
-      user: UserProfile;
-    }>('/api/auth/handoff/exchange', {
-      method: 'POST',
-      body: JSON.stringify({ handoff_code: handoffCode }),
+    return fetchWithAuth<{user:UserProfile}>("/api/auth/handoff/exchange", {
+      method:"POST", body: JSON.stringify({ handoff_code:handoffCode, device_id:"web_portal" }),
     });
-    if (data.access_token) {
-      setInMemoryAccessToken(data.access_token);
-    }
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('fastac_web_token');
-      localStorage.removeItem('fastac_refresh_token');
-      localStorage.setItem('fastac_user_role', data.user.role);
-    }
-    return data;
   },
 
   async logout() {
-    try {
-      await fetchWithAuth('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // ignore
-    } finally {
-      setInMemoryAccessToken(null);
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('fastac_web_token');
-        localStorage.removeItem('fastac_refresh_token');
-        localStorage.removeItem('fastac_user_role');
-      }
-    }
+    await fetchWithAuth("/api/auth/logout", { method: "POST" });
   },
 };
 
-// ----------------- Subscription API -----------------
 export const subscriptionApi = {
   async getPlans() {
     return fetchWithAuth<PlanItem[]>('/api/subscription/plans');
@@ -766,7 +696,6 @@ export const subscriptionApi = {
   },
 };
 
-// ----------------- Devices API -----------------
 export const devicesApi = {
   async list() {
     return fetchWithAuth<DeviceItem[]>('/api/devices');
@@ -786,7 +715,6 @@ export const devicesApi = {
   },
 };
 
-// ----------------- Payments API -----------------
 export const paymentsApi = {
   async createOrder(planId: string, couponCode?: string) {
     return fetchWithAuth<{
@@ -795,7 +723,7 @@ export const paymentsApi = {
       currency: string;
       key_id: string;
       plan_id: string;
-      discount_applied?: number;
+      discount_amount: number;
     }>('/api/payments/create-order', {
       method: 'POST',
       body: JSON.stringify({ plan_id: planId, coupon_code: couponCode || null }),
@@ -819,7 +747,6 @@ export const paymentsApi = {
   },
 };
 
-// ----------------- Sessions API -----------------
 export const sessionsApi = {
   async list() {
     return fetchWithAuth<CustomerSessionItem[]>('/api/sessions');
@@ -838,7 +765,6 @@ export const sessionsApi = {
   },
 };
 
-// ----------------- Admin API -----------------
 export const adminApi = {
   async getOverview() {
     return fetchWithAuth<Record<string, unknown>>('/api/admin/analytics/overview');
@@ -1089,7 +1015,6 @@ export const healthApi = {
   },
 };
 
-// ----------------- Support API -----------------
 export const supportApi = {
   async getTickets() {
     return fetchWithAuth<SupportTicketDetailItem[]>('/api/support/tickets');

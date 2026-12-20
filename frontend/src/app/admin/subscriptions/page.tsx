@@ -88,7 +88,7 @@ export default function AdminSubscriptionsPage() {
             >
               {sub.user_email}
             </Link>
-            <span className="text-[10px] text-muted-foreground font-mono">ID: {sub.id.slice(0, 8)}...</span>
+            <span className="text-sm text-muted-foreground font-mono">ID: {sub.id.slice(0, 8)}...</span>
           </div>
         );
       },
@@ -100,7 +100,7 @@ export default function AdminSubscriptionsPage() {
         const name = (row.getValue("plan_name") as string) || "PLAN_CORE_PASS";
         const cleanName = name.replace("PLAN_", "").replace(/_/g, " ");
         return (
-          <Badge variant="outline" className="font-mono text-[10px]">
+          <Badge variant="outline" className="font-mono text-xs">
             {cleanName}
           </Badge>
         );
@@ -111,15 +111,15 @@ export default function AdminSubscriptionsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
       cell: ({ row }) => {
         const status = (row.getValue("status") as string).toLowerCase();
-        let color = "bg-emerald-500/10 text-emerald-500 border-emerald-500/20";
+        let color = "bg-emerald-500/10 text-success border-emerald-500/20";
         if (status === "cancelled" || status === "canceled" || status === "expired") {
-          color = "bg-rose-500/10 text-rose-500 border-rose-500/20";
+          color = "bg-rose-500/10 text-destructive border-rose-500/20";
         } else if (status === "past_due") {
-          color = "bg-amber-500/10 text-amber-500 border-amber-500/20";
+          color = "bg-amber-500/10 text-warning border-amber-500/20";
         }
 
         return (
-          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-mono uppercase font-semibold ${color}`}>
+          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-mono  font-semibold ${color}`}>
             {status}
           </span>
         );
@@ -129,7 +129,7 @@ export default function AdminSubscriptionsPage() {
       accessorKey: "billing_provider",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Provider" />,
       cell: ({ row }) => (
-        <span className="font-mono text-xs uppercase text-muted-foreground">
+        <span className="font-mono text-xs text-muted-foreground">
           {row.getValue("billing_provider")}
         </span>
       ),
@@ -144,7 +144,7 @@ export default function AdminSubscriptionsPage() {
           <div className="flex flex-col text-xs font-mono">
             <span className="text-foreground">{end ? new Date(end).toLocaleDateString() : "—"}</span>
             {cancelAtEnd && (
-              <span className="text-[10px] text-amber-500 font-semibold">Cancels at end</span>
+              <span className="text-xs text-warning font-semibold">Cancels at end</span>
             )}
           </div>
         );
@@ -155,7 +155,7 @@ export default function AdminSubscriptionsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Started" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="text-xs font-mono text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
+        return <span className="text-xs text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
       },
     },
     {
@@ -185,7 +185,7 @@ export default function AdminSubscriptionsPage() {
                     setCancelTarget(sub);
                     setCancelImmediate(false);
                   }}
-                  className="text-rose-500 focus:text-rose-500"
+                  className="text-destructive focus:text-destructive"
                 >
                   <XCircle className="mr-2 size-3.5" />
                   <span>Cancel Plan</span>
@@ -201,10 +201,9 @@ export default function AdminSubscriptionsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Subscriptions & Entitlements"
-        description="Reconcile active developer subscriptions, renewal schedules, and entitlement enforcement."
+        title="Subscriptions"
+        description="Check plan access, expiry dates and cancellations."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Subscriptions" }]}
-        badge={`${subscriptions.length} Subscriptions`}
         actions={
           <Button
             variant="outline"
@@ -214,7 +213,7 @@ export default function AdminSubscriptionsPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />
@@ -233,7 +232,7 @@ export default function AdminSubscriptionsPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-4 text-rose-500" />
+              <AlertTriangle className="size-4 text-destructive" />
               <span>Cancel Customer Subscription</span>
             </DialogTitle>
             <DialogDescription>
@@ -251,7 +250,7 @@ export default function AdminSubscriptionsPage() {
               />
               <span className="text-foreground font-medium">Cancel immediately and revoke features right now</span>
             </label>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               If unchecked, the user retains access until the end of their current paid period.
             </p>
           </div>

@@ -40,8 +40,8 @@ export default function AdminJobsPage() {
         const j = row.original;
         return (
           <div className="flex flex-col">
-            <span className="font-semibold text-xs text-foreground">{j.name}</span>
-            <span className="font-mono text-[11px] text-muted-foreground">ID: {j.id}</span>
+            <span className="font-semibold text-sm text-foreground">{j.name}</span>
+            <span className="font-mono text-sm text-muted-foreground">ID: {j.id}</span>
           </div>
         );
       },
@@ -50,7 +50,7 @@ export default function AdminJobsPage() {
       accessorKey: "schedule",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Schedule" />,
       cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono text-[10px]">
+        <Badge variant="outline" className="font-mono text-xs">
           {row.getValue("schedule")}
         </Badge>
       ),
@@ -60,12 +60,12 @@ export default function AdminJobsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
       cell: ({ row }) => {
         const st = (row.getValue("status") as string).toLowerCase();
-        let color = "bg-emerald-500/10 text-emerald-500 border-emerald-500/20";
-        if (st === "running") color = "bg-sky-500/10 text-sky-500 border-sky-500/20";
-        else if (st === "failed") color = "bg-rose-500/10 text-rose-500 border-rose-500/20";
+        let color = "bg-emerald-500/10 text-success border-emerald-500/20";
+        if (st === "running") color = "bg-sky-500/10 text-primary border-sky-500/20";
+        else if (st === "failed") color = "bg-rose-500/10 text-destructive border-rose-500/20";
 
         return (
-          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-mono uppercase font-semibold ${color}`}>
+          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-mono  font-semibold ${color}`}>
             {st}
           </span>
         );
@@ -76,7 +76,7 @@ export default function AdminJobsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Last Execution" />,
       cell: ({ row }) => {
         const dt = row.getValue("last_run_at") as string | null;
-        return <span className="font-mono text-xs text-muted-foreground">{dt ? new Date(dt).toLocaleString() : "Never"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleString() : "Never"}</span>;
       },
     },
     {
@@ -84,7 +84,7 @@ export default function AdminJobsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Duration" />,
       cell: ({ row }) => {
         const dur = row.getValue("duration_ms") as number | null;
-        return <span className="font-mono text-xs text-foreground">{dur ? `${dur}ms` : "—"}</span>;
+        return <span className="font-mono text-sm text-foreground">{dur ? `${dur}ms` : "—"}</span>;
       },
     },
     {
@@ -92,7 +92,7 @@ export default function AdminJobsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Next Trigger" />,
       cell: ({ row }) => {
         const dt = row.getValue("next_run_at") as string | null;
-        return <span className="font-mono text-xs text-muted-foreground">{dt ? new Date(dt).toLocaleTimeString() : "Pending"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleTimeString() : "Pending"}</span>;
       },
     },
   ];
@@ -100,10 +100,9 @@ export default function AdminJobsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Background Jobs & Operations"
-        description="Cron schedules, database cleanup routines, daily analytics rollups, and cache warmers."
+        title="Background jobs"
+        description="Check scheduled work and recent results."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Background Jobs" }]}
-        badge={`${jobs.length} Active Tasks`}
         actions={
           <Button
             variant="outline"
@@ -113,7 +112,7 @@ export default function AdminJobsPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />

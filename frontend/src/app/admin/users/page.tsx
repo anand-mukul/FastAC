@@ -1,4 +1,6 @@
 "use client";
+import { useAuth } from "@/lib/auth-context";
+import { canManageUsers } from "@/lib/permissions";
 
 import * as React from "react";
 import Link from "next/link";
@@ -39,8 +41,10 @@ import { adminApi, AdminUserItem } from "@/lib/api";
 
 export default function AdminUsersPage() {
   const router = useRouter();
+  const canEdit = canManageUsers(useAuth().user?.role);
   const [users, setUsers] = React.useState<AdminUserItem[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [unavailable, setUnavailable] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
 
   // Dialog states
@@ -54,8 +58,9 @@ export default function AdminUsersPage() {
       setRefreshing(true);
       const data = await adminApi.getUsers();
       setUsers(data);
-    } catch (err) {
-      console.error("Failed to fetch users:", err);
+      setUnavailable(false);
+    } catch {
+      setUnavailable(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -122,17 +127,17 @@ export default function AdminUsersPage() {
         const initial = (u.display_name || u.email || "U").charAt(0).toUpperCase();
         return (
           <div className="flex items-center gap-2.5">
-            <div className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+            <div className="flex size-7 items-center justify-center rounded-md bg-primary/10 text-sm font-semibold text-primary">
               {initial}
             </div>
             <div className="flex flex-col">
               <Link
                 href={`/admin/users/${u.id}`}
-                className="text-xs font-medium text-foreground hover:underline hover:text-primary transition-colors"
+                className="text-sm font-medium text-foreground hover:underline hover:text-primary transition-colors"
               >
                 {u.display_name || "Anonymous User"}
               </Link>
-              <span className="text-[11px] text-muted-foreground font-mono">{u.email}</span>
+              <span className="text-sm text-muted-foreground font-mono">{u.email}</span>
             </div>
           </div>
         );
@@ -143,13 +148,13 @@ export default function AdminUsersPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Role" />,
       cell: ({ row }) => {
         const role = (row.getValue("role") as string).toUpperCase();
-        const isAdmin = role.includes("ADMIN");
+        const isAdmin = role === "ADMIN";
         return (
           <Badge
             variant={isAdmin ? "default" : "secondary"}
-            className="text-[10px] font-mono tracking-wider"
+            className="text-xs font-mono tracking-wider"
           >
-            {isAdmin ? "ADMIN" : "USER"}
+            {role.toLowerCase().replaceAll("_", " ")}
           </Badge>
         );
       },
@@ -162,17 +167,17 @@ export default function AdminUsersPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
       cell: ({ row }) => {
         const status = (row.getValue("account_status") as string).toLowerCase();
-        let colorClass = "bg-emerald-500/10 text-emerald-500 border-emerald-500/20";
+        let colorClass = "bg-emerald-500/10 text-success border-emerald-500/20";
 
         if (status === "suspended") {
-          colorClass = "bg-amber-500/10 text-amber-500 border-amber-500/20";
+          colorClass = "bg-amber-500/10 text-warning border-amber-500/20";
         } else if (status === "disabled" || status === "banned") {
-          colorClass = "bg-rose-500/10 text-rose-500 border-rose-500/20";
+          colorClass = "bg-rose-500/10 text-destructive border-rose-500/20";
         }
 
         return (
           <span
-            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-medium uppercase font-mono ${colorClass}`}
+            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-sm font-medium  font-mono ${colorClass}`}
           >
             {status}
           </span>
@@ -185,7 +190,7 @@ export default function AdminUsersPage() {
       cell: ({ row }) => {
         const plan = (row.getValue("plan_name") as string) || "FREE";
         return (
-          <span className="text-xs font-mono text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {plan.replace("PLAN_", "").replace("_", " ")}
           </span>
         );
@@ -197,7 +202,7 @@ export default function AdminUsersPage() {
       cell: ({ row }) => {
         const count = row.original.active_session_count ?? row.original.active_sessions_count ?? 0;
         return (
-          <span className="text-xs font-mono text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {count} {count === 1 ? "session" : "sessions"}
           </span>
         );
@@ -209,7 +214,7 @@ export default function AdminUsersPage() {
       cell: ({ row }) => {
         const val = row.getValue("created_at") as string;
         const date = val ? new Date(val).toLocaleDateString() : "—";
-        return <span className="text-xs font-mono text-muted-foreground">{date}</span>;
+        return <span className="text-xs text-muted-foreground">{date}</span>;
       },
     },
     {
@@ -234,10 +239,11 @@ export default function AdminUsersPage() {
                 <Eye className="mr-2 size-3.5" />
                 <span>View Profile</span>
               </DropdownMenuItem>
+              {canEdit && <>
               <DropdownMenuSeparator />
               {isSuspended ? (
                 <DropdownMenuItem onClick={() => handleReactivate(u.id)}>
-                  <UserCheck className="mr-2 size-3.5 text-emerald-500" />
+                  <UserCheck className="mr-2 size-3.5 text-success" />
                   <span>Reactivate User</span>
                 </DropdownMenuItem>
               ) : (
@@ -248,14 +254,14 @@ export default function AdminUsersPage() {
                   }}
                   disabled={isBanned}
                 >
-                  <UserX className="mr-2 size-3.5 text-amber-500" />
+                  <UserX className="mr-2 size-3.5 text-warning" />
                   <span>Suspend Access</span>
                 </DropdownMenuItem>
               )}
 
               {isBanned ? (
                 <DropdownMenuItem onClick={() => handleUnban(u.id)}>
-                  <UserCheck className="mr-2 size-3.5 text-emerald-500" />
+                  <UserCheck className="mr-2 size-3.5 text-success" />
                   <span>Lift Permanent Ban</span>
                 </DropdownMenuItem>
               ) : (
@@ -264,7 +270,7 @@ export default function AdminUsersPage() {
                     setActionUser(u);
                     setDialogType("ban");
                   }}
-                  className="text-rose-500 focus:text-rose-500"
+                  className="text-destructive focus:text-destructive"
                 >
                   <Ban className="mr-2 size-3.5" />
                   <span>Ban Permanently</span>
@@ -275,6 +281,7 @@ export default function AdminUsersPage() {
                 <LogOut className="mr-2 size-3.5 text-muted-foreground" />
                 <span>Revoke All Sessions</span>
               </DropdownMenuItem>
+              </>}
             </DropdownMenuContent>
           </DropdownMenu>
         );
@@ -285,10 +292,9 @@ export default function AdminUsersPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Customer Accounts"
-        description="Search, inspect, and manage individual user accounts, plan entitlements, and active sessions."
+        title="Customers"
+        description="Find a customer to review their plan, devices and sessions."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Users" }]}
-        badge={`${users.length} Customers`}
         actions={
           <Button
             variant="outline"
@@ -298,12 +304,14 @@ export default function AdminUsersPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />
 
-      <DataTable
+      {unavailable ? (
+        <p role="alert" className="rounded-lg border bg-card p-5 text-sm">Couldn’t load customers. Refresh to try again.</p>
+      ) : <DataTable
         columns={columns}
         data={users}
         searchKey="email"
@@ -311,7 +319,7 @@ export default function AdminUsersPage() {
         isLoading={loading}
         exportFilename="fastac_users_export.csv"
         onRowClick={(row) => router.push(`/admin/users/${row.id}`)}
-      />
+      />}
 
       {/* Confirmation Dialog for Ban / Suspend */}
       <Dialog open={dialogType !== null} onOpenChange={(open) => !open && setDialogType(null)}>
@@ -320,12 +328,12 @@ export default function AdminUsersPage() {
             <DialogTitle className="flex items-center gap-2">
               {dialogType === "ban" ? (
                 <>
-                  <Ban className="size-4 text-rose-500" />
+                  <Ban className="size-4 text-destructive" />
                   <span>Ban User Permanently</span>
                 </>
               ) : (
                 <>
-                  <UserX className="size-4 text-amber-500" />
+                  <UserX className="size-4 text-warning" />
                   <span>Suspend User Account</span>
                 </>
               )}
@@ -338,8 +346,8 @@ export default function AdminUsersPage() {
           </DialogHeader>
 
           <div className="space-y-2 py-2">
-            <label className="text-xs font-medium text-foreground">
-              Reason for action <span className="text-rose-500">*</span>
+            <label className="text-sm font-medium text-foreground">
+              Reason for action <span className="text-destructive">*</span>
             </label>
             <Input
               placeholder={dialogType === "ban" ? "e.g., Severe abuse of AI token quotas" : "e.g., Billing investigation"}

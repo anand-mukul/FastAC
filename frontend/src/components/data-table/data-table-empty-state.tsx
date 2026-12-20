@@ -16,11 +16,11 @@ export function DataTableEmptyState({
 }: DataTableEmptyStateProps) {
   return (
     <div className="flex flex-col items-center justify-center p-8 text-center min-h-[220px]">
-      <div className="flex size-12 items-center justify-center rounded-2xl bg-muted/60 text-muted-foreground mb-3 border border-border/50">
+      <div className="flex size-12 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground mb-3 border border-border">
         {icon || <Inbox className="size-6 opacity-60" />}
       </div>
-      <h3 className="text-sm font-semibold text-foreground tracking-tight">{title}</h3>
-      <p className="text-xs text-muted-foreground mt-1 max-w-sm">{description}</p>
+      <h3 className="text-base font-semibold text-foreground tracking-tight">{title}</h3>
+      <p className="text-sm text-muted-foreground mt-1 max-w-sm">{description}</p>
       {action && <div className="mt-4">{action}</div>}
     </div>
   );

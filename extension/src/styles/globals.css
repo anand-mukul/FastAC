@@ -2,18 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ==========================================================================
-   FASTAC — APPLE HIG INSPIRED SEMANTIC DESIGN SYSTEM
-   Vibrant Translucent Materials, Specular Hairlines, Tabular Numerals,
-   Zero-Jitter GPU Motion, and WCAG AA Contrast Across All Themes.
-   ========================================================================== */
+/* Shared extension theme tokens */
 
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --fa-canvas: #0b0c10;
-  --fa-surface: #14161c;
-  --fa-surface-elevated: rgba(16, 18, 24, 0.93);
+  --fa-canvas: #101719;
+  --fa-surface: #182225;
+  --fa-surface-elevated: #182225;
   --fa-subsurface: #0e1015;
   --fa-well: #090a0e;
   --fa-hover: #1e212b;
@@ -24,13 +20,13 @@
   --fa-border-strong: rgba(255, 255, 255, 0.15);
   --fa-specular: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --fa-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 4px 12px rgba(0, 0, 0, 0.16);
-  --fa-text: #f5f5f7;
-  --fa-text-muted: #c7c7cc;
-  --fa-text-dim: #8e8e93;
-  --fa-accent: #5e5ce6;
-  --fa-accent-hover: #6e6cf0;
-  --fa-accent-soft: rgba(94, 92, 230, 0.16);
-  --fa-accent-text: #a5a4ff;
+  --fa-text: #f0f5f4;
+  --fa-text-muted: #b7c6c6;
+  --fa-text-dim: #a5b4b5;
+  --fa-accent: #00675f;
+  --fa-accent-hover: #00574f;
+  --fa-accent-soft: rgba(112, 220, 203, 0.16);
+  --fa-accent-text: #70dccb;
   --fa-success: #30d158;
   --fa-success-soft: rgba(48, 209, 88, 0.14);
   --fa-warning: #ff9f0a;
@@ -39,7 +35,7 @@
   --fa-danger-soft: rgba(255, 69, 58, 0.14);
 }
 
-/* THEME: MIDNIGHT (Deep Space Apple Cobalt) */
+/* Midnight */
 [data-theme="midnight"],
 [data-theme="gemini"] {
   color-scheme: dark;
@@ -71,7 +67,7 @@
   --fa-danger-soft: rgba(255, 69, 58, 0.14);
 }
 
-/* THEME: SLATE (Pro Graphite Carbon) */
+/* Slate */
 [data-theme="slate"],
 [data-theme="nord"] {
   color-scheme: dark;
@@ -103,7 +99,7 @@
   --fa-danger-soft: rgba(255, 69, 58, 0.14);
 }
 
-/* THEME: EMERALD (Deep Pine Carbon) */
+/* Emerald */
 [data-theme="emerald"],
 [data-theme="openai"],
 [data-theme="cyberpunk"] {
@@ -136,7 +132,7 @@
   --fa-danger-soft: rgba(255, 69, 58, 0.14);
 }
 
-/* THEME: VIOLET (Amethyst Studio) */
+/* Violet */
 [data-theme="violet"],
 [data-theme="dracula"],
 [data-theme="claude"] {
@@ -169,10 +165,10 @@
   --fa-danger-soft: rgba(255, 69, 58, 0.14);
 }
 
-/* THEME: LIGHT (Apple Porcelain Daylight) */
+/* Light */
 [data-theme="light"] {
   color-scheme: light;
-  --fa-canvas: #f5f5f7;
+  --fa-canvas: #f5f7f8;
   --fa-surface: #ffffff;
   --fa-surface-elevated: rgba(248, 248, 250, 0.93);
   --fa-subsurface: #efeff4;
@@ -185,13 +181,13 @@
   --fa-border-strong: rgba(0, 0, 0, 0.15);
   --fa-specular: inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --fa-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 3px 10px rgba(0, 0, 0, 0.03);
-  --fa-text: #1d1d1f;
-  --fa-text-muted: #424245;
+  --fa-text: #172629;
+  --fa-text-muted: #506166;
   --fa-text-dim: #6e6e73;
-  --fa-accent: #007aff;
-  --fa-accent-hover: #0066d6;
-  --fa-accent-soft: rgba(0, 122, 255, 0.11);
-  --fa-accent-text: #0066d6;
+  --fa-accent: #00675f;
+  --fa-accent-hover: #00574f;
+  --fa-accent-soft: rgba(0, 103, 95, 0.11);
+  --fa-accent-text: #00574f;
   --fa-success: #248a3d;
   --fa-success-soft: rgba(52, 199, 89, 0.14);
   --fa-warning: #c96d00;
@@ -199,10 +195,6 @@
   --fa-danger: #d70015;
   --fa-danger-soft: rgba(255, 59, 48, 0.12);
 }
-
-/* ==========================================================================
-   BASE TYPOGRAPHY & CANVAS
-   ========================================================================== */
 
 body {
   margin: 0;
@@ -215,16 +207,11 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-/* ==========================================================================
-   APPLE COMPONENT PRIMITIVES
-   ========================================================================== */
-
 @layer components {
   .fa-card {
     background-color: var(--fa-surface);
     border: 1px solid var(--fa-border);
-    box-shadow: var(--fa-specular), var(--fa-shadow-card);
-    border-radius: 14px;
+    border-radius: 8px;
   }
 
   .fa-well {
@@ -234,16 +221,14 @@ body {
   }
 
   .fa-glass-bar {
-    background-color: var(--fa-surface-elevated);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background-color: var(--fa-surface);
     border-color: var(--fa-border);
   }
 
   .fa-segment-track {
     background-color: var(--fa-segment-bg);
     border: 1px solid var(--fa-border-sub);
-    border-radius: 11px;
+    border-radius: 8px;
     padding: 3px;
   }
 
@@ -264,7 +249,7 @@ body {
   .fa-btn-primary {
     background-color: var(--fa-accent);
     color: #ffffff !important;
-    border-radius: 11px;
+    border-radius: 8px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.22);
     transition: background-color 0.15s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
   }
@@ -339,11 +324,6 @@ body {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
-
-/* ==========================================================================
-   SEMANTIC PROPERTY MAPPER FOR EXISTING TAILWIND CLASSES
-   Keeps full theme harmony across Obsidian, Midnight, Slate, Emerald, Violet & Light.
-   ========================================================================== */
 
 .bg-slate-950,
 .bg-\[\#0a0f1d\] {
@@ -455,10 +435,6 @@ button.bg-rose-600 {
   color: #ffffff !important;
 }
 
-/* ==========================================================================
-   SCROLLBARS, UTILITY & ACCESSIBILITY
-   ========================================================================== */
-
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -498,3 +474,41 @@ button.bg-rose-600 {
   outline: 2px solid var(--fa-accent) !important;
   outline-offset: 1px !important;
 }
+
+.auth-panel {
+  display: grid;
+  gap: 16px;
+  max-width: 400px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 12px 8px 20px;
+  user-select: text;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.auth-panel h1 { font-size: 24px; letter-spacing: -.035em; font-weight: 600; outline: none }
+.auth-panel p { color: var(--fa-text-muted) }
+.auth-panel p[role="alert"] { color: #ffa7a2 }
+[data-theme="light"] .auth-panel p[role="alert"] { color: #a02826 }
+.auth-panel fieldset { display: grid; gap: 14px; min-width: 0 }
+.auth-panel label { font-weight: 500 }
+.auth-panel input {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  height: 44px;
+  background: var(--fa-surface);
+  border: 1px solid color-mix(in srgb, var(--fa-text-muted) 50%, transparent);
+  border-radius: 8px;
+  padding-inline-start: 12px;
+  font-size: 16px;
+  font-weight: 400;
+}
+.auth-panel #requirements { font-size: 13px; margin-top: 6px }
+.auth-panel :is(input, a, button):focus-visible { outline: 2px solid var(--fa-accent-text); outline-offset: 2px }
+.auth-panel button, .auth-panel a { color: var(--fa-accent-text); font-weight: 500 }
+.auth-panel button[type="submit"] { min-height: 44px; border-radius: 8px; background: #70dccb; color: #102120; font-weight: 600 }
+[data-theme="light"] .auth-panel button[type="submit"] { color: #fff; background: #00675f }
+.auth-panel :disabled:not(fieldset) { opacity: .65; cursor: wait }
+.auth-panel a:hover, .auth-panel button[type="button"]:hover { text-decoration: underline }

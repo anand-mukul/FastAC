@@ -22,7 +22,19 @@ const ENCRYPTED_AUTH_KEY = 'fastac_encrypted_auth_v1';
 const SESSION_REFRESH_KEY = 'fastac_session_refresh_v1';
 
 import { CryptoVault, EncryptedPayload } from './crypto-vault';
-import { getDefaultApiBaseUrl, getDefaultWebPortalUrl } from './storage';
+import { StorageService, getDefaultApiBaseUrl, getDefaultWebPortalUrl } from './storage';
+
+export class AuthRequestError extends Error {
+  constructor(message: string, public status: number, public code?: string, public retryAfter?: number) {
+    super(message);
+  }
+}
+
+const publicEndpoints = new Set([
+  '/api/auth/login', '/api/auth/register', '/api/auth/verify-email',
+  '/api/auth/resend-verification', '/api/auth/forgot-password',
+  '/api/auth/reset-password', '/api/auth/handoff/exchange', '/api/subscription/plans',
+]);
 
 export class AuthService {
   private static cachedDeviceId: string | null = null;
@@ -56,8 +68,7 @@ export class AuthService {
   }
 
   /**
-   * Retrieves or initializes a cryptographically secure random installation UUID.
-   * Zero invasive fingerprinting.
+   * Retrieves or initializes a random installation UUID.
    */
   public static async getDeviceId(): Promise<string> {
     if (this.cachedDeviceId) return this.cachedDeviceId;
@@ -70,7 +81,6 @@ export class AuthService {
       }
     }
 
-    // Generate new UUID
     const newId = typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
       : `inst_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
@@ -138,6 +148,9 @@ export class AuthService {
   }
 
   public static async saveTokens(tokens: { access_token: string; refresh_token: string; user?: any }): Promise<void> {
+    if (!tokens.access_token || !tokens.refresh_token || tokens.user?.email_verified !== true) {
+      throw new AuthRequestError("Verify your email before signing in.", 403, "EMAIL_NOT_VERIFIED");
+    }
     this.cachedAccessToken = tokens.access_token;
     this.cachedRefreshToken = tokens.refresh_token;
 
@@ -156,7 +169,8 @@ export class AuthService {
         try {
           data[ENCRYPTED_AUTH_KEY] = await CryptoVault.encrypt(tokens.refresh_token);
         } catch {
-          data[AUTH_TOKENS_KEY].refresh_token = tokens.refresh_token;
+          // Keep the refresh token in session storage only when the vault is unavailable.
+          await chrome.storage.local.remove(ENCRYPTED_AUTH_KEY);
         }
       }
       if (tokens.user) {
@@ -166,10 +180,14 @@ export class AuthService {
     }
   }
 
-  public static async clearTokens(): Promise<void> {
+  public static forgetCachedTokens() {
     this.cachedAccessToken = null;
     this.cachedRefreshToken = null;
+    this.inFlightGetMap.clear();
+  }
 
+  public static async clearTokens(): Promise<void> {
+    this.forgetCachedTokens();
     if (typeof chrome !== 'undefined' && chrome.storage?.session) {
       await chrome.storage.session.remove([SESSION_REFRESH_KEY]).catch(() => {});
     }
@@ -178,11 +196,13 @@ export class AuthService {
       await chrome.storage.local.remove([
         ENCRYPTED_AUTH_KEY,
         AUTH_TOKENS_KEY,
+        'fastac_auth_tokens',
         'fastac_user_v1',
         'fastac_subscription_v1',
         'fastac_multifile_session_v1',
       ]);
     }
+    await StorageService.resetAiModePreference({ clearVault: true });
   }
 
   /**
@@ -200,7 +220,7 @@ export class AuthService {
 
     const exec = async (): Promise<T> => {
       const deviceId = await this.getDeviceId();
-      const token = await this.getAccessToken();
+      const token = publicEndpoints.has(endpoint) ? null : await this.getAccessToken();
 
       const url = `${this.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
       const reqId = `req_${Math.random().toString(36).substring(2, 10)}_${Date.now().toString(36)}`;
@@ -234,11 +254,13 @@ export class AuthService {
         const errorMsg = typeof errorBody.detail === 'string'
           ? errorBody.detail
           : errorBody.detail?.detail || errorBody.detail?.message || 'Authentication error';
-        const err = new Error(errorMsg) as Error & { code?: string; status?: number; data?: any };
-        err.status = response.status;
-        err.code = errorBody.detail?.code || errorBody.error_code;
-        err.data = errorBody.detail;
-        throw err;
+        const code = errorBody.detail?.code || errorBody.error_code;
+        if (token && token === this.cachedAccessToken &&
+            (code === 'EMAIL_NOT_VERIFIED' || response.status === 401)) {
+          await this.clearTokens();
+        }
+        const retryAfter = Number(errorBody.retry_after || response.headers.get('Retry-After'));
+        throw new AuthRequestError(errorMsg, response.status, code, retryAfter > 0 ? retryAfter : undefined);
       }
 
       return response.json();
@@ -249,7 +271,7 @@ export class AuthService {
     }
 
     const promise = exec().finally(() => {
-      this.inFlightGetMap.delete(dedupeKey);
+      if (this.inFlightGetMap.get(dedupeKey) === promise) this.inFlightGetMap.delete(dedupeKey);
     });
     this.inFlightGetMap.set(dedupeKey, promise);
     return promise;
@@ -324,7 +346,6 @@ export class AuthService {
     return this.refreshPromise;
   }
 
-  // Auth Operations
   public static async register(email: string, password: string, displayName = 'Developer'): Promise<UserProfile> {
     return this.fetchAuth<UserProfile>('/api/auth/register', {
       method: 'POST',
@@ -355,26 +376,12 @@ export class AuthService {
 
     const deviceId = await this.getDeviceId();
 
-    // Exchange handoff code for real JWT access + refresh tokens
-    const resp = await fetch(`${this.baseUrl}/api/auth/handoff/exchange`, {
+    const tokens = await this.fetchAuth<AuthTokens>('/api/auth/handoff/exchange', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Device-ID': deviceId },
       body: JSON.stringify({ handoff_code: cleanCode, device_id: deviceId }),
     });
-
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error((err as any).detail || 'Invalid or expired handoff code. Please copy a fresh code from the web portal.');
-    }
-
-    const tokens: AuthTokens = await resp.json();
-    this.cachedAccessToken = tokens.access_token;
-    this.cachedRefreshToken = tokens.refresh_token;
     await this.saveTokens(tokens);
-
-    const profile = await this.getProfile();
-    await this.saveTokens({ ...tokens, user: profile });
-    return profile;
+    return tokens.user;
   }
 
   public static async logout(): Promise<void> {
@@ -425,7 +432,6 @@ export class AuthService {
     });
   }
 
-  // Device Management (Layer 1)
   public static async getDevices(): Promise<UserDevice[]> {
     return this.fetchAuth<UserDevice[]>('/api/devices');
   }
@@ -441,7 +447,6 @@ export class AuthService {
     return this.fetchAuth(`/api/devices/${deviceId}`, { method: 'DELETE' });
   }
 
-  // Session Management (Layer 2)
   public static async getSessions(): Promise<UserSession[]> {
     return this.fetchAuth<UserSession[]>('/api/sessions');
   }
@@ -454,7 +459,6 @@ export class AuthService {
     return this.fetchAuth('/api/sessions', { method: 'DELETE' });
   }
 
-  // Subscription & Entitlements (Layer 4)
   public static async getSubscription(): Promise<SubscriptionSummary> {
     return this.fetchAuth<SubscriptionSummary>('/api/subscription/me');
   }

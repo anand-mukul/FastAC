@@ -526,9 +526,7 @@ async def diagnose_and_fix(
     )
 
 
-# =========================================================================
 # EPHEMERAL PROJECT CONTEXT & PROGRESSIVE FILE SOLVING (EPC-PFS) ENDPOINTS
-# =========================================================================
 
 @router.post("/ephemeral/clear-context")
 async def clear_ephemeral_context(

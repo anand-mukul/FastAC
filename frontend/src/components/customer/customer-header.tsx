@@ -11,8 +11,6 @@ import {
 import { ChromeIcon } from "@/components/ui/icons";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { useAuth } from "@/lib/auth-context";
 import { ExtensionModal } from "@/components/extension-modal";
 
 interface CustomerHeaderProps {
@@ -21,8 +19,7 @@ interface CustomerHeaderProps {
 
 export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
   const pathname = usePathname();
-  const { theme, setTheme } = useTheme();
-  const { user } = useAuth();
+  const { resolvedTheme: theme, setTheme } = useTheme();
   const mounted = React.useSyncExternalStore(
     () => () => {},
     () => true,
@@ -31,13 +28,13 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
 
   const getBreadcrumb = () => {
     if (pathname === "/dashboard") return "Overview";
-    if (pathname === "/dashboard/subscription") return "Subscription & Quotas";
-    if (pathname === "/dashboard/usage") return "Usage & Activity";
-    if (pathname === "/dashboard/billing") return "Billing History";
-    if (pathname === "/dashboard/devices") return "Connected Devices";
-    if (pathname.startsWith("/dashboard/support")) return "Customer Support";
-    if (pathname === "/dashboard/settings") return "Profile & Preferences";
-    if (pathname === "/dashboard/security") return "Security & Sessions";
+    if (pathname === "/dashboard/subscription") return "Plan";
+    if (pathname === "/dashboard/usage") return "Usage";
+    if (pathname === "/dashboard/billing") return "Billing";
+    if (pathname === "/dashboard/devices") return "Devices";
+    if (pathname.startsWith("/dashboard/support")) return "Support";
+    if (pathname === "/dashboard/settings") return "Settings";
+    if (pathname === "/dashboard/security") return "Security";
     return "Dashboard";
   };
 
@@ -48,7 +45,7 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/80 px-4 backdrop-blur-md">
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/80 px-4">
       <div className="flex items-center gap-3">
         <Button
           variant="ghost"
@@ -60,7 +57,7 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
           <span className="sr-only">Toggle Sidebar</span>
         </Button>
 
-        <nav className="flex items-center space-x-1.5 text-xs text-muted-foreground">
+        <nav className="flex items-center space-x-1.5 text-sm text-muted-foreground">
           <Link href="/" className="hover:text-foreground transition-colors hidden sm:inline">
             Home
           </Link>
@@ -76,8 +73,8 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
       <div className="flex items-center gap-2.5">
         {/* Chrome Extension Modal Trigger */}
         <ExtensionModal>
-          <button className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted transition-colors cursor-pointer shadow-2xs">
-            <ChromeIcon className="size-3.5 text-amber-400" />
+          <button className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-sm font-medium text-foreground hover:bg-muted transition-colors cursor-pointer">
+            <ChromeIcon className="size-3.5 text-warning" />
             <span>CodeChef Extension</span>
           </button>
         </ExtensionModal>
@@ -91,17 +88,14 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
           title="Toggle color theme"
         >
           {mounted && theme === "dark" ? (
-            <Sun className="size-4 text-amber-400" />
+            <Sun className="size-4 text-warning" />
           ) : (
             <Moon className="size-4" />
           )}
           <span className="sr-only">Toggle theme</span>
         </Button>
 
-        {/* Account Plan Badge */}
-        <Badge variant="outline" className="font-mono text-[10px] hidden md:inline-flex">
-          {user?.email_verified ? "VERIFIED DEVELOPER" : "DEVELOPER"}
-        </Badge>
+
       </div>
     </header>
   );

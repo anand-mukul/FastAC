@@ -1100,7 +1100,7 @@ def build_shared_project_memory_context(
     if not meaningful_entries:
         return ""
 
-    # Section 1: Compact Global Symbol Index covering ALL meaningful workspace files
+    # Global symbol index across workspace files
     index_lines: List[str] = [
         "GLOBAL PROJECT SYMBOL & NAMESPACE INDEX (ALREADY DECLARED — IMPORT/REFERENCE ONLY, NEVER REDECLARE):"
     ]

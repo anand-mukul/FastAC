@@ -89,7 +89,7 @@ export default function CustomerSupportPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Help & Support Desk</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Help & Support Desk</h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
             Submit support inquiries, track resolution status, and receive direct developer assistance.
           </p>
@@ -117,10 +117,10 @@ export default function CustomerSupportPage() {
       </div>
 
       {/* Tickets List */}
-      <div className="rounded-xl border border-border bg-card overflow-hidden shadow-2xs">
+      <div className="rounded-xl border border-border bg-card overflow-hidden">
         <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between">
-          <span className="font-semibold text-xs text-foreground">Your Support Inquiries</span>
-          <span className="font-mono text-xs text-muted-foreground">{tickets.length} Ticket(s)</span>
+          <span className="font-semibold text-sm text-foreground">Your Support Inquiries</span>
+          <span className="font-mono text-sm text-muted-foreground">{tickets.length} Ticket(s)</span>
         </div>
 
         <div className="divide-y divide-border/60">
@@ -128,7 +128,7 @@ export default function CustomerSupportPage() {
             tickets.map((ticket) => {
               const status = ticket.status.toLowerCase();
               let statusColor = "bg-primary/10 text-primary border-primary/20";
-              if (status === "resolved") statusColor = "bg-emerald-500/10 text-emerald-500 border-emerald-500/20";
+              if (status === "resolved") statusColor = "bg-emerald-500/10 text-success border-emerald-500/20";
               else if (status === "closed") statusColor = "bg-muted text-muted-foreground border-border";
 
               return (
@@ -139,25 +139,25 @@ export default function CustomerSupportPage() {
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-foreground hover:underline">
+                      <span className="text-base font-semibold text-foreground hover:underline">
                         {ticket.subject}
                       </span>
                       <span
-                        className={`inline-flex rounded border px-1.5 py-0.2 text-[9px] font-mono uppercase font-semibold ${statusColor}`}
+                        className={`inline-flex rounded border px-1.5 py-0.2 text-xs font-mono  font-semibold ${statusColor}`}
                       >
                         {ticket.status}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground font-mono">
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground font-mono">
                       <span>ID: {ticket.id.slice(0, 8)}...</span>
                       <span>•</span>
-                      <span className="uppercase">{ticket.category.replace(/_/g, " ")}</span>
+                      <span className="">{ticket.category.replace(/_/g, " ")}</span>
                       <span>•</span>
                       <span>{ticket.messages?.length || 0} message(s)</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground font-mono self-start sm:self-auto">
+                  <div className="flex items-center gap-3 text-sm text-muted-foreground font-mono self-start sm:self-auto">
                     <span>{new Date(ticket.created_at).toLocaleDateString()}</span>
                     <ArrowRight className="size-3.5 text-muted-foreground" />
                   </div>
@@ -165,7 +165,7 @@ export default function CustomerSupportPage() {
               );
             })
           ) : (
-            <div className="p-12 text-center text-xs text-muted-foreground space-y-3">
+            <div className="p-12 text-center text-sm text-muted-foreground space-y-3">
               <LifeBuoy className="mx-auto size-8 text-muted-foreground/60" />
               <p>You have not submitted any support tickets yet.</p>
               <Button size="sm" onClick={() => setOpenModal(true)} className="text-xs h-8">
@@ -193,7 +193,7 @@ export default function CustomerSupportPage() {
             <div className="space-y-4 py-3 text-xs">
               <div className="space-y-1.5">
                 <label className="font-medium text-foreground">
-                  Subject <span className="text-rose-500">*</span>
+                  Subject <span className="text-destructive">*</span>
                 </label>
                 <Input
                   placeholder="e.g., Question regarding daily solve quota reset or billing receipt"
@@ -211,7 +211,7 @@ export default function CustomerSupportPage() {
                   <select
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:outline-hidden"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:outline-hidden"
                   >
                     {CATEGORIES.map((c) => (
                       <option key={c.value} value={c.value}>
@@ -226,7 +226,7 @@ export default function CustomerSupportPage() {
                   <select
                     value={priority}
                     onChange={(e) => setPriority(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:outline-hidden font-mono"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:outline-hidden font-mono"
                   >
                     <option value="LOW">LOW</option>
                     <option value="NORMAL">NORMAL</option>
@@ -238,7 +238,7 @@ export default function CustomerSupportPage() {
 
               <div className="space-y-1.5">
                 <label className="font-medium text-foreground">
-                  Detailed Description <span className="text-rose-500">*</span>
+                  Detailed Description <span className="text-destructive">*</span>
                 </label>
                 <textarea
                   rows={4}
@@ -247,7 +247,7 @@ export default function CustomerSupportPage() {
                   onChange={(e) => setInitialMessage(e.target.value)}
                   required
                   minLength={10}
-                  className="w-full rounded-lg border border-border bg-background p-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden"
+                  className="w-full rounded-lg border border-border bg-background p-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden"
                 />
               </div>
             </div>

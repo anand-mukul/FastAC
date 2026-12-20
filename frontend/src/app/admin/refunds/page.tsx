@@ -45,7 +45,7 @@ export default function AdminRefundsPage() {
         return (
           <div className="flex flex-col">
             <span className="font-mono font-medium text-foreground text-xs">{p.provider_order_id || p.order_id}</span>
-            <span className="font-mono text-[10px] text-muted-foreground">{p.provider_payment_id || "—"}</span>
+            <span className="font-mono text-sm text-muted-foreground">{p.provider_payment_id || "—"}</span>
           </div>
         );
       },
@@ -71,7 +71,7 @@ export default function AdminRefundsPage() {
       cell: ({ row }) => {
         const amt = row.getValue("amount_rupees") as number;
         return (
-          <span className="font-mono font-bold text-xs text-amber-500">
+          <span className="font-mono font-bold text-xs text-warning">
             ₹{amt.toLocaleString()}
           </span>
         );
@@ -81,7 +81,7 @@ export default function AdminRefundsPage() {
       accessorKey: "payment_status",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
       cell: () => (
-        <Badge variant="outline" className="font-mono text-[10px] text-amber-500 border-amber-500/20 bg-amber-500/10">
+        <Badge variant="outline" className="font-mono text-xs text-warning border-amber-500/20 bg-amber-500/10">
           REFUNDED
         </Badge>
       ),
@@ -90,7 +90,7 @@ export default function AdminRefundsPage() {
       accessorKey: "provider",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Gateway" />,
       cell: ({ row }) => (
-        <span className="font-mono text-xs uppercase text-muted-foreground">
+        <span className="font-mono text-xs text-muted-foreground">
           {row.getValue("provider")}
         </span>
       ),
@@ -100,7 +100,7 @@ export default function AdminRefundsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Date" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="font-mono text-xs text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
       },
     },
     {
@@ -120,10 +120,9 @@ export default function AdminRefundsPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Refunds Ledger"
-        description="Audit reversed charges, credit settlements, and customer payment dispute records."
+        title="Refunds"
+        description="Review reversed charges and customer disputes."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Refunds" }]}
-        badge={`${refunds.length} Reversed Charges`}
         actions={
           <Button
             variant="outline"
@@ -133,7 +132,7 @@ export default function AdminRefundsPage() {
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync</span>
+            <span>Refresh</span>
           </Button>
         }
       />

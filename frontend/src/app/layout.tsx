@@ -6,6 +6,8 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 
+import { DEFAULT_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/seo";
+
 const inter = Inter({
   subsets: ["latin"],
   variable: "--font-sans",
@@ -14,28 +16,63 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "FastAC — AI Coding Companion & Problem Solver",
-  description:
-    "Autonomous AI coding companion engineered for competitive programming and computer science labs. In-editor problem synthesis, AST structural variance, and instant test case analysis.",
-  keywords: [
-    "FastAC",
-    "AI coding companion",
-    "competitive programming assistant",
-    "Fast I/O template generator",
-    "algorithm problem solver",
-    "Monaco editor injection",
-    "computer science lab solver",
-  ],
+  metadataBase: new URL(SITE_URL),
+  applicationName: SITE_NAME,
+  category: "DeveloperApplication",
+  title: {
+    default: "FastAC — Coding tools for CodeChef and cloud labs",
+    template: "%s | FastAC",
+  },
+  description: DEFAULT_DESCRIPTION,
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    title: "FastAC — Coding tools for CodeChef and cloud labs",
+    description: DEFAULT_DESCRIPTION,
+    url: "/",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "FastAC — Coding tools for CodeChef and cloud labs",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "FastAC — Coding tools for CodeChef and cloud labs",
+    description: DEFAULT_DESCRIPTION,
+    images: ["/og-image.png"],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
   authors: [{ name: "FastAC Team" }],
   icons: {
-    icon: "/favicon.ico",
+    icon: [
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48" },
+      { url: "/favicon.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#09090b" },
+    { media: "(prefers-color-scheme: light)", color: "#f5f7f8" },
+    { media: "(prefers-color-scheme: dark)", color: "#101719" },
   ],
   width: "device-width",
   initialScale: 1,

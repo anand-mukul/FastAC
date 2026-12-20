@@ -1,4 +1,6 @@
 "use client";
+import { useAuth } from "@/lib/auth-context";
+import { canAccess } from "@/lib/permissions";
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
@@ -67,15 +69,17 @@ export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) 
   const [query, setQuery] = React.useState("");
   const [selectedIndex, setSelectedIndex] = React.useState(0);
 
+  const role = useAuth().user?.role;
   const filteredItems = React.useMemo(() => {
-    if (!query.trim()) return COMMAND_NAV_ITEMS;
+    const items = COMMAND_NAV_ITEMS.filter(item => item.href === "/dashboard" || canAccess(role, item.href));
+    if (!query.trim()) return items;
     const q = query.toLowerCase();
-    return COMMAND_NAV_ITEMS.filter(
+    return items.filter(
       (item) =>
         item.title.toLowerCase().includes(q) ||
         item.section.toLowerCase().includes(q)
     );
-  }, [query]);
+  }, [query, role]);
 
   // Handle keyboard navigation
   React.useEffect(() => {
@@ -126,14 +130,14 @@ export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) 
             className="h-12 border-0 bg-transparent text-sm focus-visible:ring-0 shadow-none px-0"
             autoFocus
           />
-          <kbd className="pointer-events-none hidden sm:inline-flex h-5 select-none items-center rounded border border-border bg-background px-1.5 font-mono text-[10px] text-muted-foreground">
+          <kbd className="pointer-events-none hidden sm:inline-flex h-5 select-none items-center rounded border border-border bg-background px-1.5 font-mono text-sm text-muted-foreground">
             ESC
           </kbd>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-2 scrollbar-thin">
           {filteredItems.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted-foreground">
+            <div className="py-8 text-center text-sm text-muted-foreground">
               No matching admin commands found for &ldquo;{query}&rdquo;
             </div>
           ) : (
@@ -158,7 +162,7 @@ export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) 
                       <span className="truncate">{item.title}</span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[10px] text-muted-foreground/70 uppercase tracking-wider font-mono">
+                      <span className="text-sm text-muted-foreground/70 font-mono">
                         {item.section}
                       </span>
                       <ArrowRight className={cn("size-3 opacity-0", isSelected && "opacity-100 text-primary")} />
@@ -170,7 +174,7 @@ export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) 
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-border px-3 py-2 text-[10px] text-muted-foreground bg-muted/30">
+        <div className="flex items-center justify-between border-t border-border px-3 py-2 text-sm text-muted-foreground bg-muted/30">
           <span>Navigate with ↑ / ↓, select with Enter</span>
           <span className="font-mono">FastAC Admin</span>
         </div>
