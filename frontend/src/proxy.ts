@@ -39,7 +39,9 @@ export function proxy(request: NextRequest) {
   }
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("X-Content-Type-Options", "nosniff");
-  response.headers.set("Referrer-Policy", "no-referrer");
+  const googlePage = pathname === "/login" || pathname === "/register";
+  response.headers.set("Referrer-Policy", googlePage ? "strict-origin-when-cross-origin" : "no-referrer");
+  if (googlePage) response.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
   response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   const scriptSrc = [
     "script-src 'self' 'unsafe-inline'",

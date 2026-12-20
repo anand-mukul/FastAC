@@ -167,7 +167,7 @@ export class FastACApiClient {
                 clearTimeout(retryTimeout);
               }
             } else {
-              await AuthService.clearTokens();
+              await AuthService.clearTokensIfCurrent(token);
             }
           }
 
@@ -186,11 +186,19 @@ export class FastACApiClient {
               // Non-JSON error payload
             }
 
-            if (token && token === AuthService.getCachedAccessToken() && errorData?.error_code === 'EMAIL_NOT_VERIFIED') {
-              await AuthService.clearTokens();
+            if (token && errorData?.error_code === 'EMAIL_NOT_VERIFIED') {
+              await AuthService.clearTokensIfCurrent(token);
             }
-            const detail = errorData?.detail || `HTTP ${response.status}: ${response.statusText}`;
-            const errorCode = errorCategory || errorData?.error_code || `HTTP_${response.status}`;
+            const rawDetail = errorData?.detail as unknown;
+            const detail = typeof rawDetail === 'string'
+              ? rawDetail
+              : (rawDetail && typeof rawDetail === 'object'
+                  ? String((rawDetail as { detail?: unknown; message?: unknown }).detail || (rawDetail as { message?: unknown }).message || `HTTP ${response.status}: ${response.statusText}`)
+                  : `HTTP ${response.status}: ${response.statusText}`);
+            const nestedCode = rawDetail && typeof rawDetail === 'object'
+              ? (rawDetail as { code?: unknown }).code
+              : undefined;
+            const errorCode = errorCategory || (typeof nestedCode === 'string' ? nestedCode : undefined) || errorData?.error_code || `HTTP_${response.status}`;
 
             // Parse Retry-After header (in seconds) if present
             let retryAfterSec: number | undefined;

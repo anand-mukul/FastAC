@@ -512,3 +512,8 @@ button.bg-rose-600 {
 [data-theme="light"] .auth-panel button[type="submit"] { color: #fff; background: #00675f }
 .auth-panel :disabled:not(fieldset) { opacity: .65; cursor: wait }
 .auth-panel a:hover, .auth-panel button[type="button"]:hover { text-decoration: underline }
+
+.auth-panel .google-portal {
+  min-height:44px; padding:8px 12px; display:flex; align-items:center; justify-content:center;
+  gap:8px; border:1px solid var(--fa-border, currentColor); border-radius:8px;
+}

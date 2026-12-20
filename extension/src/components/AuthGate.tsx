@@ -111,6 +111,11 @@ export function AuthGate() {
   return (
     <main className="auth-panel">
       <h1 ref={heading} tabIndex={-1}>{steps[step][0]}</h1>
+      {(signingIn || signingUp) && (
+        <a className="google-portal" href={AuthService.getWebPortalUrl() + '/login?connect=extension'} target="_blank" rel="noopener noreferrer">
+          Continue with Google on the web <ExternalLink size={15} aria-hidden="true"/>
+        </a>
+      )}
       {verifying && (
         <p>Open the verification link sent to <strong>{email}</strong> and confirm your address, or paste the token here.</p>
       )}
@@ -179,9 +184,6 @@ export function AuthGate() {
       {signingIn && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">
           <button type="button" disabled={busy} onClick={() => go('handoff')}>Use handoff code</button>
-          <a href={AuthService.getWebPortalUrl() + '/login'} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1">
-            Web portal <ExternalLink size={14}/>
-          </a>
         </div>
       )}
     </main>

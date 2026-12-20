@@ -1,0 +1,29 @@
+/* Travel is in SVG units: 0 rest, 34 bottom-out. */
+@property --fastac-travel {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mechanism [data-cap] {
+    transform: translateY(calc(var(--fastac-travel, 0) * 1px));
+  }
+  .mechanism [data-coil] {
+    transform: translateY(calc(var(--fastac-travel, 0) * var(--pitch) * 1px));
+  }
+  .mechanism [data-shaft] {
+    transform: translateY(calc(var(--fastac-travel, 0) * 1px));
+  }
+  .mechanism [data-machine] {
+    transform: translateY(
+      calc(clamp(0, (var(--fastac-travel, 0) - 30) / 4, 1) * 1.5px)
+    );
+  }
+  .mechanism [data-contact] {
+    opacity: clamp(0, calc((var(--fastac-travel, 0) - 16) / 3), 1);
+  }
+  .mechanism [data-shadow] {
+    opacity: clamp(0.1, calc(0.24 + var(--fastac-travel, 0) * 0.01), 0.6);
+  }
+}

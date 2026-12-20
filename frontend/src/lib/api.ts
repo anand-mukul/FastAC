@@ -516,7 +516,7 @@ export class ApiError extends Error {
   }
 }
 
-const authActions = new Set(["login","register","refresh","verify-email","resend-verification","forgot-password","reset-password","handoff/exchange"].map(name => "/api/auth/" + name));
+const authActions = new Set(["google","google/config","login","register","refresh","verify-email","resend-verification","forgot-password","reset-password","handoff/exchange"].map(name => "/api/auth/" + name));
 let activeRefreshPromise: Promise<boolean> | null = null;
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
 let sessionGeneration = 0;
@@ -566,6 +566,17 @@ export const authApi = {
   async register(email: string, password: string, displayName: string) {
     return fetchWithAuth<UserProfile>("/api/auth/register", {
       method: "POST", body: JSON.stringify({ email, password, display_name: displayName }),
+    });
+  },
+
+  googleConfig() {
+    return fetchWithAuth<{client_id: string | null; nonce?: string}>("/api/auth/google/config");
+  },
+
+  google(credential: string) {
+    return fetchWithAuth<{user:UserProfile}>("/api/auth/google", {
+      method: "POST",
+      body: JSON.stringify({ id_token: credential, device_id: "web_portal", device_name: "FastAC Web Workspace" }),
     });
   },
 

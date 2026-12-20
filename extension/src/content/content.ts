@@ -305,7 +305,11 @@ import {
       const { type, handoff_code } = event.data ?? {};
       try {
         if (type === 'FASTAC_WEB_AUTH_SYNC' && typeof handoff_code === 'string') {
-          await chrome.runtime.sendMessage({ type: 'EXCHANGE_PORTAL_HANDOFF', handoff_code });
+          const result = await chrome.runtime.sendMessage({ type: 'EXCHANGE_PORTAL_HANDOFF', handoff_code });
+          window.postMessage(
+            { type: 'FASTAC_WEB_AUTH_SYNC_RESULT', success: Boolean(result?.success) },
+            portal
+          );
         } else if (type === 'FASTAC_WEB_LOGOUT_SYNC') {
           await chrome.runtime.sendMessage({ type: 'CLEAR_AUTH_TOKENS' });
         } else if (type === 'FASTAC_REQUEST_AUTH_SYNC' && !pending) {
@@ -321,6 +325,9 @@ import {
         }
       } catch {
         // The extension can be updated while a web tab is open. No plaintext fallback.
+        if (type === 'FASTAC_WEB_AUTH_SYNC') {
+          window.postMessage({ type: 'FASTAC_WEB_AUTH_SYNC_RESULT', success: false }, portal);
+        }
       }
     });
     document.documentElement.dataset.fastacExtension = 'ready';

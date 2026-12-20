@@ -4,6 +4,8 @@ import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, LoaderCircle, MailCheck } from "lucide-react";
+import { SwitchArt } from "./landing/switch-art";
+import { GoogleSignIn } from "./google-sign-in";
 import { BrandMark } from "./brand-mark";
 import { useAuth } from "@/lib/auth-context";
 import { ApiError, authApi, parseErrorMessage } from "@/lib/api";
@@ -23,10 +25,13 @@ type Mode = keyof typeof screens;
 export function AuthScreen({ mode }: { mode: Mode }) {
   return (
     <div className={styles.shell}>
+      <div className={styles.art} aria-hidden="true">
+        <SwitchArt />
+      </div>
       <header>
         <Link href="/" className={styles.brand}>
-          <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
-            <BrandMark className="size-5" />
+          <span className="grid place-items-center">
+            <BrandMark className="size-9" />
           </span>
           FastAC
         </Link>
@@ -47,8 +52,15 @@ export function AuthScreen({ mode }: { mode: Mode }) {
 }
 
 function Form({ mode }: { mode: Mode }) {
-  const { login, register, user, isLoading, clearSession, resendVerification } =
-    useAuth();
+  const {
+    login,
+    loginWithGoogle,
+    register,
+    user,
+    isLoading,
+    clearSession,
+    resendVerification,
+  } = useAuth();
   const router = useRouter();
   const query = useSearchParams();
   const destination = resolveSafeReturnUrl(
@@ -58,7 +70,10 @@ function Form({ mode }: { mode: Mode }) {
     destination === "/dashboard"
       ? ""
       : "?returnUrl=" + encodeURIComponent(destination);
+  const [googleAttempt, setGoogleAttempt] = useState(0);
   const [step, setStep] = useState(mode);
+  const connect = query.get("connect") === "extension" && mode === "login";
+  const [sentToExtension, setSentToExtension] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -103,9 +118,9 @@ function Form({ mode }: { mode: Mode }) {
     return () => window.removeEventListener("hashchange", takeToken);
   }, [mode]);
   useEffect(() => {
-    if ((signingIn || signup) && user && !isLoading)
+    if (!connect && (signingIn || signup) && user && !isLoading)
       router.replace(destination);
-  }, [user, isLoading, signingIn, signup, router, destination]);
+  }, [user, isLoading, signingIn, signup, router, destination, connect]);
   useEffect(() => {
     if (!cooldown && !retry) return;
     const timer = setTimeout(() => {
@@ -166,6 +181,37 @@ function Form({ mode }: { mode: Mode }) {
         : parseErrorMessage(err, "Please try again."),
     );
   }
+  async function googleSignIn(credential: string) {
+    if (busy || isLoading || retry) return;
+    setError("");
+    setMessage("");
+    setBusy(true);
+    setPassword("");
+    try {
+      await loginWithGoogle(credential);
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        ["EMAIL_NOT_VERIFIED", "EMAIL_DELIVERY_FAILED"].includes(err.code)
+      ) {
+        setEmail("");
+        setInbox(false);
+        setStep("verify-email");
+        setMessage(
+          err.code === "EMAIL_NOT_VERIFIED"
+            ? "Check your Google account email for the FastAC link. Verify it, then continue with Google."
+            : "Email delivery is unavailable. Request a new link in a few minutes.",
+        );
+      } else {
+        if (err instanceof ApiError && err.code === "GOOGLE_CHALLENGE_EXPIRED")
+          setGoogleAttempt((a) => a + 1);
+        failure(err);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || retry) return;
@@ -277,6 +323,80 @@ function Form({ mode }: { mode: Mode }) {
     </button>
   );
 
+  if (connect && user && !isLoading) {
+    const linkSession = async () => {
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      try {
+        if (document.documentElement.dataset.fastacExtension !== "ready") {
+          setError(
+            "Enable the FastAC extension in this browser and reload this page.",
+          );
+          return;
+        }
+        const result = await authApi.createHandoffCode();
+        const connected = await new Promise<boolean>((resolve) => {
+          const timer = window.setTimeout(() => {
+            window.removeEventListener("message", onAck);
+            resolve(false);
+          }, 15000);
+          function onAck(event: MessageEvent) {
+            if (
+              event.source !== window ||
+              event.origin !== location.origin ||
+              event.data?.type !== "FASTAC_WEB_AUTH_SYNC_RESULT"
+            )
+              return;
+            window.clearTimeout(timer);
+            window.removeEventListener("message", onAck);
+            resolve(event.data?.success === true);
+          }
+          window.addEventListener("message", onAck);
+          window.postMessage(
+            { type: "FASTAC_WEB_AUTH_SYNC", handoff_code: result.handoff_code },
+            location.origin,
+          );
+        });
+        if (!connected) {
+          setSentToExtension(false);
+          setError(
+            "Could not connect the extension. Reload the extension and this page, then try again.",
+          );
+          return;
+        }
+        setSentToExtension(true);
+      } catch (err) {
+        setError(
+          parseErrorMessage(err, "Could not connect. Please try again."),
+        );
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <section className={styles.panel}>
+        <h1>Connect FastAC</h1>
+        <p>
+          Use <strong>{user.email}</strong> in your Chrome extension.
+        </p>
+        {error && <p role="alert">{error}</p>}
+        {sentToExtension && (
+          <p role="status">Connected. Open the FastAC side panel to check your account.</p>
+        )}
+        <button
+          type="button"
+          className={styles.primary}
+          disabled={busy}
+          onClick={linkSession}
+        >
+          {busy ? "Connecting…" : sentToExtension ? "Send again" : "Connect extension"}
+        </button>
+        <Link href="/dashboard">Go to dashboard</Link>
+      </section>
+    );
+  }
+
   if (done)
     return (
       <section className={styles.panel}>
@@ -315,7 +435,10 @@ function Form({ mode }: { mode: Mode }) {
           </p>
         )}
         {step === "forgot-password" && (
-          <p>Enter your account email to get a password reset link.</p>
+          <p>
+            Enter your email to get a reset link. If you use Google, manage your
+            password in your Google Account.
+          </p>
         )}
         {verifying &&
           (fromLink ? (
@@ -339,6 +462,13 @@ function Form({ mode }: { mode: Mode }) {
       )}
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
+      {(signingIn || signup) && (
+        <GoogleSignIn
+          key={googleAttempt}
+          disabled={busy || isLoading || retry > 0}
+          onCredential={googleSignIn}
+        />
+      )}
       {verifying && !fromLink && (
         <form onSubmit={resend}>
           {!inbox && emailField}

@@ -149,8 +149,16 @@ export class StorageService {
         return fallback;
       }
       const isProd = typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.PROD);
-      const isLoopback = ['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname.toLowerCase());
-      if (isProd && isLoopback) {
+      const loopbackHosts = ['localhost', '127.0.0.1', '0.0.0.0'];
+      const isLoopback = loopbackHosts.includes(parsed.hostname.toLowerCase());
+      const fallbackIsLoopback = (() => {
+        try {
+          return loopbackHosts.includes(new URL(fallback).hostname.toLowerCase());
+        } catch {
+          return false;
+        }
+      })();
+      if ((isProd && isLoopback) || (!isProd && fallbackIsLoopback && !isLoopback)) {
         return fallback;
       }
       return `${parsed.protocol}//${parsed.host}`;

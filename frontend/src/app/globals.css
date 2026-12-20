@@ -49,17 +49,17 @@
 
 :root {
   color-scheme: light;
-  --background: #f5f7f8;
-  --foreground: #172629;
+  --background: #f6f7f2;
+  --foreground: #102b26;
   --card: #fff;
   --primary: #00675f;
   --primary-foreground: white;
   --muted: #edf1f2;
-  --muted-foreground: #506166;
+  --muted-foreground: #4c605a;
   --accent: #e3f2ef;
   --accent-foreground: #004e48;
   --destructive: #a02826;
-  --border: #dce3e4;
+  --border: #d9e1db;
   --input: #94a5aa;
   --success: #156540;
   --warning: #895200;
@@ -73,7 +73,7 @@
   --background: #101719;
   --foreground: #f0f5f4;
   --card: #182225;
-  --primary: #70dccb;
+  --primary: #95f3ce;
   --primary-foreground: #102120;
   --muted: #222f33;
   --muted-foreground: #b7c6c6;
@@ -142,18 +142,47 @@
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important }
 }
 
+.example-code {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(149, 255, 206, 0.24) transparent;
+}
+.example-code::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.example-code::-webkit-scrollbar-track {
+  background: transparent;
+}
+.example-code::-webkit-scrollbar-thumb {
+  background: rgba(149, 255, 206, 0.22);
+  border-radius: 999px;
+}
+.example-code::-webkit-scrollbar-thumb:hover {
+  background: rgba(149, 255, 206, 0.38);
+}
 .example-code .shiki {
   background-color: transparent !important;
-  font: 13px/1.8 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font: 12.5px/1.68 ui-monospace, "SFMono-Regular", Consolas, monospace;
   counter-reset: line;
+}
+.example-code[data-wrap="true"] .shiki,
+.example-code[data-wrap="true"] .shiki code {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .example-code .line::before {
   counter-increment: line;
   content: counter(line);
   display: inline-block;
   width: 1.25rem;
-  margin-right: 1.25rem;
-  color: #94abaa;
+  margin-right: 1rem;
+  color: #708a89;
   text-align: right;
   user-select: none;
 }
+
+@media(prefers-reduced-motion:no-preference){
+  html:has(.public-page) {scroll-behavior:smooth}
+}
+.public-page main>section>h1 {font-size:clamp(2.5rem,5vw,4.5rem);letter-spacing:-.06em;line-height:1.07;font-weight:550}
+.public-page footer>div {max-width:none;width:min(90vw,1280px);padding-inline:0}

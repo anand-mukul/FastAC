@@ -161,7 +161,7 @@
   background: var(--muted);
   cursor: default;
 }
-.panel [role] {
+.panel > [role] {
   border-left: 3px solid var(--primary);
   padding: 4px 12px;
   color: var(--foreground);
@@ -185,5 +185,128 @@
   .shell header {
     border-bottom: 1px solid var(--border);
     padding: 16px 24px;
+  }
+}
+
+.google {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.googleHost {
+  min-width: 0;
+  width: 100%;
+  height: 40px;
+  display: flex;
+  justify-content: center;
+}
+.googleHost:empty {
+  background: var(--muted);
+  border-radius: 5px;
+}
+.google > span {
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.google > span::before,
+.google > span::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.art {
+  display: none;
+}
+.brand svg {
+  color: var(--primary);
+}
+.shell main,
+.panel {
+  min-width: 0;
+}
+.panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+.panel h1 {
+  font-size: clamp(29px, 3vw, 39px);
+  font-weight: 570;
+  letter-spacing: -0.055em;
+}
+.panel input {
+  transition: border-color 0.16s;
+}
+.panel input:hover {
+  border-color: var(--primary);
+}
+.primary {
+  transition:
+    background-color 0.15s,
+    transform 0.15s;
+}
+.primary:active {
+  transform: translateY(1px);
+}
+@media (min-width: 980px) {
+  .shell {
+    background: var(--card);
+    position: relative;
+    isolation: isolate;
+    grid-template-columns: minmax(0, 1fr) minmax(510px, 1fr);
+  }
+  .shell header {
+    grid-row: 1;
+    grid-column: 1/-1;
+    padding: 26px 4vw;
+  }
+  .art {
+    display: grid;
+    place-items: center;
+    grid-column: 1;
+    grid-row: 1/-1;
+    background: #09231f;
+    z-index: -1;
+    overflow: hidden;
+  }
+  .art svg {
+    width: min(92%, 650px);
+  }
+  .shell .brand {
+    color: #f5fbf5;
+    font-size: 24px;
+  }
+  .brand svg {
+    color: #95ffce;
+  }
+  .shell main {
+    grid-column: 2;
+    grid-row: 2;
+    padding: 20px 48px;
+  }
+  .shell footer {
+    grid-column: 2;
+    grid-row: 3;
+  }
+  .panel {
+    width: min(100%, 400px);
+    border: none;
+    padding: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .art svg {
+    animation: release 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes release {
+    0% {
+      --fastac-travel: 32;
+    }
+    100% {
+      --fastac-travel: 0;
+    }
   }
 }

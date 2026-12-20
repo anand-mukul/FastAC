@@ -4,6 +4,9 @@ Provides registration, Argon2id login, token refresh rotation, email verificatio
 """
 
 from datetime import timedelta
+from functools import partial
+from secrets import compare_digest
+from time import time
 from typing import Optional
 from urllib.parse import urlencode
 
@@ -15,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.security import (
     AuthError,
     require_verified_account,
@@ -56,6 +60,7 @@ from app.services.notification_service import NotificationService
 from app.services.handoff_service import HandoffService
 from app.services.entitlement_service import get_current_user_and_session, get_current_user
 
+google_logger = get_logger("fastac.auth.google")
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
@@ -271,6 +276,57 @@ async def login_user(
     )
 
 
+def _google_client_id() -> str | None:
+    client_id = (settings.GOOGLE_CLIENT_ID or "").strip()
+    if settings.ENVIRONMENT == "test":
+        return client_id or "mock_client_id.apps.googleusercontent.com"
+    if not client_id.endswith(".apps.googleusercontent.com") or not client_id.partition("-")[0].isdigit():
+        return None
+    return client_id
+
+
+@router.get("/google/config")
+async def google_config(request: Request, response: Response):
+    """Bind the GIS callback to this browser. Only the public web ID leaves the server."""
+    response.headers["Cache-Control"] = "private, no-store"
+    client_id = _google_client_id()
+    if not client_id:
+        return {"client_id": None}
+    # Keep concurrent sign-in tabs usable. The cookie is cleared on success.
+    challenge = request.cookies.get("gsi_challenge") or generate_secure_token(32)
+    response.set_cookie(
+        "gsi_challenge", challenge, httponly=True, samesite="lax",
+        secure=settings.ENVIRONMENT == "production", path="/api/auth/google", max_age=600,
+    )
+    return {"client_id": client_id, "nonce": hash_token(challenge)}
+
+
+def _verify_google_token(token: str, client_id: str):
+    from google.auth.exceptions import TransportError
+    from google.oauth2 import id_token
+    from google.auth.transport.requests import Request as GoogleRequest
+    from requests import Session
+
+    try:
+        with Session() as session:
+            fetch = partial(GoogleRequest(session=session), timeout=5)
+            # GIS can issue a credential a few seconds ahead of this server.
+            claims = id_token.verify_oauth2_token(
+                token, fetch, audience=client_id, clock_skew_in_seconds=10,
+            )
+    except TransportError:
+        google_logger.warning("Google signing certificates unavailable")
+        raise AuthError(503, "GOOGLE_UNAVAILABLE", "Google sign-in is temporarily unavailable. Try again.") from None
+
+    # The SDK applies skew to both timestamps. Keep expiration strict.
+    now = time()
+    if claims["exp"] <= now:
+        raise ValueError("Expired Google credential")
+    if claims["iat"] > now:
+        google_logger.info("Accepted Google credential within clock tolerance")
+    return claims
+
+
 @router.post("/google", response_model=TokenResponse)
 async def login_with_google(
     payload: GoogleLoginRequest,
@@ -284,70 +340,51 @@ async def login_with_google(
     registers device (Layer 1), starts session (Layer 2), and returns JWT access + refresh tokens.
     """
     token_str = payload.id_token.strip()
+    google_client_id = _google_client_id()
+    if not google_client_id:
+        raise HTTPException(status_code=503, detail="Google sign-in is unavailable.")
     await enforce_scoped_rate_limit("auth_google_ip", resolve_rate_limit_client_id(request), limit=10, window_seconds=60)
-    google_client_id = settings.GOOGLE_CLIENT_ID
+    web = payload.device_id == "web_portal"
+    challenge = request.cookies.get("gsi_challenge")
+    if web and not challenge:
+        raise AuthError(401, "GOOGLE_CHALLENGE_EXPIRED", "Google sign-in expired. Please try again.")
 
     try:
-        is_live_google_id = (
-            bool(google_client_id)
-            and not (
-                "your_google_client_id_here" in google_client_id
-                or "mock" in google_client_id
-            )
-        )
-        if settings.ENVIRONMENT != "test" and not is_live_google_id:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Google OAuth is not configured on this server.",
-            )
-
         if settings.ENVIRONMENT == "test":
             from jose import jwt
-            header = jwt.get_unverified_header(token_str)
-            if header.get("alg") == "HS256":
-                # Strictly test-only HS256 verification (signature verification MUST remain enabled)
-                idinfo = jwt.decode(
-                    token_str,
-                    "secret",
-                    algorithms=["HS256"],
-                    options={"verify_signature": True, "verify_aud": False},
-                )
-            else:
-                from google.oauth2 import id_token as google_id_token
-                from google.auth.transport import requests as google_requests
-                idinfo = google_id_token.verify_oauth2_token(
-                    token_str, google_requests.Request(), google_client_id
-                )
+            idinfo = jwt.decode(token_str, "secret", algorithms=["HS256"],
+                                options={"verify_signature": True, "verify_aud": False})
         else:
-            from google.oauth2 import id_token as google_id_token
-            from google.auth.transport import requests as google_requests
-            idinfo = google_id_token.verify_oauth2_token(
-                token_str, google_requests.Request(), google_client_id
-            )
-
-        raw_email = idinfo.get("email")
-        if not raw_email or idinfo.get("email_verified") is not True:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Google account email must be verified.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        email = normalize_email(raw_email)
-        google_sub = idinfo.get("sub")
-        if not isinstance(google_sub, str) or not google_sub or len(google_sub) > 100:
-            raise HTTPException(status_code=401, detail="Invalid Google identity.")
-        display_name = idinfo.get("name") or idinfo.get("given_name") or email.split("@")[0]
-        # Only Google-managed Gmail and Workspace addresses establish
-        # current mailbox ownership. Third-party addresses use our email loop.
-        authoritative = email.endswith("@gmail.com") or bool(idinfo.get("hd"))
+            idinfo = await run_in_threadpool(_verify_google_token, token_str, google_client_id)
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
+        # SDK exception text can contain the entire ID token.
+        google_logger.warning("Google credential rejected (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid Google ID token.",
             headers={"WWW-Authenticate": "Bearer"},
+        ) from None
+
+    if web and not compare_digest(str(idinfo.get("nonce", "")), hash_token(challenge)):
+        raise AuthError(401, "GOOGLE_CHALLENGE_EXPIRED", "Google sign-in expired. Please try again.")
+
+    raw_email = idinfo.get("email")
+    if not raw_email or idinfo.get("email_verified") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google account email must be verified.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
+    email = normalize_email(raw_email)
+    google_sub = idinfo.get("sub")
+    if not isinstance(google_sub, str) or not google_sub or len(google_sub) > 100:
+        raise HTTPException(status_code=401, detail="Invalid Google identity.")
+    display_name = idinfo.get("name") or idinfo.get("given_name") or email.split("@")[0]
+    # Only Google-managed Gmail and Workspace addresses establish
+    # current mailbox ownership. Third-party addresses use our email loop.
+    authoritative = email.endswith("@gmail.com") or bool(idinfo.get("hd"))
 
     matches = (await db.scalars(
         select(User).where((User.email == email) | (User.google_id == google_sub)).with_for_update()
@@ -403,7 +440,8 @@ async def login_with_google(
     user.last_login_at = utc_now()
     await db.commit()
 
-    if device_id == "web_portal":
+    if web:
+        response.delete_cookie("gsi_challenge", path="/api/auth/google")
         _set_web_auth_cookies(response, access_token, raw_refresh_token)
 
     return TokenResponse(
@@ -558,7 +596,8 @@ async def forgot_password_request(
     result = await db.execute(query)
     user = result.scalars().first()
 
-    if user and (user.account_status or "").upper() == AccountStatus.ACTIVE.value:
+    # Recovery may replace a password, never create a new sign-in method.
+    if user and user.password_hash and (user.account_status or "").upper() == AccountStatus.ACTIVE.value:
         await _issue_email_token(db, user, reset=True)
     return {"success": True, "message": "If the account is eligible, check your inbox for reset instructions."}
 
@@ -582,6 +621,7 @@ async def reset_password_with_token(
     uid = await db.scalar(
         update(User)
         .where(
+            User.password_hash.is_not(None),
             User.reset_token_hash == token_hash,
             User.reset_expires_at > utc_now(),
             User.account_status == AccountStatus.ACTIVE.value,

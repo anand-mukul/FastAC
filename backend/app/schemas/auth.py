@@ -25,7 +25,7 @@ class UserLoginRequest(BaseModel):
 
 
 class GoogleLoginRequest(BaseModel):
-    id_token: str = Field(..., description="Google OAuth 2.0 ID Token or credential")
+    id_token: str = Field(..., min_length=1, max_length=16384, description="Google OAuth 2.0 ID Token or credential")
     device_id: Optional[str] = Field(default=None, max_length=64)
     device_name: Optional[str] = Field(default="Chrome Extension", max_length=100)
     browser_name: Optional[str] = Field(default="Chrome", max_length=50)

@@ -186,6 +186,26 @@ export class AuthService {
     this.inFlightGetMap.clear();
   }
 
+  public static async clearTokensIfCurrent(expectedToken: string): Promise<void> {
+    if (this.cachedAccessToken && this.cachedAccessToken !== expectedToken) return;
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const res = await chrome.storage.local.get([AUTH_TOKENS_KEY]);
+      const stored = res?.[AUTH_TOKENS_KEY]?.access_token;
+      if (stored && stored !== expectedToken) return;
+    }
+    await this.clearTokens();
+  }
+
+  private static async isTokenStillCurrent(expectedToken: string): Promise<boolean> {
+    if (this.cachedAccessToken && this.cachedAccessToken !== expectedToken) return false;
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const res = await chrome.storage.local.get([AUTH_TOKENS_KEY]);
+      const stored = res?.[AUTH_TOKENS_KEY]?.access_token;
+      if (stored && stored !== expectedToken) return false;
+    }
+    return true;
+  }
+
   public static async clearTokens(): Promise<void> {
     this.forgetCachedTokens();
     if (typeof chrome !== 'undefined' && chrome.storage?.session) {
@@ -239,13 +259,13 @@ export class AuthService {
       let response = await fetch(url, { ...options, headers });
 
       // Handle token expiration & automatic rotation (HTTP 401)
-      if (response.status === 401 && token) {
+      if (response.status === 401 && token && (await this.isTokenStillCurrent(token))) {
         const refreshed = await this.refreshTokens();
         if (refreshed) {
           headers['Authorization'] = `Bearer ${refreshed.access_token}`;
           response = await fetch(url, { ...options, headers });
         } else {
-          await this.clearTokens();
+          await this.clearTokensIfCurrent(token);
         }
       }
 
@@ -255,9 +275,9 @@ export class AuthService {
           ? errorBody.detail
           : errorBody.detail?.detail || errorBody.detail?.message || 'Authentication error';
         const code = errorBody.detail?.code || errorBody.error_code;
-        if (token && token === this.cachedAccessToken &&
-            (code === 'EMAIL_NOT_VERIFIED' || response.status === 401)) {
-          await this.clearTokens();
+        if (token && (code === 'EMAIL_NOT_VERIFIED' || response.status === 401 ||
+            (response.status === 403 && errorMsg === 'Account is suspended, disabled, or not found.'))) {
+          await this.clearTokensIfCurrent(token);
         }
         const retryAfter = Number(errorBody.retry_after || response.headers.get('Retry-After'));
         throw new AuthRequestError(errorMsg, response.status, code, retryAfter > 0 ? retryAfter : undefined);
@@ -294,6 +314,7 @@ export class AuthService {
     }
 
     this.refreshPromise = (async () => {
+      const expectedAccessToken = this.cachedAccessToken;
       // Delegate through the MV3 Service Worker single-flight mutex so SidePanel, Popup, and SW never race
       if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
         try {
@@ -309,7 +330,8 @@ export class AuthService {
             return swResp.data;
           }
           if (swResp && !swResp.success) {
-            await this.clearTokens();
+            if (expectedAccessToken) await this.clearTokensIfCurrent(expectedAccessToken);
+            else await this.clearTokens();
             return null;
           }
         } catch {
@@ -329,7 +351,8 @@ export class AuthService {
         });
 
         if (!resp.ok) {
-          await this.clearTokens();
+          if (expectedAccessToken) await this.clearTokensIfCurrent(expectedAccessToken);
+          else await this.clearTokens();
           return null;
         }
 

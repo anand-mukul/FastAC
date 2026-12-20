@@ -24,6 +24,7 @@ interface AuthContextType {
   verificationRequired: boolean;
   isAdmin: boolean;
   isSupport: boolean;
+  loginWithGoogle: (credential: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   register: (
     email: string,
@@ -174,10 +175,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function login(email: string, password: string) {
     expectingSync.current = false;
-    const result = await authApi.login(email, password);
+    finishLogin(await authApi.login(email, password));
+  }
+
+  async function loginWithGoogle(credential: string) {
+    expectingSync.current = false;
+    finishLogin(await authApi.google(credential));
+  }
+
+  function finishLogin(result: { user: UserProfile }) {
     apply(result.user);
     if (!result.user?.email_verified)
       throw new Error("Verify your email before signing in.");
+    if (new URLSearchParams(location.search).get("connect") === "extension")
+      return;
     if (document.documentElement.dataset.fastacExtension === "ready") {
       const version = generation.current;
       void authApi
@@ -217,6 +228,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAdmin,
         isSupport: isAdmin || user?.role === "SUPPORT_AGENT",
         login,
+        loginWithGoogle,
         logout,
         clearSession,
         refreshUser,

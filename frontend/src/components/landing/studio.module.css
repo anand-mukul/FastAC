@@ -1,0 +1,324 @@
+.page {
+  background: var(--background);
+  --shell: min(90vw, 1280px);
+  --ink: #09231f;
+  --mint: #95ffce;
+}
+.header {
+  background: var(--background);
+  border-color: var(--border);
+}
+.header > div {
+  width: min(90vw, 1280px);
+  max-width: none;
+  padding-inline: 0;
+  height: 76px;
+}
+.header nav a {
+  font-weight: 500;
+  position: relative;
+}
+.header nav a:after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -5px;
+  height: 1px;
+  background: currentColor;
+  transform-origin: 0 0;
+  transform: scaleX(0);
+  transition: transform 0.24s;
+}
+.header nav a:hover:after {
+  transform: scaleX(1);
+}
+.header[data-inverse="true"] {
+  background: #09231f;
+  color: #f5f8f2;
+  border-color: #29403b;
+  --primary: #95ffce;
+  --primary-foreground: #09231f;
+  --muted-foreground: #bcd1ca;
+}
+.header[data-inverse="true"] > div > div:last-child > a:last-child {
+  background: #f4f7ed;
+  color: #0a2924;
+  border: 0;
+  padding-inline: 18px;
+}
+.header[data-inverse="true"] > div > div:last-child > a:last-child:hover {
+  background: #95ffce;
+}
+.stage,
+.workArea {
+  background: var(--ink);
+  color: #f4f7ed;
+}
+.hero,
+.features,
+.demo,
+.work {
+  margin-inline: auto;
+  width: var(--shell);
+}
+.hero {
+  display: grid;
+  grid-template-columns: 0.98fr 1.02fr;
+  align-items: center;
+  padding-block: clamp(46px, 5vw, 88px) clamp(58px, 6vw, 100px);
+  gap: 2vw;
+}
+.copy h1 {
+  font-weight: 545;
+  line-height: 0.99;
+  font-size: clamp(66px, 7.65vw, 112px);
+  letter-spacing: -0.062em;
+}
+.copy em,
+.work em {
+  display: inline-block;
+  color: var(--mint);
+  font-size: 1.065em;
+  letter-spacing: -0.046em;
+  font-weight: 400;
+  margin-top: 0.12em;
+}
+.copy p {
+  font-size: clamp(17px, 1.42vw, 21px);
+  color: #c2d2cd;
+  max-width: 46ch;
+  line-height: 1.6;
+  margin: 22px 0 30px;
+  letter-spacing: -0.018em;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  font-size: 15px;
+  font-weight: 560;
+}
+.actions a,
+.actions button,
+.work a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  transition:
+    color 0.2s,
+    background 0.2s,
+    transform 0.2s;
+}
+.actions a:hover,
+.work a {
+  color: var(--mint);
+}
+.actions button {
+  background: var(--mint);
+  color: var(--ink);
+  padding-inline: 22px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.actions button:hover {
+  background: #c6ffe5;
+  transform: translateY(-2px);
+}
+.actions button:active {
+  transform: translateY(1px);
+}
+.copy small {
+  display: block;
+  margin-top: 20px;
+  font-size: 13px;
+  color: #a3bcb4;
+}
+.key {
+  position: relative;
+  display: block;
+  min-width: 0;
+  outline-offset: 6px;
+  color: #bde4d4;
+}
+.key svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.key:hover {
+  color: var(--mint);
+}
+.features {
+  padding-block: clamp(44px, 5.3vw, 88px);
+  border-bottom: 1px solid var(--border);
+}
+.features h3 {
+  font-size: clamp(20px, 1.7vw, 25px);
+  font-weight: 570;
+  letter-spacing: -0.045em;
+}
+.features p {
+  max-width: 38ch;
+  font-size: 15px;
+}
+.features svg {
+  height: 30px;
+  width: 30px;
+  stroke-width: 1.55;
+}
+.demo,
+.work {
+  padding-block: clamp(64px, 7.5vw, 120px);
+}
+.demo > [role="tabpanel"] {
+  margin-top: 36px;
+}
+.demo figcaption {
+  padding: 18px 24px;
+}
+.page main h2:not(:global(.sr-only)),
+.work h2 {
+  font-size: clamp(36px, 4.2vw, 64px);
+  font-weight: 550;
+  line-height: 1.08;
+  letter-spacing: -0.06em;
+}
+.page main > section:global(#passes),
+.page main > section:global(#faq) > div {
+  padding: clamp(60px, 7vw, 110px) 0;
+  width: var(--shell);
+  max-width: none;
+}
+.work {
+  display: grid;
+  grid-template-columns: 0.84fr 1.16fr;
+  align-items: center;
+  gap: 7%;
+}
+.work p {
+  line-height: 1.65;
+}
+.work > div > p {
+  max-width: 36ch;
+  color: #c2d2cd;
+  margin: 22px 0 14px;
+}
+.work a {
+  font-weight: 530;
+  gap: 14px;
+}
+.work a:hover {
+  text-decoration: underline;
+}
+.work section {
+  color: var(--foreground);
+  scroll-margin-top: 40px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .copy > * {
+    animation: settle 0.6s cubic-bezier(0.16, 0.76, 0.2, 1) backwards;
+  }
+  .copy p {
+    animation-delay: 0.08s;
+  }
+  .actions,
+  .copy small {
+    animation-delay: 0.15s;
+  }
+}
+@keyframes settle {
+  from {
+    transform: translateY(18px);
+    opacity: 0.2;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@media (max-width: 940px) {
+  .hero {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .copy h1 {
+    font-size: 7.9vw;
+  }
+  .actions {
+    gap: 8px 18px;
+    font-size: 14px;
+  }
+  .actions button {
+    padding-inline: 16px;
+  }
+  .work {
+    gap: 5%;
+  }
+}
+@media (max-width: 760px) {
+  .hero,
+  .work {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+  .hero {
+    padding-block: 52px 38px;
+  }
+  .copy h1 {
+    font-size: clamp(56px, 13.3vw, 84px);
+  }
+  .copy p {
+    font-size: 16px;
+    max-width: 43ch;
+    margin-block: 20px 24px;
+  }
+  .copy small {
+    margin-top: 13px;
+  }
+  .key {
+    width: min(100%, 470px);
+    justify-self: center;
+  }
+  .header > div {
+    height: 66px;
+    gap: 6px;
+  }
+  .header[data-inverse="true"] > div > div:last-child > a:last-child {
+    padding-inline: 11px;
+    font-size: 13px;
+  }
+  .features p {
+    max-width: none;
+  }
+  .demo figcaption {
+    padding: 14px;
+  }
+  .work br {
+    display: none;
+  }
+  .work h2 em {
+    margin-left: 0.18em;
+  }
+}
+@media (max-width: 370px) {
+  .actions {
+    font-size: 13px;
+    gap: 12px;
+  }
+  .actions a,
+  .actions button {
+    gap: 6px;
+    min-height: 46px;
+  }
+  .actions button {
+    padding-inline: 12px;
+  }
+  .header > div > div:first-child {
+    gap: 1px;
+  }
+  .header > div > div:first-child > a {
+    font-size: 17px;
+    gap: 4px;
+  }
+}

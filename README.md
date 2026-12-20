@@ -192,7 +192,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 # Configure environment variables (includes DB, JWT, and Razorpay config)
-cp .env.example .env
+cp -n .env.example .env.development
 
 # Apply database migrations
 alembic upgrade head
@@ -205,6 +205,16 @@ The server starts at `http://127.0.0.1:8000`:
 - **API Health:** `http://127.0.0.1:8000/api/health`
 - **Ready Probe:** `http://127.0.0.1:8000/api/ready`
 - **Interactive Swagger UI:** `http://127.0.0.1:8000/docs`
+
+### Google sign-in for the portal and extension
+
+Use a **Web application** client in [Google Cloud](https://console.cloud.google.com/auth/clients). Register the exact portal origins under **Authorized JavaScript origins**, including both `http://localhost` and `http://localhost:3000` for development and the HTTPS portal origin for deployment. Add `http://127.0.0.1:3000` separately if used. See [Google Identity Services setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid).
+
+Set `GOOGLE_CLIENT_ID` on the backend in `.env.development` or the production environment and restart FastAPI. No client secret is needed. Use the same-origin portal proxy with `BACKEND_URL` pointing to FastAPI. From `frontend/`, run `npm ci` and `npm run dev`.
+
+The sign-in and registration pages use Google’s popup. A Google account using a third-party address may require FastAC verification. An existing password account stays separate. From the side panel, choose **Continue with Google on the web**, confirm the account and select **Connect extension**. The extension receives a one-time handoff code.
+
+If Google reports `origin_mismatch`, check the origin in the popup against the web client configured in the backend. Allow time for Google to apply changes. Keep the sign-in and registration page metadata and HTTP headers aligned on `strict-origin-when-cross-origin` so Google receives the portal origin. The email confirmation and reset pages use `no-referrer`.
 
 ### 3. Build the Chrome Extension
 
