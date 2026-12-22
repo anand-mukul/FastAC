@@ -1,4 +1,5 @@
 "use client";
+import { LinkGoogle } from "@/components/link-google";
 
 import * as React from "react";
 import {
@@ -29,6 +30,7 @@ export default function CustomerSecurityPage() {
   const [changingPassword, setChangingPassword] = React.useState(false);
 
   // Sessions state
+  const [sessionError, setSessionError] = React.useState(false);
   const [sessions, setSessions] = React.useState<CustomerSessionItem[]>([]);
   const [loadingSessions, setLoadingSessions] = React.useState(true);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
@@ -39,7 +41,9 @@ export default function CustomerSecurityPage() {
       setLoadingSessions(true);
       const data = await sessionsApi.list();
       setSessions(Array.isArray(data) ? data : []);
+      setSessionError(false);
     } catch (err) {
+      setSessionError(true);
       toast.error(parseErrorMessage(err, "Failed to load active sessions."));
     } finally {
       setLoadingSessions(false);
@@ -121,8 +125,8 @@ export default function CustomerSecurityPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Password Management */}
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
+          {user && isLocalAuth && <LinkGoogle key={user.id} email={user.email} />}
           <Card className="border-border bg-card">
             <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-sm font-semibold flex items-center gap-2">
@@ -279,6 +283,8 @@ export default function CustomerSecurityPage() {
                   <Loader2 className="size-5 animate-spin text-primary" />
                   <span>Loading active sessions...</span>
                 </div>
+              ) : sessionError ? (
+                <p role="alert" className="text-sm">Sessions unavailable. <button onClick={fetchSessions} className="underline">Retry</button></p>
               ) : sessions.length === 0 ? (
                 <div className="py-8 text-center text-sm text-muted-foreground">
                   No other active browser sessions found.
@@ -314,7 +320,7 @@ export default function CustomerSecurityPage() {
                             <span>•</span>
                             <span className="flex items-center gap-1">
                               <Clock className="size-2.5" />
-                              Last seen: {new Date(session.last_seen_at || session.created_at).toLocaleDateString()}
+                              Last seen: {new Date(session.last_seen_at || session.created_at).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"}) + " IST"}
                             </span>
                           </div>
                         </div>

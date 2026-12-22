@@ -95,6 +95,7 @@ async def stream_solution(
     await check_rate_limit_async(client_ip, user_id=user.id)
 
     async def _event_stream():
+        completed = False
         try:
             async for event_name, payload in SolutionGeneratorService.stream_solution(
                 problem,
@@ -103,12 +104,20 @@ async def stream_solution(
                 db=db,
                 user_id=user.id,
             ):
+                if event_name == "error":
+                    request.state.ai_failed = True
+                elif event_name == "complete":
+                    completed = True
                 yield f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
         except Exception as err:
             cat = classify_ai_error(err)
             safe_err = format_exception_detail(err)
+            request.state.ai_failed = True
             logger.warning("Streaming solution error for '%s' (%s): %s", problem.title, cat, safe_err)
             yield f"event: error\ndata: {json.dumps({'detail': safe_err, 'category': cat})}\n\n"
+        finally:
+            if not completed:
+                request.state.ai_failed = True
 
     return StreamingResponse(
         _event_stream(),

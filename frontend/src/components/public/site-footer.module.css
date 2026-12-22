@@ -1,0 +1,98 @@
+.footer {
+  overflow: clip;
+  --ring: #95ffce;
+  background: #071c19;
+  color: #bed0ca;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.footer > div {
+  width: min(90vw, 1280px);
+  margin-inline: auto;
+}
+.columns {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 40px;
+  padding-block: clamp(42px, 5.2vw, 80px) clamp(32px, 4vw, 64px);
+}
+.identity {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.traces {
+  position: absolute;
+  right: 14%;
+  top: 106px;
+  width: min(108%, 434px);
+  color: #7bfac6;
+  opacity: .32;
+  mask-image: linear-gradient(105deg, transparent, black 54%, #0009);
+  pointer-events: none;
+}
+.brand, .email, .base a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand {
+  font-size: 29px;
+  color: #f7fbf8;
+  letter-spacing: -.055em;
+  font-weight: 600;
+  line-height: 1;
+}
+.email {
+  min-height: 36px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.email svg {color: #95daba; flex-shrink: 0}
+.links {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr .77fr;
+  gap: 24px;
+}
+.links h2 {font-weight: 560; color: #f7fbf8; margin-bottom: 12px}
+.links a {display: block; width: fit-content; padding-block: 7px}
+.footer a:is(:hover,:focus-visible) {color: #95ffce}
+.base {
+  border-top: 1px solid #c8eedf26;
+  padding: 16px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.base a {min-height: 44px}
+@media (max-width: 880px) {
+  .columns {grid-template-columns: 1fr; gap: 28px}
+  .identity {gap: 6px}
+  .traces {
+    top: -8px;
+    right: -8vw;
+    width: min(48vw, 360px);
+    transform: scaleX(-1);
+    mask-image: linear-gradient(to right, black 35%, #0006);
+  }
+  .links a {padding-block: 10px}
+  .links h2 {margin-bottom: 4px}
+}
+@media (max-width: 500px) {
+  .traces {width: 49vw; top: -6px}
+  .links {grid-template-columns: 1fr 1.15fr; gap: 20px 14px}
+  .links > div:last-child {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 18px;
+  }
+  .links > div:last-child h2 {width: 100%}
+  .links > div:last-child a {font-size: 13px}
+}

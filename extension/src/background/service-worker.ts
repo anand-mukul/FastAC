@@ -1,3 +1,4 @@
+import { installationFetch } from "../services/installation";
 /**
  * FastAC — Hardened Service Worker (background/service-worker.ts)
  * 
@@ -5,7 +6,7 @@
  * single-flight token rotation with CryptoVault encryption, and API forwarding.
  */
 
-import { AuthService } from '../services/auth-service';
+import { AuthRequestError, AuthService } from '../services/auth-service';
 import { StorageService, getDefaultApiBaseUrl, getDefaultWebPortalUrl } from '../services/storage';
 import { CryptoVault, EncryptedPayload } from '../services/crypto-vault';
 
@@ -186,7 +187,8 @@ async function refreshAuthTokensSingleFlight(baseUrl: string): Promise<{
       const deviceId = await getOrCreateSwDeviceId();
       const refreshUrl = `${baseUrl.replace(/\/$/, '')}/api/auth/refresh`;
       const refreshRes = await fetch(refreshUrl, {
-        method: 'POST',
+        signal: AbortSignal.timeout(10000),
+        credentials: 'omit', method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -242,14 +244,38 @@ async function refreshAuthTokensSingleFlight(baseUrl: string): Promise<{
 
 // Serialize web sign-in and logout so a slow exchange cannot restore a signed-out account.
 let portalSync = Promise.resolve();
+// A refresh writes local storage. Queue it with portal changes so a late
+// response cannot restore a logged-out account or replace a newer sign-in.
+let queuedRefresh: { base: string; result: ReturnType<typeof refreshAuthTokensSingleFlight> } | null = null;
+function queueRefresh(base: string) {
+  if (queuedRefresh?.base === base) return queuedRefresh.result;
+  const result = portalSync.then(() => refreshAuthTokensSingleFlight(base));
+  const release = () => {
+    if (queuedRefresh?.result === result) queuedRefresh = null;
+  };
+  queuedRefresh = { base, result };
+  portalSync = result.then(release, release);
+  return result;
+}
+
 function synchronizePortal(type: string, code?: string) {
+  queuedRefresh = null;
   const task = portalSync.then(async () => {
     const base = getDefaultApiBaseUrl();
     AuthService.forgetCachedTokens();
     if (type === 'EXCHANGE_PORTAL_HANDOFF') {
       if (typeof code !== 'string' || !/^fa_ho_[a-zA-Z0-9_-]{20,128}$/.test(code)) return { success: false };
-      await AuthService.loginWithToken(code);
-      return { success: true };
+      try {
+        await AuthService.loginWithToken(code);
+        return { success: true };
+      } catch (error) {
+        // Forward only safe connection states to the portal, never service responses or tokens.
+        if (error instanceof AuthRequestError && error.code &&
+            ['PAUSED', 'APPROVE', 'DEVICES', 'COOLDOWN'].includes(error.code)) {
+          return { success: false, reason: error.code };
+        }
+        return { success: false };
+      }
     }
     const store = await chrome.storage.local.get('fastac_auth_tokens_v1');
     let token = store.fastac_auth_tokens_v1?.access_token;
@@ -257,7 +283,7 @@ function synchronizePortal(type: string, code?: string) {
       await clearStoredAuthState();
       if (token) {
         await fetch(base + '/api/auth/logout', {
-          method: 'POST',
+          credentials: 'omit', method: 'POST',
           headers: { Authorization: 'Bearer ' + token, 'X-Device-ID': await getOrCreateSwDeviceId() },
           signal: AbortSignal.timeout(5000),
         }).catch(() => {});
@@ -267,7 +293,7 @@ function synchronizePortal(type: string, code?: string) {
     if (!token) return { success: false };
     const device = await getOrCreateSwDeviceId();
     const create = () => fetch(base + '/api/auth/handoff/create', {
-      method: 'POST',
+      credentials: 'omit', method: 'POST',
       headers: { Authorization: 'Bearer ' + token, 'X-Device-ID': device },
       signal: AbortSignal.timeout(10000),
     });
@@ -356,7 +382,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const fallbackApi = (import.meta as any).env?.PROD ? 'https://fastac.onrender.com' : 'http://localhost:8000';
     const defaultApiUrl = (import.meta as any).env?.VITE_API_BASE_URL || fallbackApi;
     const rawBaseUrl = message.baseUrl || defaultApiUrl;
-    refreshAuthTokensSingleFlight(rawBaseUrl)
+    queueRefresh(rawBaseUrl)
       .then((res) => sendResponse({ success: !!res, data: res }))
       .catch((e) => sendResponse({ success: false, error: e?.message || 'Refresh failed' }));
     return true;
@@ -477,7 +503,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       try {
-        let res = await fetch(targetUrl, {
+        let res = await installationFetch(targetUrl, {
           method,
           headers,
           body: method === 'GET' || method === 'HEAD' ? undefined : JSON.stringify(message.payload || {}),
@@ -487,10 +513,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // 401 Catch & Single-Flight Token Refresh Interceptor (including device_id binding)
         if (res.status === 401) {
           console.info('[FastAC ServiceWorker] Access token expired (401). Refreshing token...');
-          const refreshed = await refreshAuthTokensSingleFlight(rawBaseUrl);
+          const refreshed = await queueRefresh(rawBaseUrl);
           if (refreshed?.access_token) {
             headers['Authorization'] = `Bearer ${refreshed.access_token}`;
-            res = await fetch(targetUrl, {
+            res = await installationFetch(targetUrl, {
               method,
               headers,
               body: method === 'GET' || method === 'HEAD' ? undefined : JSON.stringify(message.payload || {}),

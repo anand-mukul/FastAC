@@ -21,6 +21,8 @@ export default function CustomerBillingPage() {
   const [refreshing, setRefreshing] = React.useState(false);
 
   const [failed, setFailed] = React.useState(false);
+  const [checking, setChecking] = React.useState("");
+  const [notice, setNotice] = React.useState("");
   const fetchPayments = React.useCallback(async () => {
     try {
       setRefreshing(true);
@@ -40,6 +42,29 @@ export default function CustomerBillingPage() {
     void Promise.resolve().then(() => fetchPayments());
   }, [fetchPayments]);
 
+  async function checkPayment(order: string) {
+    if (checking) return;
+    setChecking(order);
+    setNotice("Checking the order with Razorpay…");
+    try {
+      const {status} = await paymentsApi.check(order);
+      const messages = {
+        ACTIVE: "Payment confirmed. Your pass is active.",
+        PREVIOUS: "Payment confirmed. This pass has ended or was replaced.",
+        REFUNDED: "This payment was refunded.",
+        REVIEW: "Payment recorded. Contact support with this order reference before paying again.",
+        PENDING: "Payment is pending. Don’t pay again. Check back in a few minutes.",
+        UNPAID: "No completed payment yet. If debited, don’t pay again. Check back in a few minutes.",
+      };
+      setNotice(order + " · " + messages[status]);
+      await fetchPayments();
+    } catch {
+      setNotice("We couldn’t confirm this payment. If debited, don’t pay again. Retry later or contact support with " + order + ".");
+    } finally {
+      setChecking("");
+    }
+  }
+
   const {captured, pending} = paymentTotals(payments);
   const columns: ColumnDef<CustomerPaymentItem>[] = [
     {
@@ -50,6 +75,11 @@ export default function CustomerBillingPage() {
         return (
           <div className="flex flex-col">
             <span className="font-mono font-medium text-sm text-foreground">{p.provider_order_id}</span>
+            {p.payment_status !== "REFUNDED" && <button type="button" disabled={!!checking}
+              className="w-fit py-1 text-xs font-medium text-primary underline underline-offset-4"
+              onClick={() => void checkPayment(p.provider_order_id)}>
+              {checking === p.provider_order_id ? "Checking…" : "Check payment"}
+            </button>}
             {p.provider_payment_id && (
               <span className="font-mono text-sm text-muted-foreground">{p.provider_payment_id}</span>
             )}
@@ -63,7 +93,9 @@ export default function CustomerBillingPage() {
       cell: ({ row }) => {
         const amountPaise = row.getValue("amount") as number;
         const rupees = formatPaise(amountPaise);
-        return <span className="font-mono font-bold text-sm text-foreground">{rupees}</span>;
+        return <span className="font-mono font-bold text-sm text-foreground">{rupees}
+          {!!row.original.refunded_amount && <span className="block font-normal">{formatPaise(row.original.refunded_amount)} refunded</span>}
+        </span>;
       },
     },
     {
@@ -97,7 +129,7 @@ export default function CustomerBillingPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Date" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) + " IST" : "—"}</span>;
       },
     },
   ];
@@ -106,12 +138,12 @@ export default function CustomerBillingPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Billing & Receipts</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Billing history</h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Audit your order history, verified Razorpay payment references, and transaction timestamps.
+            Paid but missing a pass? Choose “Check payment” beside your order before paying again.
           </p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
           <Button
             variant="outline"
             size="sm"
@@ -136,28 +168,31 @@ export default function CustomerBillingPage() {
       {/* Financial Summary Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-border bg-card p-4 space-y-1">
-          <span className="text-sm text-muted-foreground font-medium">Captured payments</span>
+          <span className="text-sm text-muted-foreground font-medium">Paid after refunds</span>
           <p className="text-2xl font-semibold tabular-nums text-foreground">{loading ? "…" : formatPaise(captured)}</p>
           <span className="text-sm text-muted-foreground">{loading ? "Loading orders…" : formatPaise(pending) + " pending capture"}</span>
         </div>
 
         <div className="rounded-xl border border-border bg-card p-4 space-y-1">
-          <span className="text-sm text-muted-foreground font-medium">Recorded Transactions</span>
+          <span className="text-sm text-muted-foreground font-medium">Orders</span>
           <p className="text-2xl font-semibold tabular-nums text-foreground">{loading ? "…" : payments.length}</p>
-          <span className="text-sm text-muted-foreground">Order receipts in ledger</span>
+          <span className="text-sm text-muted-foreground">All payment attempts</span>
         </div>
 
         <div className="rounded-xl border border-border bg-card p-4 space-y-1">
-          <span className="text-sm text-muted-foreground font-medium">Billing Processor</span>
+          <span className="text-sm text-muted-foreground font-medium">Payment provider</span>
           <div className="flex items-center gap-1.5 text-foreground font-mono font-bold text-lg pt-0.5">
             <ShieldCheck className="size-4 text-success" />
-            <span>Razorpay Gateway</span>
+            <span>Razorpay</span>
           </div>
-          <span className="text-sm text-muted-foreground">Direct signature verification</span>
+          <span className="text-sm text-muted-foreground">Payments verified by FastAC</span>
         </div>
       </div>
 
       {/* Table */}
+      {notice && <p role="status" className="break-words rounded-lg border p-3 text-sm">{notice}{" "}
+        <Link className="underline" href="/contact">Contact support</Link>
+      </p>}
       <DataTable
         columns={columns}
         data={payments}

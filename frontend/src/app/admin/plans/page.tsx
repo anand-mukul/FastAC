@@ -35,7 +35,7 @@ export default function AdminPlansPage() {
       const data = await subscriptionApi.getPlans();
       setPlans(data);
     } catch (err) {
-      console.error("Failed to fetch subscription plans:", err);
+      toast.error(parseErrorMessage(err, "Plans unavailable. Refresh to retry."));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -48,7 +48,7 @@ export default function AdminPlansPage() {
 
   const openEditor = (plan: PlanItem) => {
     setEditingPlan(plan);
-    setFormPriceInr(String(Math.round(plan.price / 100)));
+    setFormPriceInr((plan.price / 100).toFixed(2));
     setFormQuota(String(plan.ai_usage_limit));
     setFormDevices(String(plan.device_limit));
     setFormSessions(String(plan.concurrent_session_limit));
@@ -59,6 +59,14 @@ export default function AdminPlansPage() {
     if (!editingPlan) return;
     setSaving(true);
     try {
+      if (!/^\d+(\.\d{1,2})?$/.test(formPriceInr) || ![formDevices,formSessions,formQuota].every(n=>/^[1-9]\d*$/.test(n))) {
+        toast.error("Enter a price to two decimal places and positive whole numbers for limits.");
+        return;
+      }
+      if (Number(formSessions) > Number(formDevices)) {
+        toast.error("Sessions cannot exceed the device limit.");
+        return;
+      }
       const ents = formEntitlements
         .split(",")
         .map((s) => s.trim())
@@ -84,7 +92,7 @@ export default function AdminPlansPage() {
     <div className="space-y-6">
       <AdminPageHeader
         title="Plans"
-        description="Manage prices, daily usage limits and device allowances."
+        description="Manage prices, request limits and device allowances."
         breadcrumbs={[{ label: "Overview", href: "/admin" }, { label: "Plans" }]}
         actions={
           <Button
@@ -105,23 +113,14 @@ export default function AdminPlansPage() {
           Loading subscription plans...
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
           {plans.map((plan) => {
-            const isRecommended = plan.id === PLAN_CORE_PASS;
-            const priceInr = Math.round(plan.price / 100);
+            const priceInr = (plan.price / 100).toLocaleString("en-IN", {maximumFractionDigits:2});
             return (
               <div
                 key={plan.id}
-                className={`rounded-xl border bg-card p-6 flex flex-col justify-between  relative ${
-                  isRecommended ? "border-primary shadow-sm" : "border-border"
-                }`}
+                className="rounded-xl border bg-card p-5 flex flex-col justify-between min-w-0"
               >
-                {isRecommended && (
-                  <span className="absolute -top-2.5 right-6 rounded-md bg-primary px-2.5 py-0.5 text-sm font-semibold text-primary-foreground">
-                    Most Popular
-                  </span>
-                )}
-
                 <div>
                   <div className="flex items-center justify-between pb-3 border-b border-border">
                     <h3 className="text-base font-semibold text-foreground">{plan.name}</h3>
@@ -142,7 +141,7 @@ export default function AdminPlansPage() {
                   {/* Resource Quota Grid */}
                   <div className="mt-5 grid grid-cols-3 gap-2 rounded-lg bg-muted/30 p-2.5 text-center text-xs border border-border">
                     <div>
-                      <span className="text-sm text-muted-foreground block">Daily Solves</span>
+                      <span className="text-sm text-muted-foreground block">{plan.id === PLAN_CORE_PASS ? "Per pass" : "Per day"}</span>
                       <span className="font-mono font-bold text-foreground">{plan.ai_usage_limit}</span>
                     </div>
                     <div>
@@ -173,7 +172,7 @@ export default function AdminPlansPage() {
 
                 <div className="mt-6 pt-4 border-t border-border flex items-center justify-between text-sm text-muted-foreground font-mono">
                   <span className="font-semibold text-foreground">
-                    {plan.active ? "Active • Razorpay" : "Inactive"}
+                    {plan.active ? "Available" : "Inactive"}
                   </span>
                   <Button
                     variant="outline"
@@ -196,17 +195,17 @@ export default function AdminPlansPage() {
           <DialogHeader>
             <DialogTitle>Edit {editingPlan?.name}</DialogTitle>
             <DialogDescription>
-              Changes take effect immediately across API quotas and Razorpay checkout.
+              New orders use this price. Existing orders keep their original amount.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 py-2 text-xs">
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-muted-foreground block mb-1">Price (INR)</label>
-                <Input type="number" min={0} value={formPriceInr} onChange={(e) => setFormPriceInr(e.target.value)} />
+                <Input type="number" step="0.01" disabled={editingPlan?.id === "FREE"} min={editingPlan?.id === "FREE" ? 0 : 2} value={formPriceInr} onChange={(e) => setFormPriceInr(e.target.value)} />
               </div>
               <div>
-                <label className="text-muted-foreground block mb-1">Daily Quota</label>
+                <label className="text-muted-foreground block mb-1">{editingPlan?.id === PLAN_CORE_PASS ? "Requests per pass" : "Requests per day"}</label>
                 <Input type="number" min={1} value={formQuota} onChange={(e) => setFormQuota(e.target.value)} />
               </div>
             </div>

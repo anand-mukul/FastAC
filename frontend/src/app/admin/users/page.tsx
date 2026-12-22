@@ -1,4 +1,7 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
+import { toast } from "sonner";
+import { useAdminRecords } from "@/components/admin/use-admin-records";
 import { useAuth } from "@/lib/auth-context";
 import { canManageUsers } from "@/lib/permissions";
 
@@ -41,11 +44,10 @@ import { adminApi, AdminUserItem } from "@/lib/api";
 
 export default function AdminUsersPage() {
   const router = useRouter();
-  const canEdit = canManageUsers(useAuth().user?.role);
-  const [users, setUsers] = React.useState<AdminUserItem[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [unavailable, setUnavailable] = React.useState(false);
-  const [refreshing, setRefreshing] = React.useState(false);
+  const operator = useAuth().user;
+  const {records:users,refreshing,refresh:fetchUsers,searchControl,notice} =
+    useAdminRecords(adminApi.getUsers, "Search by email or name", "customers");
+
 
   // Dialog states
   const [actionUser, setActionUser] = React.useState<AdminUserItem | null>(null);
@@ -53,23 +55,7 @@ export default function AdminUsersPage() {
   const [reason, setReason] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
 
-  const fetchUsers = React.useCallback(async () => {
-    try {
-      setRefreshing(true);
-      const data = await adminApi.getUsers();
-      setUsers(data);
-      setUnavailable(false);
-    } catch {
-      setUnavailable(true);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
 
-  React.useEffect(() => {
-    void Promise.resolve().then(() => fetchUsers());
-  }, [fetchUsers]);
 
   const handleAction = async () => {
     if (!actionUser || !dialogType) return;
@@ -85,7 +71,7 @@ export default function AdminUsersPage() {
       setReason("");
       await fetchUsers();
     } catch (err) {
-      console.error("Failed to apply action:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to apply action.");
     } finally {
       setSubmitting(false);
     }
@@ -96,7 +82,7 @@ export default function AdminUsersPage() {
       await adminApi.reactivateUser(userId);
       await fetchUsers();
     } catch (err) {
-      console.error("Failed to reactivate user:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to reactivate user.");
     }
   };
 
@@ -105,7 +91,7 @@ export default function AdminUsersPage() {
       await adminApi.unbanUser(userId);
       await fetchUsers();
     } catch (err) {
-      console.error("Failed to unban user:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to unban user.");
     }
   };
 
@@ -114,7 +100,7 @@ export default function AdminUsersPage() {
       await adminApi.revokeUserSessions(userId);
       await fetchUsers();
     } catch (err) {
-      console.error("Failed to revoke sessions:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to revoke sessions.");
     }
   };
 
@@ -213,7 +199,7 @@ export default function AdminUsersPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Created" />,
       cell: ({ row }) => {
         const val = row.getValue("created_at") as string;
-        const date = val ? new Date(val).toLocaleDateString() : "—";
+        const date = val ? formatAdminDate(val, "date") : "—";
         return <span className="text-xs text-muted-foreground">{date}</span>;
       },
     },
@@ -239,7 +225,7 @@ export default function AdminUsersPage() {
                 <Eye className="mr-2 size-3.5" />
                 <span>View Profile</span>
               </DropdownMenuItem>
-              {canEdit && <>
+              {operator?.id !== u.id && canManageUsers(operator?.role) && (u.role === "USER" || operator?.role === "ADMIN") && <>
               <DropdownMenuSeparator />
               {isSuspended ? (
                 <DropdownMenuItem onClick={() => handleReactivate(u.id)}>
@@ -309,17 +295,15 @@ export default function AdminUsersPage() {
         }
       />
 
-      {unavailable ? (
-        <p role="alert" className="rounded-lg border bg-card p-5 text-sm">Couldn’t load customers. Refresh to try again.</p>
-      ) : <DataTable
+      {notice}
+      <DataTable
         columns={columns}
         data={users}
-        searchKey="email"
-        searchPlaceholder="Filter customers by email..."
-        isLoading={loading}
+        searchControl={searchControl}
+        isLoading={refreshing && !users.length}
         exportFilename="fastac_users_export.csv"
         onRowClick={(row) => router.push(`/admin/users/${row.id}`)}
-      />}
+      />
 
       {/* Confirmation Dialog for Ban / Suspend */}
       <Dialog open={dialogType !== null} onOpenChange={(open) => !open && setDialogType(null)}>
@@ -340,7 +324,7 @@ export default function AdminUsersPage() {
             </DialogTitle>
             <DialogDescription>
               {dialogType === "ban"
-                ? `You are about to permanently ban ${actionUser?.email}. All active sessions and API keys will be revoked immediately.`
+                ? `You are about to permanently ban ${actionUser?.email}. All sessions will end.`
                 : `Temporarily suspend access for ${actionUser?.email}. The user will be logged out and cannot call the API.`}
             </DialogDescription>
           </DialogHeader>

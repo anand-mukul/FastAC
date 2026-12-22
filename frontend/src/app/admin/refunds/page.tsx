@@ -1,11 +1,11 @@
 "use client";
+import { useAdminRecords } from "@/components/admin/use-admin-records";
 
 import * as React from "react";
 import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table";
 import {
   RefreshCw,
-  ExternalLink,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -13,28 +13,42 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { adminApi, AdminPaymentItem } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
+import { canManageBilling } from "@/lib/permissions";
+import { toast } from "sonner";
 
 export default function AdminRefundsPage() {
-  const [refunds, setRefunds] = React.useState<AdminPaymentItem[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [refreshing, setRefreshing] = React.useState(false);
+  const canRefund = canManageBilling(useAuth().user?.role);
+  const {records:refunds,refreshing,refresh:fetchRefunds,searchControl,notice} =
+    useAdminRecords(adminApi.getRefunds, "Search orders, payments or email");
 
-  const fetchRefunds = React.useCallback(async () => {
+  const [checkingId, setCheckingId] = React.useState<string | null>(null);
+
+
+
+  const handleCheckRefund = React.useCallback(async (paymentId: string) => {
+    if (checkingId) return;
     try {
-      setRefreshing(true);
-      const data = await adminApi.getRefunds();
-      setRefunds(data);
-    } catch (err) {
-      console.error("Failed to load refunds:", err);
+      setCheckingId(paymentId);
+      const res = await adminApi.checkRefund(paymentId);
+      if (res.reconciled_status === "PENDING") {
+        toast.info("Refund is still pending at Razorpay.");
+      } else if (res.reconciled_status === "FAILED") {
+        toast.warning("Refund failed at Razorpay. Pending lock cleared.");
+      } else {
+        toast.success(
+          res.full_refund_applied
+            ? "Full refund confirmed and subscription reconciled."
+            : `Refund status updated: ${res.reconciled_status} (₹${(res.refunded_amount / 100).toFixed(2)} refunded).`
+        );
+      }
+      await fetchRefunds();
+    } catch {
+      toast.error("Couldn’t reconcile refund status. Check Razorpay directly.");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      setCheckingId(null);
     }
-  }, []);
-
-  React.useEffect(() => {
-    void Promise.resolve().then(() => fetchRefunds());
-  }, [fetchRefunds]);
+  }, [checkingId, fetchRefunds]);
 
   const columns: ColumnDef<AdminPaymentItem>[] = [
     {
@@ -66,10 +80,10 @@ export default function AdminRefundsPage() {
       },
     },
     {
-      accessorKey: "amount_rupees",
+      accessorKey: "refunded_amount",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Refunded Amount" />,
       cell: ({ row }) => {
-        const amt = row.getValue("amount_rupees") as number;
+        const amt = (row.original.refunded_amount ?? 0) / 100;
         return (
           <span className="font-mono font-bold text-xs text-warning">
             ₹{amt.toLocaleString()}
@@ -80,9 +94,9 @@ export default function AdminRefundsPage() {
     {
       accessorKey: "payment_status",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
-      cell: () => (
+      cell: ({row}) => (
         <Badge variant="outline" className="font-mono text-xs text-warning border-amber-500/20 bg-amber-500/10">
-          REFUNDED
+          {row.original.pending_refund ? "PENDING" : row.original.payment_status === "REFUNDED" ? "REFUNDED" : "PARTIAL"}
         </Badge>
       ),
     },
@@ -100,19 +114,31 @@ export default function AdminRefundsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Date" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleDateString("en-IN", {timeZone:"Asia/Kolkata"}) : "—"}</span>;
       },
     },
     {
       id: "actions",
       cell: ({ row }) => (
-        <Link
-          href={`/admin/users/${row.original.user_id}`}
-          className="inline-flex items-center gap-1 text-xs text-primary hover:underline font-medium"
-        >
-          <span>Customer</span>
-          <ExternalLink className="size-3" />
-        </Link>
+        <div className="flex items-center gap-3">
+          {canRefund && row.original.pending_refund && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={checkingId === row.original.id}
+              onClick={() => void handleCheckRefund(row.original.id)}
+            >
+              {checkingId === row.original.id ? "Checking…" : "Check status"}
+            </Button>
+          )}
+          <Link
+            href={`/admin/users/${row.original.user_id}`}
+            className="text-link text-xs text-primary font-medium"
+          >
+            <span>Customer</span>
+          </Link>
+        </div>
       ),
     },
   ];
@@ -137,12 +163,12 @@ export default function AdminRefundsPage() {
         }
       />
 
+      {notice}
       <DataTable
         columns={columns}
         data={refunds}
-        searchKey="provider_order_id"
-        searchPlaceholder="Filter refunded orders..."
-        isLoading={loading}
+        searchControl={searchControl}
+        isLoading={refreshing && !refunds.length}
         exportFilename="fastac_refunds_ledger.csv"
       />
     </div>

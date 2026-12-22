@@ -164,7 +164,7 @@ export default function CustomerTicketDetailPage() {
                       )}
                     </div>
                     <span className="font-mono text-muted-foreground">
-                      {new Date(msg.created_at).toLocaleString()}
+                      {new Date(msg.created_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}) + " IST"}
                     </span>
                   </div>
 

@@ -1,8 +1,8 @@
 import React from "react";
 import Link from "next/link";
-import { Zap, CheckCircle2, Globe, PackageX } from "lucide-react";
+import { Zap, Globe, PackageX } from "lucide-react";
 import type { Metadata } from "next";
-import { PublicPolicyShell, SUPPORT_EMAIL } from "@/components/public/policy-layout";
+import { PolicyContact, PublicPolicyShell } from "@/components/public/policy-layout";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = buildPageMetadata({
@@ -113,17 +113,10 @@ export default function ShippingDeliveryPage() {
           Delayed Activation Support
         </h2>
         <p>
-          In the rare event a payment settles in your bank without reflecting under your active pass within 5 minutes, write to us with your Razorpay Payment ID or Order ID:
+          In the rare event a payment settles in your bank without reflecting under your active pass within 5 minutes, write to us with your Razorpay Payment ID or Order ID.
         </p>
-        <div className="p-4 rounded-xl bg-card border border-border font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
-            <a href={`mailto:${SUPPORT_EMAIL}`} className="text-foreground underline underline-offset-4 decoration-border hover:text-foreground">
-              {SUPPORT_EMAIL}
-            </a>
-          </div>
-          <span className="text-muted-foreground">Response within 24 business hours</span>
-        </div>
+        <p className="text-sm text-muted-foreground">We respond within 24 business hours.</p>
+        <PolicyContact />
       </section>
     </PublicPolicyShell>
   );

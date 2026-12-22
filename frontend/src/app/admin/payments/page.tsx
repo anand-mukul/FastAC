@@ -1,6 +1,9 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
+import { useAdminRecords } from "@/components/admin/use-admin-records";
 import { useAuth } from "@/lib/auth-context";
 import { canManageBilling } from "@/lib/permissions";
+import { toast } from "sonner";
 
 import * as React from "react";
 import Link from "next/link";
@@ -10,7 +13,7 @@ import {
   RefreshCw,
   RotateCcw,
   MoreHorizontal,
-  ExternalLink,
+  UserRound,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -39,47 +42,63 @@ import { adminApi, AdminPaymentItem } from "@/lib/api";
 export default function AdminPaymentsPage() {
   const router = useRouter();
   const canRefund = canManageBilling(useAuth().user?.role);
-  const [payments, setPayments] = React.useState<AdminPaymentItem[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [refreshing, setRefreshing] = React.useState(false);
+  const {records:payments,refreshing,refresh:fetchPayments,searchControl,notice} =
+    useAdminRecords(adminApi.getPayments, "Search orders, payments or email");
+
 
   // Refund Dialog
   const [refundTarget, setRefundTarget] = React.useState<AdminPaymentItem | null>(null);
   const [refundReason, setRefundReason] = React.useState("");
   const [partialAmountRupees, setPartialAmountRupees] = React.useState<string>("");
   const [submittingRefund, setSubmittingRefund] = React.useState(false);
+  const [checkingRefundId, setCheckingRefundId] = React.useState<string | null>(null);
 
-  const fetchPayments = React.useCallback(async () => {
-    try {
-      setRefreshing(true);
-      const data = await adminApi.getPayments();
-      setPayments(data);
-    } catch (err) {
-      console.error("Failed to load payments:", err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
 
-  React.useEffect(() => {
-    void Promise.resolve().then(() => fetchPayments());
-  }, [fetchPayments]);
 
   const handleProcessRefund = async () => {
     if (!refundTarget || !refundReason.trim()) return;
     try {
       setSubmittingRefund(true);
-      const amountPaise = partialAmountRupees ? Math.round(Number(partialAmountRupees) * 100) : undefined;
+      const amountPaise = Math.round(Number(partialAmountRupees) * 100);
+      if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0 ||
+          amountPaise > Math.round(refundTarget.amount_rupees * 100) - (refundTarget.refunded_amount || 0)) {
+        toast.error("Enter an amount within the remaining balance.");
+        return;
+      }
       await adminApi.processRefund(refundTarget.id, refundReason.trim(), amountPaise);
+      toast.info("Refund submitted. Check its status before retrying.");
       setRefundTarget(null);
       setRefundReason("");
       setPartialAmountRupees("");
       await fetchPayments();
-    } catch (err) {
-      console.error("Failed to process refund:", err);
+    } catch {
+      toast.error("Refund not confirmed. Check Razorpay before retrying.");
     } finally {
       setSubmittingRefund(false);
+    }
+  };
+
+  const handleCheckRefund = async (payment: AdminPaymentItem) => {
+    if (checkingRefundId) return;
+    try {
+      setCheckingRefundId(payment.id);
+      const res = await adminApi.checkRefund(payment.id);
+      if (res.reconciled_status === "PENDING") {
+        toast.info("Refund is still pending at Razorpay.");
+      } else if (res.reconciled_status === "FAILED") {
+        toast.warning("Refund failed at Razorpay. Pending lock cleared.");
+      } else {
+        toast.success(
+          res.full_refund_applied
+            ? "Full refund confirmed and subscription reconciled."
+            : `Refund status updated: ${res.reconciled_status} (₹${(res.refunded_amount / 100).toFixed(2)} refunded).`
+        );
+      }
+      await fetchPayments();
+    } catch {
+      toast.error("Couldn’t reconcile refund status. Check Razorpay directly.");
+    } finally {
+      setCheckingRefundId(null);
     }
   };
 
@@ -122,6 +141,8 @@ export default function AdminPaymentsPage() {
         return (
           <div className="flex items-center gap-1 font-mono font-bold text-sm text-foreground">
             <span>₹{amount.toLocaleString()}</span>
+            {!!row.original.refunded_amount && <span> · ₹{(row.original.refunded_amount / 100).toFixed(2)} refunded</span>}
+            {row.original.pending_refund && <span> · Refund pending</span>}
           </div>
         );
       },
@@ -175,7 +196,7 @@ export default function AdminPaymentsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Date" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? formatAdminDate(dt, "date") : "—"}</span>;
       },
     },
     {
@@ -197,20 +218,29 @@ export default function AdminPaymentsPage() {
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuLabel className="text-xs">Payment</DropdownMenuLabel>
               <DropdownMenuItem onClick={() => router.push(`/admin/users/${p.user_id}`)}>
-                <ExternalLink className="mr-2 size-3.5" />
+                <UserRound className="mr-2 size-3.5" />
                 <span>Customer Profile</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              {canRefund && isPaid && !isRefunded && (
+              {canRefund && isPaid && !isRefunded && !p.pending_refund && (
                 <DropdownMenuItem
                   onClick={() => {
                     setRefundTarget(p);
-                    setPartialAmountRupees(p.amount_rupees.toString());
+                    setPartialAmountRupees((p.amount_rupees - (p.refunded_amount || 0) / 100).toFixed(2));
                   }}
                   className="text-warning focus:text-warning"
                 >
                   <RotateCcw className="mr-2 size-3.5" />
                   <span>Issue Refund</span>
+                </DropdownMenuItem>
+              )}
+              {canRefund && p.pending_refund && (
+                <DropdownMenuItem
+                  disabled={checkingRefundId === p.id}
+                  onClick={() => void handleCheckRefund(p)}
+                >
+                  <RefreshCw className={`mr-2 size-3.5 ${checkingRefundId === p.id ? "animate-spin" : ""}`} />
+                  <span>{checkingRefundId === p.id ? "Checking..." : "Check refund"}</span>
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
@@ -240,12 +270,12 @@ export default function AdminPaymentsPage() {
         }
       />
 
+      {notice}
       <DataTable
         columns={columns}
         data={payments}
-        searchKey="provider_order_id"
-        searchPlaceholder="Filter by order ID..."
-        isLoading={loading}
+        searchControl={searchControl}
+        isLoading={refreshing && !payments.length}
         exportFilename="fastac_payments_ledger.csv"
       />
 
@@ -270,13 +300,14 @@ export default function AdminPaymentsPage() {
               <Input
                 type="number"
                 step="0.01"
-                max={refundTarget?.amount_rupees}
+                min="0.01"
+                max={(refundTarget?.amount_rupees || 0) - (refundTarget?.refunded_amount || 0) / 100}
                 value={partialAmountRupees}
                 onChange={(e) => setPartialAmountRupees(e.target.value)}
                 className="font-mono text-xs"
               />
               <span className="text-sm text-muted-foreground">
-                Full amount: ₹{refundTarget?.amount_rupees.toLocaleString()}
+                Remaining ₹{((refundTarget?.amount_rupees || 0) - (refundTarget?.refunded_amount || 0) / 100).toFixed(2)}
               </span>
             </div>
 
@@ -300,7 +331,7 @@ export default function AdminPaymentsPage() {
             <Button
               variant="default"
               size="sm"
-              disabled={submittingRefund || !refundReason.trim()}
+              disabled={submittingRefund || refundReason.trim().length < 3 || !(Number(partialAmountRupees) > 0)}
               onClick={handleProcessRefund}
               className="bg-destructive text-background"
             >

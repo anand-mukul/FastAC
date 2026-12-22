@@ -11,6 +11,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin, generate_uuid, utc_now
 
 
+# Configuration records share the storage table but have separate admin controls.
+CONFIG_KEYS = ("global_platform_settings", "active_ai_provider", "extension_ota_config")
+
+
 class FeatureFlag(Base, TimestampMixin):
     __tablename__ = "feature_flags"
 

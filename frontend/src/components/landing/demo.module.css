@@ -1,0 +1,134 @@
+.studio {
+  display: grid;
+  grid-template-columns: minmax(240px, .75fr) minmax(0, 1.68fr);
+  align-items: start;
+  gap: clamp(36px, 6vw, 96px);
+  scroll-margin-top: 14px;
+}
+.heading {padding-top: 10px}
+.heading h2 {text-wrap: balance}
+.heading em {color: var(--primary); font-weight: 400}
+.heading a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 16px;
+  color: var(--primary);
+  font-size: 15px;
+  font-weight: 530;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.tabs {
+  display: grid;
+  margin-top: clamp(24px, 2.5vw, 42px);
+  border-bottom: 1px solid var(--border);
+}
+.tabs button {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding-block: clamp(15px, 1.45vw, 24px);
+  text-align: start;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+.tabs button span {
+  font-size: clamp(18px, 1.55vw, 22px);
+  font-weight: 560;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+.tabs small {font-size: 15px; line-height: 1.5}
+.tabs button[aria-selected=true] {border-color: var(--primary)}
+.tabs button:is([aria-selected=true],:hover) span {color: var(--primary)}
+.tabs button[aria-selected=true] small {color: var(--foreground)}
+@media (max-width: 980px) {
+  .studio {grid-template-columns: minmax(0, 1fr); gap: 16px}
+  .heading {
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+  .heading a {margin: 0}
+  .tabs {
+    order: 1;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0;
+  }
+  .tabs button {
+    border-top: none;
+    border-bottom: 2px solid transparent;
+    min-height: 48px;
+    padding-block: 10px;
+  }
+  .tabs button span {font-size: clamp(12px, 3.4vw, 16px)}
+  .tabs small {display: none}
+}
+@media (max-width: 550px) {
+  .heading {display: contents}
+  .tabs {order: 0}
+  .heading a {order: 1; justify-self: center}
+  .studio {gap: 14px}
+}
+.player {scroll-margin-block:8px 14px;isolation:isolate;background:#09231f;color:#edf8f1;box-shadow:0 22px 50px -28px #072d296b;border-radius:18px;padding:8px 8px 0;overflow:hidden;font-size:14px}
+.player:fullscreen {background:#071512;border-radius:0;display:flex;flex-direction:column;justify-content:center}
+.screen {position:relative;aspect-ratio:16/9;background:#101418;border-radius:12px;overflow:hidden}
+.player:fullscreen .screen {height:100%;min-height:0;width:100%}
+.screen video {width:100%;height:100%;object-fit:contain}
+.overlay {display:grid;place-items:center;position:absolute;inset:0;width:100%;height:100%}
+.overlay span {display:flex;gap:.75rem;align-items:center;padding:17px 23px;border-radius:50px;box-shadow:0 8px 40px #0006;color:#09231f;background:#9fffd1;font-weight:600;font-size:16px}
+.overlay small {font-size:13px;font-variant-numeric:tabular-nums;opacity:.75;border-left:1px solid #09231f44;padding-left:12px}
+.overlay svg {width:19px}
+.controls {padding:5px 12px 10px}
+.timeline {position:relative;display:grid;align-items:center;height:30px}
+.timeline input {cursor:pointer;appearance:none;width:100%;height:30px;border:0;background-color:transparent;background-position:center;background-size:100% 5px;background-repeat:no-repeat;accent-color:#9fffd1;touch-action:pan-y}
+.timeline i {position:absolute;top:12px;width:3px;height:6px;background:#09231f;pointer-events:none}
+.timeline input::-webkit-slider-thumb {appearance:none;width:14px;height:14px;border-radius:100%;background:#a0ffd2;box-shadow:0 0 0 3px #0e2d27}
+.preview {position:absolute;pointer-events:none;transform:translateX(-50%);bottom:32px;width:150px;border-radius:10px;background:#08211c;border:2px solid #b5ffdd;box-shadow:0 5px 24px #0006;overflow:hidden}
+.preview span {display:block;text-align:center;font:12px/22px monospace}
+.preview video {width:100%;aspect-ratio:16/9}
+.transport {display:flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+.transport button,.transport select {display:grid;place-items:center;border-radius:10px;width:40px;height:40px}
+.transport button:hover,.transport select {background:#ffffff14;color:#adffdb}
+.transport svg {width:18px;height:18px}
+.transport>span {margin-inline-start:12px}
+.transport select {margin-left:auto;width:auto;max-width:84px;padding-inline:9px;font-size:14px;cursor:pointer;color-scheme:dark}
+.transport option {background:#0d2622}
+.player :focus-visible {outline:2px solid #adffdb;outline-offset:2px}
+.player .overlay:focus-visible {outline-offset:-5px}
+.player figcaption {display:flex;justify-content:space-between;gap:20px;padding:15px 14px;color:#c5d8d3}
+.player figcaption span:last-child {white-space:nowrap;color:#9ebbb2}
+.player:fullscreen figcaption,.player:fullscreen .chapters {display:none}
+.now {font-size:13px;margin-left:14px;color:#a4ceb9;border-left:1px solid #ffffff33;padding-left:16px}
+.chapters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0 10px}
+.chapters button {display:flex;gap:8px;align-items:center;border-radius:8px;padding:12px;font-weight:550;color:#c1dfd5;background:#ffffff0c;transition:background-color .16s}
+.chapters button:hover {background:#ffffff1a}
+.chapters button[aria-pressed=true] {background:#b0f8d4;color:#0b382e}
+.chapters button span {font:12px/1.5 ui-monospace,monospace;opacity:.78}
+@media(max-width:700px), (min-width:981px) and (max-width:1130px) {
+  .now {display:none}
+  .chapters {padding:0 3px;gap:4px}
+  .chapters button {font-size:clamp(11px,3vw,13px);flex-direction:column;gap:3px;padding:8px 2px}
+  .chapters button span {font-size:11px}
+  .player figcaption {min-height:68px}
+}
+@media(prefers-reduced-motion:reduce){.chapters button{transition:none}}
+@media(max-width:640px){
+  .player {border-radius:16px;padding:6px 6px 0}
+  .screen {border-radius:11px}
+  .overlay span {padding:10px 16px;font-size:14px;gap:8px;box-shadow:0 0 0 5px #e6fff529}
+  .transport {gap:0;font-size:12px}
+  .transport>span {margin-inline-start:4px}
+  .transport button {width:clamp(32px,9.5vw,40px)}
+  .transport select {font-size:12px;padding-inline:4px;max-width:63px}
+  .controls {padding:2px 5px 6px}
+  .player figcaption {font-size:13px;padding:12px 8px 16px}
+  .player figcaption span:last-child {display:none}
+}

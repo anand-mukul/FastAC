@@ -6,9 +6,9 @@ import {
   Copy,
   Download,
   FileCode2,
-  Sparkles,
+  Code2,
   Undo2,
-  Zap,
+  FilePenLine,
 } from "lucide-react";
 import { BrandMark } from "@/components/brand-mark";
 
@@ -108,12 +108,11 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
     : showingStarter
       ? `Starter code loaded from ${activeFile}.`
       : isApplied
-        ? `Replaced ${activeFile} — Ctrl+Z undo preserved.`
+        ? `Updated ${activeFile} in this example.`
         : example.summary;
 
   return (
     <section
-      id="workspace"
       aria-label="FastAC side panel preview"
       className="min-w-0 overflow-hidden rounded-xl border border-white/12 bg-[#11191c] text-[#f0f5f4]"
     >
@@ -136,7 +135,7 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
               type="button"
               aria-pressed={key === scenario}
               onClick={() => selectScenario(key)}
-              className="rounded-md px-2.5 py-1 text-xs font-medium text-[#9fb2b2] transition-colors hover:text-[#f0f5f4] aria-pressed:bg-[#70dccb]/16 aria-pressed:text-[#95ffce] cursor-pointer"
+              className="min-h-9 rounded-md px-2.5 py-1 text-xs font-medium text-[#9fb2b2] transition-colors hover:text-[#f0f5f4] aria-pressed:bg-[#70dccb]/16 aria-pressed:text-[#95ffce] cursor-pointer"
             >
               {examples[key].name}
             </button>
@@ -144,11 +143,11 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
         </div>
       </div>
 
-      <div className="flex h-[5.25rem] flex-col justify-center gap-1 border-b border-white/10 px-4 sm:px-5">
+      <div className="flex min-h-[5.25rem] py-3 flex-col justify-center gap-1 border-b border-white/10 px-4 sm:px-5">
         <span className="text-[11px] font-medium text-[#70dccb]">
           {example.context}
         </span>
-        <p className="line-clamp-2 text-sm leading-snug text-[#d8e5e4]">
+        <p className="text-sm leading-snug text-[#d8e5e4]">
           {example.problem}
         </p>
       </div>
@@ -174,7 +173,7 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
             <span className="inline-flex items-center gap-1.5 text-[#d8e5e4]">
               <FileCode2 className="h-3.5 w-3.5 text-[#70dccb]" />
               {activeFile}
-              <span className="font-sans text-[11px] text-[#7c9494]">
+              <span className="hidden sm:inline font-sans text-[11px] text-[#a1b9b8]">
                 · {showingStarter ? "starter" : isApplied ? "applied" : "solution"}
               </span>
             </span>
@@ -182,22 +181,22 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-3 text-xs">
-          {!isMultiFile && (
+          {!isMultiFile && !showingStarter && (
             <button
               type="button"
               onClick={() => {
-                setStage(showingStarter ? "solved" : "starter");
+                setStage("starter");
                 setCopied(false);
               }}
-              className="font-medium text-[#9fb2b2] transition-colors hover:text-[#f0f5f4] cursor-pointer"
+              className="min-h-9 font-medium text-[#9fb2b2] transition-colors hover:text-[#f0f5f4] cursor-pointer"
             >
-              {showingStarter ? "Solution" : "Starter"}
+              Starter
             </button>
           )}
           <button
             type="button"
             onClick={copyCode}
-            className="inline-flex items-center gap-1.5 font-medium text-[#9fb2b2] transition-colors hover:text-[#f0f5f4] cursor-pointer"
+            className="inline-flex min-h-9 items-center gap-1.5 font-medium text-[#9fb2b2] transition-colors hover:text-[#f0f5f4] cursor-pointer"
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 text-[#70dccb]" />
@@ -210,9 +209,11 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
       </div>
 
       <div
+        key={activeFile + (showingStarter ? "-starter" : "-solution")}
         className={`example-code h-[264px] overflow-auto border-l-2 bg-[#0d1416] px-4 py-4 transition-colors sm:px-5 ${
           isApplied ? "border-l-[#70dccb]" : "border-l-transparent"
         }`}
+        data-wrap="true"
         tabIndex={0}
         role="region"
         aria-label={`${activeFile} code`}
@@ -221,9 +222,9 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
         <div ref={codeRef} dangerouslySetInnerHTML={{ __html: codeHtml }} />
       </div>
 
-      <div className="flex h-[3.75rem] items-center justify-between gap-3 border-t border-white/10 bg-[#162023] px-4 sm:px-5">
+      <div className="flex min-h-16 flex-wrap items-center justify-between gap-3 py-3 border-t border-white/10 bg-[#162023] px-4 sm:px-5">
         <p
-          className={`min-w-0 flex-1 truncate text-xs text-[#b7c6c6] ${isMultiFile && showZip ? "font-mono text-[#d8e5e4]" : ""}`}
+          className={`min-w-0 flex-auto basis-48 text-xs leading-relaxed text-[#b7c6c6] ${isMultiFile && showZip ? "font-mono text-[#d8e5e4]" : ""}`}
           aria-live="polite"
           title={footerNote}
         >
@@ -243,11 +244,11 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
         ) : stage === "starter" ? (
           <button
             type="button"
-            onClick={() => setStage("solved")}
+            onClick={() => {setCopied(false);setStage("solved");}}
             className="box-border inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-transparent bg-[#00675f] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#00574f] cursor-pointer"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Generate solution</span>
+            <Code2 className="h-3.5 w-3.5" />
+            <span>Show solution</span>
           </button>
         ) : stage === "solved" ? (
           <button
@@ -255,13 +256,13 @@ export function WorkspaceMockup({ snippets }: { snippets: ShowcaseSnippets }) {
             onClick={() => setStage("applied")}
             className="box-border inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-transparent bg-[#00675f] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#00574f] cursor-pointer"
           >
-            <Zap className="h-3.5 w-3.5" />
-            <span>Replace in editor</span>
+            <FilePenLine className="h-3.5 w-3.5" />
+            <span>Apply to example</span>
           </button>
         ) : (
           <button
             type="button"
-            onClick={() => setStage("starter")}
+            onClick={() => {setCopied(false);setStage("starter");}}
             className="box-border inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-white/15 bg-white/8 px-3 text-xs font-medium text-[#f0f5f4] transition-colors hover:bg-white/14 cursor-pointer"
           >
             <Undo2 className="h-3.5 w-3.5 text-[#70dccb]" />

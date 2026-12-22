@@ -30,9 +30,14 @@ export function ExtensionModal({ children }: { children?: ReactElement }) {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader className="text-left">
           <DialogTitle className="text-xl font-semibold">Install FastAC in Chrome</DialogTitle>
-          <DialogDescription>Download the extension and load it in a desktop browser.</DialogDescription>
+          <DialogDescription>Use desktop Chrome and a FastAC account. You’ll need Developer mode and email approval for this installation.</DialogDescription>
         </DialogHeader>
-        <ol className="list-decimal space-y-5 pl-5 text-sm leading-relaxed marker:text-muted-foreground">
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          FastAC requests access to CodeChef and FastAC sites, your active tab, the side
+          panel and local storage. Smart Clipboard can read and write your clipboard.{" "}
+          <a className="text-primary underline underline-offset-4" href="/privacy">Privacy policy</a>
+        </p>
+        <ol className="list-decimal space-y-4 pl-5 text-sm leading-relaxed marker:text-muted-foreground">
           <li className="pl-1">
             Unzip the download and keep the extracted folder on your computer.
             <div className="mt-3">
@@ -50,7 +55,7 @@ export function ExtensionModal({ children }: { children?: ReactElement }) {
             <span role="status" className="text-muted-foreground">{copyStatus}</span>
           </li>
           <li className="pl-1">Choose <strong>Load unpacked</strong> and select the folder containing <code>manifest.json</code>.</li>
-          <li className="pl-1">Open a CodeChef practice problem and sign in from the FastAC side panel.</li>
+          <li className="pl-1">Open a CodeChef practice problem, sign in from the FastAC side panel and check your email to approve the installation.</li>
         </ol>
       </DialogContent>
     </Dialog>

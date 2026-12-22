@@ -47,7 +47,7 @@ const CANONICAL_FALLBACK_PLANS: SubscriptionPlan[] = [
   {
     id: 'PLAN_CORE_PASS',
     name: 'Core Pass',
-    description: 'Daily Pass • Standard AI models, 25 requests/day on 1 device',
+    description: 'Daily Pass • Standard AI models, 25 requests per 24-hour pass on 1 device',
     price: 2100, // ₹21
     currency: 'INR',
     billing_interval: 'day',
@@ -201,15 +201,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const refreshOnFocus = () => {
       if (AuthService.getCachedAccessToken()) void refreshAuth();
     };
+    const timer = window.setInterval(() => {
+      if (!document.hidden && userRef.current) void refreshSubscription();
+    }, 30000);
     window.addEventListener('focus', refreshOnFocus);
     if (typeof chrome !== 'undefined') chrome.storage?.onChanged?.addListener(handleStorageChange);
     return () => {
       active = false;
+      window.clearInterval(timer);
       revision.current++;
       window.removeEventListener('focus', refreshOnFocus);
       if (typeof chrome !== 'undefined') chrome.storage?.onChanged?.removeListener(handleStorageChange);
     };
-  }, [refreshAuth, resetProfile]);
+  }, [refreshAuth, refreshSubscription, resetProfile]);
 
   const startSession = async (authenticate: () => Promise<UserProfile>) => {
     setError(null);

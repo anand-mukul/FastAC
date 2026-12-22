@@ -37,6 +37,7 @@ interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
   searchKey?: string;
+  searchControl?: React.ReactNode;
   searchPlaceholder?: string;
   isLoading?: boolean;
   filterComponent?: React.ReactNode;
@@ -48,6 +49,7 @@ export function DataTable<TData, TValue>({
   columns,
   data,
   searchKey,
+  searchControl,
   searchPlaceholder = "Search records...",
   isLoading = false,
   filterComponent,
@@ -119,7 +121,7 @@ export function DataTable<TData, TValue>({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  if (isLoading) {
+  if (isLoading && !searchControl) {
     return <DataTableSkeleton columnCount={columns.length} />;
   }
 
@@ -131,7 +133,7 @@ export function DataTable<TData, TValue>({
       {/* Table Toolbar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="flex flex-1 flex-wrap items-center gap-2">
-          {searchKey ? (
+          {searchControl ?? (searchKey ? (
             <div className="relative w-full sm:w-64">
               <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
               <Input
@@ -157,7 +159,7 @@ export function DataTable<TData, TValue>({
                 className="h-8 pl-8 text-xs bg-background"
               />
             </div>
-          )}
+          ))}
 
           {filterComponent}
 
@@ -200,7 +202,7 @@ export function DataTable<TData, TValue>({
 
       {/* Table Surface */}
       <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
-        {table.getRowModel().rows.length ? (
+        {isLoading ? <DataTableSkeleton columnCount={columns.length} /> : table.getRowModel().rows.length ? (
           <>
             <Table>
               <TableHeader className="bg-muted/40">

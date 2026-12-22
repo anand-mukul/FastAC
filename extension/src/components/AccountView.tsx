@@ -352,7 +352,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
 
   const userTier = getPlanTier(subscription?.plan_id);
   const quotaUsed = subscription?.usage_today ?? 0;
-  const quotaLimit = isAdmin ? 999999 : (subscription?.ai_usage_limit ?? 10);
+  const quotaLimit = isAdmin ? 999999 : (subscription?.ai_usage_limit ?? 5);
   const quotaPercent = isAdmin ? 0 : Math.min(100, Math.round((quotaUsed / quotaLimit) * 100));
   const quotaRemaining = isAdmin ? 999999 : (subscription?.remaining_quota_today ?? Math.max(0, quotaLimit - quotaUsed));
 
@@ -522,7 +522,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
             <div className="flex items-center justify-between text-[10.5px] text-slate-400 pt-1.5 border-t border-slate-800">
               <span className="flex items-center gap-1 tabular-nums">
                 <Clock className="w-3 h-3" />
-                {isAdmin ? 'Continuous 24/7 access' : `${quotaRemaining} left • Resets 00:00 UTC`}
+                {isAdmin ? 'Continuous 24/7 access' : `${quotaRemaining} left • ${subscription?.plan_id === "PLAN_CORE_PASS" ? "Per 24-hour pass" : "Resets at midnight IST"}`}
               </span>
 
               {!isAdmin ? (
@@ -716,7 +716,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                 <div>
                   <span className="font-semibold text-slate-100 text-xs block">Engine & Quota</span>
                   <span className="text-[10.5px] text-slate-400 tabular-nums">
-                    {isAdmin ? 'Admin Unlimited' : `${quotaUsed} of ${quotaLimit} solves today`}
+                    {isAdmin ? 'Admin Unlimited' : `${quotaUsed} of ${quotaLimit} AI requests`}
                   </span>
                 </div>
               </div>
@@ -726,7 +726,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
                 ) : (
                   <span className="text-indigo-400 font-semibold">{quotaRemaining} left</span>
                 )}
-                <span className="text-[9.5px] text-slate-400 block font-sans">Resets 00:00 UTC</span>
+                <span className="text-[9.5px] text-slate-400 block font-sans">{subscription?.plan_id === "PLAN_CORE_PASS" ? "Per 24-hour pass" : "Resets at midnight IST"}</span>
               </div>
             </div>
 

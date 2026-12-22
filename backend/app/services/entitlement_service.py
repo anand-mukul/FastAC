@@ -5,7 +5,6 @@ FastAPI dependency injectors for verifying user auth, device state, feature perm
 
 import json
 import urllib.parse
-from datetime import datetime, timezone
 from typing import Optional, Tuple
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -14,12 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.security import decode_access_token, require_verified_account
-from app.db.base import generate_uuid, utc_now, ensure_utc
+from app.db.base import utc_now, ensure_utc
 from app.db.session import get_db
 from app.models.user import User
 from app.models.device import UserDevice
 from app.models.session import UserSession
-from app.models.subscription import Plan, Subscription, UsageRecord
+from app.models.subscription import Plan, Subscription
 from app.models.enums import AccountStatus, DeviceStatus, SessionStatus, UserRole
 from app.services.auth_cache import AuthCache
 from app.services.subscription_service import SubscriptionService
@@ -159,12 +158,23 @@ async def resolve_user_and_session(
             )
             dev_res = await db.execute(dev_query)
             dev = dev_res.scalars().first()
-            dev_status = (dev.device_status or "").upper() if dev else DeviceStatus.ACTIVE.value
+            dev_status = (dev.device_status or "").upper() if dev else DeviceStatus.REVOKED.value
         if dev_status == DeviceStatus.REVOKED.value:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Device has been revoked. Account sharing is strictly prohibited.",
             )
+
+    if not target_device or session.device_id != target_device:
+        raise HTTPException(403, "Missing or mismatched device.")
+    if target_device != "web_portal":
+        await _get_request_subscription_and_plan(request, user, db)
+        active = await db.scalar(select(UserSession.id).join(UserDevice, and_(
+            UserDevice.device_id == UserSession.device_id, UserDevice.user_id == UserSession.user_id
+        )).where(UserSession.id == session.id, UserSession.session_status == "ACTIVE",
+                 UserDevice.device_status == "ACTIVE"))
+        if not active:
+            raise HTTPException(401, "Session ended. Please sign in again.")
 
     # Throttled update of session last_seen_at (only update if > 5 minutes ago)
     now = utc_now()
@@ -262,106 +272,39 @@ def require_feature_entitlement(feature_name: str):
 
 
 def enforce_daily_quota(feature_name: str):
-    """
-    Factory dependency verifying daily AI request quotas and recording consumption.
-    Platform administrators (ADMIN) are exempt from request limits (infinite quota).
-    """
-    async def _dependency(
-        request: Request,
-        user: User = Depends(get_current_user),
-        db: AsyncSession = Depends(get_db),
-    ) -> User:
-        user_role = (user.role or "").upper()
-        is_admin_role = user_role in PRIVILEGED_ROLES
+    async def _dependency(request: Request, user: User = Depends(get_current_user),
+                          db: AsyncSession = Depends(get_db)):
+        from anyio import CancelScope
+        from app.services.access import day
+        from app.services.meter import reserve, settle
+        from app.services.platform_settings import get_platform_settings
+        from app.services.upstash_service import UpstashRedisService
 
-        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-
-        if not is_admin_role:
-            from app.services.platform_settings import get_platform_settings
-            from app.services.upstash_service import UpstashRedisService
-
-            sub, plan = await _get_request_subscription_and_plan(request, user, db)
-            entitlements = json.loads(plan.feature_entitlements) if plan.feature_entitlements else []
-            byok_key = (request.headers.get("x-fastac-api-key") or "").strip()
-
-            if byok_key:
-                # Verify 'byok' entitlement strictly BEFORE granting unlimited BYOK quota bypass
-                if "byok" not in entitlements:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail={
-                            "detail": "Custom API key (BYOK) access is exclusive to the AutoPilot Pass. Please upgrade to use your own keys.",
-                            "code": "FEATURE_NOT_ENTITLED",
-                            "feature": "byok",
-                            "current_plan": plan.id,
-                        },
-                    )
-                # Entitled BYOK requests bypass managed daily quota limits & UsageRecord metering
-                return user
-
-            plat_cfg = await get_platform_settings(db)
-            global_cap = int(plat_cfg.get("daily_ai_request_global_cap", 0) or 0)
-            if global_cap > 0 and UpstashRedisService._is_redis_configured():
-                g_count = await UpstashRedisService.incr_with_ttl(f"fa:global_ai:{today_str}", ttl_seconds=86400)
-                if g_count is not None and g_count > global_cap:
-                    raise HTTPException(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        headers={"Retry-After": "3600"},
-                        detail="Platform daily AI request capacity reached. Please retry after 00:00 UTC or switch to BYOK.",
-                    )
-
-            # Sum total requests consumed today
-            usage_today = await SubscriptionService.get_usage_today(db, user.id)
-
-            if usage_today >= plan.ai_usage_limit:
-                # Calculate seconds remaining until UTC midnight
-                now_utc = datetime.now(timezone.utc)
-                midnight_utc = (now_utc.replace(hour=0, minute=0, second=0, microsecond=0)).timestamp() + 86400
-                retry_after_sec = max(60, int(midnight_utc - now_utc.timestamp()))
-
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    headers={"Retry-After": str(retry_after_sec)},
-                    detail={
-                        "detail": f"Daily AI quota limit of {plan.ai_usage_limit} requests reached for plan '{plan.name}'. Quota resets at 00:00 UTC.",
-                        "code": "QUOTA_EXCEEDED",
-                        "plan": plan.id,
-                        "limit": plan.ai_usage_limit,
-                        "retry_after": retry_after_sec,
-                    },
-                )
-
-        # Atomic usage increment (ON CONFLICT DO UPDATE) prevents lost increments under concurrency
-        now_ts = utc_now()
+        if (user.role or "").upper() in PRIVILEGED_ROLES:
+            yield user
+            return
+        sub, plan = await _get_request_subscription_and_plan(request, user, db)
+        byok = bool((request.headers.get("x-fastac-api-key") or "").strip())
+        if byok:
+            await verify_byok_entitlement(request, user, db)
+        uid, plan_id = user.id, plan.id
+        reservation = await reserve(db, request, user, sub, plan, byok)
+        completed = False
         try:
-            bind = db.get_bind()
-            dialect_name = bind.dialect.name if bind is not None else ""
-        except Exception:
-            dialect_name = ""
-
-        if dialect_name == "postgresql":
-            from sqlalchemy.dialects.postgresql import insert as dialect_insert
-        else:
-            from sqlalchemy.dialects.sqlite import insert as dialect_insert
-
-        upsert_stmt = dialect_insert(UsageRecord).values(
-            id=generate_uuid(),
-            user_id=user.id,
-            feature_name=feature_name,
-            date=today_str,
-            request_count=1,
-            last_request_at=now_ts,
-        ).on_conflict_do_update(
-            index_elements=["user_id", "feature_name", "date"],
-            set_={
-                "request_count": UsageRecord.request_count + 1,
-                "last_request_at": now_ts,
-            },
-        )
-        await db.execute(upsert_stmt)
-        await db.commit()
-        return user
-
+            if not byok:
+                cfg = await get_platform_settings(db)
+                cap = int(cfg.get("daily_ai_request_global_cap", 0) or 0)
+                if cap and UpstashRedisService._is_redis_configured():
+                    count = await UpstashRedisService.incr_with_ttl(
+                        f"fa:global_ai:{day(utc_now())}", ttl_seconds=86400)
+                    if count is not None and count > cap:
+                        raise HTTPException(503, "Platform capacity reached. Retry after midnight IST.")
+            yield user
+            completed = not getattr(request.state, "ai_failed", False)
+        finally:
+            with CancelScope(shield=True):
+                await db.rollback()
+                await settle(uid, plan_id, feature_name, reservation, completed and not byok)
     return _dependency
 
 

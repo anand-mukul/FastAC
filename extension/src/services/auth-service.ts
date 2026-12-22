@@ -1,3 +1,4 @@
+import { installationFetch } from "../services/installation";
 /**
  * FastAC — Client Authentication & SaaS Service (auth-service.ts)
  * 
@@ -256,14 +257,14 @@ export class AuthService {
         headers['Authorization'] = `Bearer ${token}`;
       }
 
-      let response = await fetch(url, { ...options, headers });
+      let response = await installationFetch(url, { ...options, headers });
 
       // Handle token expiration & automatic rotation (HTTP 401)
       if (response.status === 401 && token && (await this.isTokenStillCurrent(token))) {
         const refreshed = await this.refreshTokens();
         if (refreshed) {
           headers['Authorization'] = `Bearer ${refreshed.access_token}`;
-          response = await fetch(url, { ...options, headers });
+          response = await installationFetch(url, { ...options, headers });
         } else {
           await this.clearTokensIfCurrent(token);
         }
@@ -345,7 +346,7 @@ export class AuthService {
       const deviceId = await this.getDeviceId();
       try {
         const resp = await fetch(`${this.baseUrl}/api/auth/refresh`, {
-          method: 'POST',
+          credentials: 'omit', method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Device-ID': deviceId },
           body: JSON.stringify({ refresh_token: refreshToken, device_id: deviceId }),
         });

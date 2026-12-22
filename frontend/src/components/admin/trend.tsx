@@ -37,13 +37,13 @@ export default function Trend({
         <XAxis
           dataKey="date"
           minTickGap={22}
-          tickFormatter={(date) => String(date).slice(5)}
+          tickFormatter={(date) => new Date(String(date)+"T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}
           tickLine={false}
           axisLine={false}
           tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
         />
         <YAxis
-          tickFormatter={(n) => "₹" + n}
+          width={56} tickFormatter={(n) => "₹" + Number(n).toLocaleString("en-IN",{notation:"compact",maximumFractionDigits:3})}
           tickLine={false}
           axisLine={false}
           tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
@@ -52,7 +52,7 @@ export default function Trend({
           content={({ payload }) => {
             const row = payload?.[0]?.payload;
             return row ? (
-              <div className="rounded-lg border bg-popover p-3 text-xs shadow-md">
+              <div className="rounded-lg border bg-popover text-popover-foreground p-3 text-xs shadow-md">
                 <p>{row.date}</p>
                 <strong>₹{row.amount}</strong>
                 <p>{row.detail}</p>
@@ -62,9 +62,9 @@ export default function Trend({
         />
         <Area
           dataKey="amount"
-          type="linear"
+          type="monotone"
           stroke="var(--primary)"
-          strokeWidth={2}
+          strokeWidth={2.5}
           fill={`url(#${gradient})`}
           isAnimationActive={false}
           dot={points.length === 1}

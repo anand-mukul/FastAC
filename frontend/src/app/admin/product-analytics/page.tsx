@@ -25,6 +25,7 @@ export default function AdminProductAnalyticsPage() {
       const res = await adminApi.getProductAnalytics();
       setData(res);
     } catch (err) {
+      setData(null);
       console.error("Failed to load product analytics:", err);
     } finally {
       setLoading(false);
@@ -46,7 +47,7 @@ export default function AdminProductAnalyticsPage() {
   const errorRatePct = data?.error_rate_percent ?? 0;
   const successRatePct = totalAiCalls > 0 ? Math.max(0, 100 - errorRatePct).toFixed(1) : "—";
   const fallbackRecoveryPct =
-    data?.fallback_recovery_rate_percent !== undefined
+    data?.fallback_recovery_rate_percent != null
       ? `${data.fallback_recovery_rate_percent.toFixed(1)}%`
       : "—";
 
@@ -70,6 +71,7 @@ export default function AdminProductAnalyticsPage() {
         }
       />
 
+      {!data ? <p role="status" className="rounded-xl border bg-card p-6">{loading ? "Loading analytics…" : "Analytics unavailable. Refresh to retry."}</p> : <>
       {/* KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <AdminStatCard
@@ -77,7 +79,7 @@ export default function AdminProductAnalyticsPage() {
           value={loading ? "..." : totalRequests.toLocaleString()}
           changeLabel="30-day event window"
           icon={<Terminal className="size-4 text-primary" />}
-          subtitle="Extension + Web Portal solves"
+          subtitle="AI requests with recorded latency"
         />
         <AdminStatCard
           title="Average Latency"
@@ -98,7 +100,7 @@ export default function AdminProductAnalyticsPage() {
           value={loading ? "..." : fallbackRecoveryPct}
           changeLabel="Provider cascade"
           icon={<GitBranch className="size-4 text-primary" />}
-          subtitle="Multi-provider retry SLA"
+          subtitle="Share of successful retries"
         />
       </div>
 
@@ -170,6 +172,7 @@ export default function AdminProductAnalyticsPage() {
           </div>
         </div>
       </div>
+    </>}
     </div>
   );
 }

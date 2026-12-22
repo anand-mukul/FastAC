@@ -79,6 +79,10 @@ def _resolve_admin_role(raw_role: Optional[str]) -> AdminRole:
         return AdminRole.USER
 
 
+def has_admin_permission(user: User, permission: AdminPermission) -> bool:
+    return permission in ROLE_PERMISSIONS.get(_resolve_admin_role(user.role), [])
+
+
 def require_admin_permission(permission: AdminPermission):
     """
     FastAPI dependency factory enforcing server-side permission checks.
@@ -89,8 +93,7 @@ def require_admin_permission(permission: AdminPermission):
     ) -> User:
         role = _resolve_admin_role(user.role)
 
-        allowed_perms = ROLE_PERMISSIONS.get(role, [])
-        if permission not in allowed_perms:
+        if not has_admin_permission(user, permission):
             logger.warning(
                 f"[RBAC Denied] User '{user.email}' (role: {role.value}) attempted to access permission '{permission.value}'."
             )

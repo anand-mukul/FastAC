@@ -99,6 +99,8 @@ class AdminPaymentSummaryDTO(BaseModel):
     plan_id: Optional[str]
     plan_name: Optional[str]
     amount_paise: int
+    refunded_amount: int = 0
+    pending_refund: Optional[str] = None
     amount_rupees: float
     currency: str
     payment_status: str
@@ -113,7 +115,7 @@ class AdminPaymentSummaryDTO(BaseModel):
 
 class AdminRefundRequest(BaseModel):
     reason: str = Field(..., min_length=3, max_length=500)
-    amount_paise: Optional[int] = Field(None, description="Optional partial refund amount in paise")
+    amount_paise: Optional[int] = Field(None, gt=0, strict=True, description="Optional partial refund amount in paise")
 
 
 class AdminSubscriptionSummaryDTO(BaseModel):
@@ -134,18 +136,17 @@ class AdminRevenueAnalyticsResponse(BaseModel):
     gross_collected_rupees: float
     total_refunds_rupees: float
     net_revenue_rupees: float
-    gross_collected_usd: float
-    net_revenue_usd: float
+    captured_orders: int
+    failed_orders: int
     total_paying_customers: int
     active_paid_subscriptions: int
-    payment_success_rate: float
-    estimated_mrr_rupees: float
-    estimated_arr_rupees: float
+    payment_success_rate: Optional[float]
     revenue_by_plan: List[Dict[str, Any]]
     daily_revenue_timeline: List[Dict[str, Any]]
 
 
 class AdminAIDetailedCostResponse(BaseModel):
+    measured_requests: int
     total_tokens_consumed: int
     estimated_total_cost_usd: float
     estimated_total_cost_inr: float
@@ -187,7 +188,7 @@ class AdminAIFailureAnalyticsResponse(BaseModel):
     failures_by_category: Dict[str, int]
     total_fallbacks: int
     recovered_fallbacks: int
-    fallback_recovery_rate_percent: float
+    fallback_recovery_rate_percent: Optional[float]
     recent_incidents: List[AdminAIFailureItem]
 
 
@@ -202,12 +203,19 @@ class AdminBackgroundJobDTO(BaseModel):
     details: Optional[Dict[str, Any]] = None
 
 
+class AdminSettingsUpdate(BaseModel):
+    maintenance_mode: bool
+    announcement_banner: Optional[str] = Field(None, max_length=255)
+    daily_ai_request_global_cap: int = Field(ge=1)
+    allow_new_registrations: bool
+
+
 class AdminSettingsDTO(BaseModel):
     maintenance_mode: bool = False
     announcement_banner: Optional[str] = None
     daily_ai_request_global_cap: int = 100000
     allow_new_registrations: bool = True
-    updated_at: datetime
+    updated_at: Optional[datetime] = None
 
 
 class AdminFeatureFlagDTO(BaseModel):
@@ -226,7 +234,7 @@ class AdminFeatureFlagDTO(BaseModel):
 class AdminFeatureFlagUpdateRequest(BaseModel):
     is_enabled: Optional[bool] = None
     rollout_percentage: Optional[int] = Field(None, ge=0, le=100)
-    target_audience: Optional[str] = None
+    target_audience: Optional[str] = Field(None, pattern=r"^(all|beta_users|subscribers_only|internal_staff)$")
     description: Optional[str] = None
 
 

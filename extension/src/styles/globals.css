@@ -517,3 +517,50 @@ button.bg-rose-600 {
   min-height:44px; padding:8px 12px; display:flex; align-items:center; justify-content:center;
   gap:8px; border:1px solid var(--fa-border, currentColor); border-radius:8px;
 }
+
+.auth-panel .code-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--fa-border);
+}
+.auth-panel .code-help {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: var(--fa-text-muted);
+  border-radius: 50%;
+}
+.auth-panel .code-help:is(:hover, :focus-visible),
+.auth-panel .code-help:has(+ [role="tooltip"]:not([hidden])) {
+  background: var(--fa-accent-soft);
+  color: var(--fa-accent-text);
+}
+.code-option [role="tooltip"] {
+  position: absolute;
+  inset: auto 0 34px;
+  z-index: 2;
+  max-width: 300px;
+  margin-inline: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--fa-border-strong);
+  border-radius: 12px;
+  background: var(--fa-surface);
+  color: var(--fa-text-muted);
+  box-shadow: var(--fa-shadow-card), var(--fa-specular);
+  font-size: 13px;
+  font-weight: 400;
+}
+.code-option [role="tooltip"] strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--fa-text);
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .code-option [role="tooltip"] { animation: code-help-in 140ms ease-out }
+  @keyframes code-help-in { from { opacity: 0; transform: translateY(4px) } }
+}

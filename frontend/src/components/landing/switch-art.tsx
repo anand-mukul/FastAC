@@ -1,7 +1,7 @@
 import { useId, type CSSProperties } from "react";
 import styles from "./switch-art.module.css";
 
-export function SwitchArt() {
+export function SwitchArt({ showGrid = true }: { showGrid?: boolean }) {
   const id = useId().replaceAll(":", "");
   const part = (name: string) => id + name;
   const paint = (name: string) => "url(#" + part(name) + ")";
@@ -9,13 +9,20 @@ export function SwitchArt() {
     "M-156 -11 Q-175 0 -156 11 L-19 90 Q0 101 19 90 L156 11 Q175 0 156 -11 L19 -90 Q0 -101 -19 -90Z";
   return (
     <svg
+      data-mechanism=""
       className={styles.mechanism}
+      style={{ "--art-spectrum": paint("spectrum") } as CSSProperties}
       viewBox="0 0 640 570"
       fill="none"
       aria-hidden="true"
       focusable="false"
     >
       <defs>
+        <linearGradient id={part("spectrum")} gradientUnits="userSpaceOnUse" x1="-170" x2="170" y1="-30" y2="30">
+          {["#ff5286", "#ffad46", "#ffe969", "#6bff9b", "#60dbff", "#998aff", "#ff75df"].map((color, i) => (
+            <stop key={color} offset={i / 6} stopColor={color} />
+          ))}
+        </linearGradient>
         <path id={part("face")} d={face} />
         <clipPath id={part("socket")}>
           <path d="M-60-165H60V-39Q0 6-60-39Z" />
@@ -33,95 +40,6 @@ export function SwitchArt() {
             d="M0 0L84 48M0 48L84 0"
           />
         </pattern>
-        <pattern
-          id={part("gridLitBloom")}
-          patternUnits="userSpaceOnUse"
-          width="84"
-          height="48"
-        >
-          <path
-            stroke="#5ef2c8"
-            strokeOpacity=".34"
-            strokeWidth="4.4"
-            d="M0 0L84 48M0 48L84 0"
-          />
-        </pattern>
-        <pattern
-          id={part("gridLitSurface")}
-          patternUnits="userSpaceOnUse"
-          width="84"
-          height="48"
-        >
-          <path
-            stroke="#8ef7d6"
-            strokeOpacity=".78"
-            strokeWidth="1.2"
-            d="M0 0L84 48M0 48L84 0"
-          />
-        </pattern>
-        <pattern
-          id={part("gridLit")}
-          patternUnits="userSpaceOnUse"
-          width="84"
-          height="48"
-        >
-          <path
-            stroke="#e4fff3"
-            strokeOpacity="1"
-            strokeWidth="1.7"
-            d="M0 0L84 48M0 48L84 0"
-          />
-        </pattern>
-        <radialGradient id={part("waveFillGrad")} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
-          <stop offset="72%" stopColor="#ffffff" stopOpacity="1" />
-          <stop offset="88%" stopColor="#b8b8b8" stopOpacity="0.65" />
-          <stop offset="100%" stopColor="#000000" stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id={part("waveCrestGrad")} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#000000" stopOpacity="0" />
-          <stop offset="56%" stopColor="#000000" stopOpacity="0" />
-          <stop offset="76%" stopColor="#d0d0d0" stopOpacity="0.82" />
-          <stop offset="84%" stopColor="#ffffff" stopOpacity="1" />
-          <stop offset="93%" stopColor="#a0a0a0" stopOpacity="0.5" />
-          <stop offset="100%" stopColor="#000000" stopOpacity="0" />
-        </radialGradient>
-        <mask
-          id={part("gridFillMask")}
-          maskUnits="userSpaceOnUse"
-          x="0"
-          y="0"
-          width="640"
-          height="570"
-        >
-          <rect x="0" y="0" width="640" height="570" fill="#000000" />
-          <ellipse
-            data-grid-fill-wave=""
-            cx="320"
-            cy="405"
-            rx="120"
-            ry="69"
-            fill={paint("waveFillGrad")}
-          />
-        </mask>
-        <mask
-          id={part("gridWaveMask")}
-          maskUnits="userSpaceOnUse"
-          x="0"
-          y="0"
-          width="640"
-          height="570"
-        >
-          <rect x="0" y="0" width="640" height="570" fill="#000000" />
-          <ellipse
-            data-grid-wave=""
-            cx="320"
-            cy="405"
-            rx="120"
-            ry="69"
-            fill={paint("waveCrestGrad")}
-          />
-        </mask>
         <linearGradient
           id={part("edgeGradX")}
           gradientUnits="userSpaceOnUse"
@@ -235,22 +153,11 @@ export function SwitchArt() {
           <ellipse cy="-30" rx="8" ry="4" fill="#ffe7ae" />
         </g>
       </defs>
-      <g data-grid="" mask={paint("gridEdgeX")}>
-        <g mask={paint("gridEdgeY")}>
-          <path d="M0 0H640V570H0Z" fill={paint("grid")} />
-          <path
-            data-grid-fill=""
-            d="M0 0H640V570H0Z"
-            fill={paint("gridLitSurface")}
-            mask={paint("gridFillMask")}
-            opacity="0"
-          />
-          <g data-grid-lit="" mask={paint("gridWaveMask")} opacity="0">
-            <path d="M0 0H640V570H0Z" fill={paint("gridLitBloom")} />
-            <path d="M0 0H640V570H0Z" fill={paint("gridLit")} />
-          </g>
+      {showGrid && (
+        <g mask={paint("gridEdgeX")}>
+          <path d="M0 0H640V570H0Z" fill={paint("grid")} mask={paint("gridEdgeY")} />
         </g>
-      </g>
+      )}
       <g data-machine="">
         <g transform="translate(320 405)">
           <use href={"#" + part("plate")} />

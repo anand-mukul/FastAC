@@ -1,4 +1,6 @@
 "use client";
+import { adminDate, formatAdminDate } from "@/lib/admin-time";
+import { toast } from "sonner";
 
 import * as React from "react";
 import { ColumnDef } from "@tanstack/react-table";
@@ -44,7 +46,7 @@ export default function AdminCouponsPage() {
       const data = await adminApi.getCoupons();
       setCoupons(data);
     } catch (err) {
-      console.error("Failed to load coupons:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to load coupons.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -60,7 +62,7 @@ export default function AdminCouponsPage() {
       await adminApi.toggleCoupon(couponId);
       await fetchCoupons();
     } catch (err) {
-      console.error("Failed to toggle coupon:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to toggle coupon.");
     }
   };
 
@@ -70,7 +72,7 @@ export default function AdminCouponsPage() {
       await adminApi.deleteCoupon(couponId);
       await fetchCoupons();
     } catch (err) {
-      console.error("Failed to delete coupon:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to delete coupon.");
     }
   };
 
@@ -83,6 +85,7 @@ export default function AdminCouponsPage() {
         code: code.trim().toUpperCase(),
         description: description.trim(),
         discount_percent: Number(discountPercent),
+        is_free: Number(discountPercent) === 100,
         max_redemptions: Number(maxRedemptions),
       });
       setOpenCreate(false);
@@ -90,7 +93,7 @@ export default function AdminCouponsPage() {
       setDescription("");
       await fetchCoupons();
     } catch (err) {
-      console.error("Failed to create coupon:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to create coupon.");
     } finally {
       setCreating(false);
     }
@@ -127,7 +130,8 @@ export default function AdminCouponsPage() {
       cell: ({ row }) => {
         const c = row.original;
         const used = c.times_redeemed ?? c.current_uses ?? 0;
-        const cap = c.max_redemptions ?? c.max_uses ?? 1;
+        const cap = c.max_redemptions ?? c.max_uses;
+        if (cap == null) return <span>{used} · Unlimited</span>;
         const pct = Math.round((used / (cap || 1)) * 100);
         return (
           <div className="flex items-center gap-2 font-mono text-xs">
@@ -142,7 +146,11 @@ export default function AdminCouponsPage() {
       accessorKey: "active",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
       cell: ({ row }) => {
-        const active = row.getValue("active") as boolean;
+        const c = row.original;
+        const cap = c.max_redemptions ?? c.max_uses;
+        if (c.expires_at && adminDate(c.expires_at).getTime() <= Date.now()) return "Expired";
+        if (cap != null && (c.times_redeemed ?? c.current_uses ?? 0) >= cap) return "Fully used";
+        const active = c.active;
         return (
           <button
             onClick={() => handleToggle(row.original.id)}
@@ -166,7 +174,7 @@ export default function AdminCouponsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Created" />,
       cell: ({ row }) => {
         const val = row.getValue("created_at") as string;
-        return <span className="font-mono text-sm text-muted-foreground">{val ? new Date(val).toLocaleDateString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{val ? formatAdminDate(val, "date") : "—"}</span>;
       },
     },
     {
@@ -268,7 +276,7 @@ export default function AdminCouponsPage() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="font-medium text-foreground">Discount Percentage (%)</label>
+                  <label className="font-medium text-foreground">Discount (%) · 100% gives one free day</label>
                   <Input
                     type="number"
                     min="1"

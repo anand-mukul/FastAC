@@ -1,4 +1,5 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
 import { useAuth } from "@/lib/auth-context";
 import { canManageUsers } from "@/lib/permissions";
 
@@ -31,7 +32,8 @@ export default function AdminUserDetailPage() {
   const [loading, setLoading] = React.useState(true);
   const [noteText, setNoteText] = React.useState("");
   const [submittingNote, setSubmittingNote] = React.useState(false);
-  const canEdit = canManageUsers(useAuth().user?.role);
+  const operator = useAuth().user;
+  const canEdit = operator?.id !== userId && canManageUsers(operator?.role) && (data?.user.role === "USER" || operator?.role === "ADMIN");
   const [activeTab, setActiveTab] = React.useState<"overview" | "subscription" | "payments" | "devices" | "notes">("overview");
 
   const loadUser = React.useCallback(async () => {
@@ -160,7 +162,7 @@ export default function AdminUserDetailPage() {
               <Button
                 variant={isBanned ? "default" : "destructive"}
                 size="sm"
-                onClick={handleBanToggle}
+                onClick={()=>{if(window.confirm((isBanned ? "Restore access for " : "Ban and sign out ") + user.email + "?")) void handleBanToggle();}}
                 className="h-8 gap-1.5 text-xs"
               >
                 <Ban className="size-3.5" />
@@ -172,11 +174,11 @@ export default function AdminUserDetailPage() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex border-b border-border space-x-6 text-sm font-medium">
+      <div className="flex overflow-x-auto whitespace-nowrap border-b border-border space-x-6 text-sm font-medium">
         {[
           { key: "overview", label: "Overview" },
           { key: "subscription", label: "Subscription & Quotas" },
-          { key: "payments", label: `Payments (${data.payments?.length || 0})` },
+          ...(data.payments ? [{ key: "payments", label: `Payments (${data.payments.length})` }] : []),
           { key: "devices", label: `Devices (${data.devices?.length || 0})` },
           { key: "notes", label: `Admin Notes (${data.notes?.length || 0})` },
         ].map((tab) => (
@@ -224,7 +226,7 @@ export default function AdminUserDetailPage() {
               </div>
               <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Registered At</span>
-                <span className="font-mono text-muted-foreground">{new Date(user.created_at).toLocaleString()}</span>
+                <span className="font-mono text-muted-foreground">{formatAdminDate(user.created_at, "full")}</span>
               </div>
             </div>
           </div>
@@ -238,16 +240,16 @@ export default function AdminUserDetailPage() {
               </div>
               <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Bound Devices</span>
-                <span className="font-mono font-medium text-foreground">{data.devices?.length || 0} registered</span>
+                <span className="font-mono font-medium text-foreground">{data.devices?.filter(d => d.device_status === "ACTIVE").length || 0} active</span>
               </div>
               <div className="flex justify-between py-1 border-b border-border">
                 <span className="text-muted-foreground">Current Plan</span>
                 <span className="font-mono font-semibold text-primary">{sub?.plan_name || "FREE"}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-border">
-                <span className="text-muted-foreground">Total Payments</span>
-                <span className="font-mono text-foreground">{data.payments?.length || 0} transaction(s)</span>
-              </div>
+              {data.payments && <div className="flex justify-between py-1 border-b border-border">
+                <span className="text-muted-foreground">Payment orders</span>
+                <span className="font-mono text-foreground">{data.payments.length}</span>
+              </div>}
             </div>
           </div>
         </div>
@@ -271,7 +273,7 @@ export default function AdminUserDetailPage() {
               <div className="rounded-lg border border-border p-4 bg-muted/20">
                 <span className="text-sm text-muted-foreground">Assigned Plan</span>
                 <p className="mt-1 text-lg font-bold font-mono text-foreground">{sub.plan_name}</p>
-                <span className="text-sm text-muted-foreground">Expires: {sub.current_period_end ? new Date(sub.current_period_end).toLocaleDateString() : "Never"}</span>
+                <span className="text-sm text-muted-foreground">Expires: {sub.current_period_end ? formatAdminDate(sub.current_period_end, "date") : "Never"}</span>
               </div>
               <div className="rounded-lg border border-border p-4 bg-muted/20">
                 <span className="text-sm text-muted-foreground">AI Requests Recorded</span>
@@ -291,7 +293,7 @@ export default function AdminUserDetailPage() {
       )}
 
       {/* Tab: Payments */}
-      {activeTab === "payments" && (
+      {activeTab === "payments" && data.payments && (
         <div className="rounded-xl border border-border bg-card overflow-hidden">
           <table className="w-full text-xs text-left">
             <thead className="border-b border-border bg-muted/40 font-mono text-muted-foreground">
@@ -317,7 +319,7 @@ export default function AdminUserDetailPage() {
                       </span>
                     </td>
                     <td className="p-3 font-mono text-muted-foreground">{p.provider}</td>
-                    <td className="p-3 font-mono text-muted-foreground">{new Date(p.created_at).toLocaleDateString()}</td>
+                    <td className="p-3 font-mono text-muted-foreground">{formatAdminDate(p.created_at, "date")}</td>
                   </tr>
                 ))
               ) : (
@@ -365,7 +367,7 @@ export default function AdminUserDetailPage() {
                       </span>
                     </td>
                     <td className="p-3 font-mono text-muted-foreground">
-                      {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : "Recently"}
+                      {d.last_seen_at ? formatAdminDate(d.last_seen_at, "full") : "Recently"}
                     </td>
                     <td className="p-3 text-right">
                       {canEdit && (d.device_status || "").toUpperCase() === "ACTIVE" && (
@@ -415,7 +417,7 @@ export default function AdminUserDetailPage() {
                 <div key={n.id} className="p-4 space-y-1 text-xs">
                   <div className="flex items-center justify-between text-sm text-muted-foreground">
                     <span className="font-mono">Actor: {n.admin_email || (n.admin_id ? `${n.admin_id.slice(0, 8)}...` : "Admin")}</span>
-                    <span>{new Date(n.created_at).toLocaleString()}</span>
+                    <span>{formatAdminDate(n.created_at, "full")}</span>
                   </div>
                   <p className="text-foreground leading-relaxed whitespace-pre-wrap">{n.note}</p>
                 </div>

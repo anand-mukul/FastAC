@@ -1,0 +1,66 @@
+.page {
+  width: min(90vw, 1152px);
+  margin: clamp(24px, 4vw, 64px) auto clamp(64px, 8vw, 112px);
+}
+.letter {
+  display: grid;
+  grid-template-columns: 1.21fr 1fr;
+  align-items: center;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 28px;
+  background: radial-gradient(ellipse at 82% 65%, #165049, transparent 55%), #092a26;
+  color: #f6fff9;
+}
+.intro {padding: clamp(40px, 5vw, 76px) 0 clamp(56px, 6vw, 86px) clamp(24px, 5vw, 72px)}
+.intro h1 {word-spacing:.05em; font-size: clamp(42px, 5.15vw, 74px); line-height: 1.1; font-weight: 550; letter-spacing: -.065em}
+.intro em {color: #a0f6cf; letter-spacing: -.055em}
+.intro p {font-size: clamp(16px, 1.35vw, 19px); line-height: 1.6; color: #c2dacf; max-width: 39ch; margin: 18px 0 32px}
+.address {display: flex; position: relative; align-items: center; gap: 13px}
+.address a {font-size: clamp(16px, 1.7vw, 23px); letter-spacing: -.03em; color: #b3fbd7; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere}
+.address button {display: grid; place-items: center; width: 42px; height: 42px; flex: none; color: #caffdf; border: 1px solid #b0f9d34d; border-radius: 50%}
+.address button:is(:hover,:focus-visible) {background:#b3fbd7; color:#092a26}
+.address span {position:absolute; top:100%; left:0; color:#c2dacf; font-size:13px; margin-top:6px}
+.art {width:100%; overflow:visible; z-index:-1; pointer-events:none}
+.tickets,.billing {display:flex; align-items:center; justify-content:space-between; gap:32px; margin-inline:clamp(0px,3vw,48px)}
+.tickets {padding: 40px 0; border-bottom:1px solid var(--border)}
+.page h2 {font-size:clamp(24px,2vw,30px); line-height:1.2; font-weight:580; letter-spacing:-.045em}
+.page section p {margin-top:10px; line-height:1.65; color:var(--muted-foreground)}
+.tickets a {padding:14px 24px; font-size:15px; font-weight:550; border-radius:12px; background:var(--foreground); color:var(--background); flex:none}
+.tickets a:hover {background:var(--primary); color:var(--primary-foreground)}
+.billing {align-items:start; padding-top:48px}
+.billing>div {max-width:45ch; flex:1}
+.billing strong {font-weight:600; color:var(--foreground)}
+.billing nav {flex:1; max-width:31rem; margin-top:-14px}
+.billing nav a {display:flex; align-items:baseline; justify-content:space-between; gap:4px 16px; flex-wrap:wrap; padding:16px 0; color:var(--primary); font-weight:550}
+.billing nav a + a {border-top:1px solid var(--border)}
+.billing nav small {font-size:14px; font-weight:400; color:var(--muted-foreground)}
+.address a,.billing nav span {text-decoration:underline; text-decoration-color:color-mix(in srgb,currentColor 40%,transparent); text-underline-offset:6px; text-decoration-thickness:1px}
+.address a:is(:hover,:focus-visible),.billing a:is(:hover,:focus-visible) span {text-decoration-color:currentColor}
+@media(prefers-reduced-motion:no-preference){
+  .note {transition:transform .45s cubic-bezier(.2,.7,.25,1)}
+  .letter:has(.address:hover,.address:focus-within) .note {transform:translateY(-15px)}
+  .page a,.page a span,.address button {transition:background-color .2s,color .2s,text-decoration-color .2s}
+}
+@media(max-width:850px){
+  .tickets,.billing {margin-inline:0}
+  .billing nav a {flex-direction:column; gap:8px}
+  .letter {grid-template-columns:1.5fr 1fr}
+  .intro {padding-left:28px}
+}
+@media(max-width:680px){
+  .letter {display:flex; flex-direction:column-reverse; align-items:stretch; border-radius:20px}
+  .art {width: min(76%, 265px); align-self:center; margin-top:8px}
+  .intro {padding:10px 22px 53px}
+  .intro h1 {word-spacing:.05em; font-size:clamp(32px,9.1vw,48px)}
+  .intro p {font-size:15px; margin:12px 0 20px}
+  .address {gap:8px}
+  .address a {font-size:clamp(14px,4.05vw,18px)}
+  .tickets,.billing {flex-direction:column; align-items:flex-start; gap:20px; padding-top:32px}
+  .tickets {padding-bottom:32px}
+  .billing nav {width:100%; max-width:none; margin-top:0}
+  .billing nav a {flex-direction:row}
+  .page section p {font-size:15px}
+}
+@media(max-width:420px){.billing nav a {flex-direction:column}}

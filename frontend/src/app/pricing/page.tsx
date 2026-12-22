@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PricingPageClient } from "@/components/pricing-page-client";
 import type { FaqItem } from "@/components/ui/faq";
 import { breadcrumbJsonLd, buildPageMetadata, faqPageJsonLd, serializeJsonLd } from "@/lib/seo";
@@ -5,38 +6,36 @@ import { breadcrumbJsonLd, buildPageMetadata, faqPageJsonLd, serializeJsonLd } f
 export const metadata = buildPageMetadata({
   title: "Pricing — One-time INR passes",
   description:
-    "Compare FastAC plans: Free Tier (5 solves/day), Core Pass (INR 21 for 24 hours), and AutoPilot Pass (INR 61 for 7 days with BYOK). One-time payments, no auto-renewal.",
+    "Compare FastAC plans: Free Tier (5 AI requests/day), Core Pass (INR 21 for 24 hours), and AutoPilot Pass (INR 61 for 7 days with BYOK). One-time payments, no auto-renewal.",
   path: "/pricing",
 });
 
 const pricingFaqItems: FaqItem[] = [
   {
     id: "billing-model",
-    category: "Billing",
-    question: "Are Core Pass and AutoPilot Pass auto-renewing subscriptions?",
+    question: "Will my pass renew automatically?",
     answer:
-      "No. Both paid passes are strictly one-time digital access passes billed in INR through Razorpay. When your 24-hour or 7-day pass expires, your account reverts automatically to the Free Tier without any recurring charges or auto-debit.",
-  },
-  {
-    id: "delivery-timing",
-    category: "Delivery",
-    question: "How quickly is my pass activated after payment?",
-    answer:
-      "Immediately after Razorpay payment verification completes, your account tier and updated daily quotas become active in real time across the dashboard and Chrome extension.",
+      "No. You pay once in Indian rupees for 24 hours of Core or 7 days of AutoPilot. When your pass ends, you return to Free.",
   },
   {
     id: "payment-methods",
-    category: "Payments",
-    question: "Which payment methods are accepted?",
+    question: "How can I pay?",
     answer:
-      "We accept UPI, NetBanking, credit and debit cards, and supported wallets via Razorpay Standard Checkout.",
+      "Razorpay shows the available payment methods at checkout, including UPI, net banking, cards and supported wallets.",
+  },
+  {
+    id: "delivery-timing",
+    question: "I paid but my pass isn’t active. What should I do?",
+    answer:
+      "Your pass activates once Razorpay verifies payment. Check that you’re signed in with the account you used at checkout. If it’s still missing after five minutes, contact support with your payment or order ID before paying again.",
+    action: <Link href="/contact">Get help with a payment</Link>,
   },
   {
     id: "refund-policy",
-    category: "Refunds",
-    question: "How do cancellations or refunds work?",
+    question: "Can I request a refund?",
     answer:
-      "Contact support if you were charged twice or your pass failed to activate. The refund policy explains eligibility.",
+      "Contact support if you were charged twice or your pass failed to activate. The refund policy explains which payments qualify and how to submit a request.",
+    action: <Link href="/refund">Read the refund policy</Link>,
   },
 ];
 

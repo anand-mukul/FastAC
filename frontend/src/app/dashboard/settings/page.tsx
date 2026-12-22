@@ -8,7 +8,6 @@ import {
   Check,
   Copy,
   Loader2,
-  ExternalLink,
   Laptop,
   Lock,
 } from "lucide-react";
@@ -226,24 +225,22 @@ export default function CustomerSettingsPage() {
             <CardContent className="pt-4 space-y-2">
               <Link
                 href="/dashboard/security"
-                className="flex items-center justify-between p-2.5 rounded-lg border border-border/60 hover:bg-muted/50 transition text-xs group"
+                className="flex items-center min-h-11 rounded-lg px-2.5 hover:bg-muted transition-colors text-sm"
               >
                 <div className="flex items-center gap-2.5">
                   <Lock className="size-3.5 text-primary" />
                   <span className="font-medium text-foreground">Password and sessions</span>
                 </div>
-                <ExternalLink className="size-3 text-muted-foreground group-hover:text-foreground transition" />
               </Link>
 
               <Link
                 href="/dashboard/devices"
-                className="flex items-center justify-between p-2.5 rounded-lg border border-border/60 hover:bg-muted/50 transition text-xs group"
+                className="flex items-center min-h-11 rounded-lg px-2.5 hover:bg-muted transition-colors text-sm"
               >
                 <div className="flex items-center gap-2.5">
                   <Laptop className="size-3.5 text-primary" />
                   <span className="font-medium text-foreground">Connected devices</span>
                 </div>
-                <ExternalLink className="size-3 text-muted-foreground group-hover:text-foreground transition" />
               </Link>
 
               <div className="pt-3 border-t border-border">
@@ -252,9 +249,9 @@ export default function CustomerSettingsPage() {
                 </span>
                 <Link
                   href="/dashboard/support"
-                  className="text-xs text-destructive hover:text-destructive transition font-medium"
+                  className="text-link text-sm text-destructive font-medium"
                 >
-                  Contact support for account deletion →
+                  Request account deletion
                 </Link>
               </div>
             </CardContent>

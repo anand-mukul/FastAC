@@ -28,12 +28,12 @@ export function TrendPanel({ data, label }: { data: Point[]; label: string }) {
     amount: "revenue" in row ? row.revenue : row.costInr,
     detail:
       "payments" in row
-        ? row.payments + " payments"
+        ? row.payments + (row.payments === 1 ? " capture" : " captures")
         : "$" + row.costUsd.toFixed(5),
   }));
   return (
-    <div className="h-full overflow-auto">
-      <div className="h-[85%]" aria-hidden="true">
+    <div className="admin-trend h-full overflow-auto">
+      <div className="admin-plot h-[85%]" aria-hidden="true">
         <Trend points={points} />
       </div>
       <details className="text-xs">

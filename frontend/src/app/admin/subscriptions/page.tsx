@@ -1,4 +1,6 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
+import { useAdminRecords } from "@/components/admin/use-admin-records";
 
 import * as React from "react";
 import Link from "next/link";
@@ -9,7 +11,7 @@ import {
   XCircle,
   AlertTriangle,
   MoreHorizontal,
-  ExternalLink,
+  UserRound,
 } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { DataTable } from "@/components/data-table/data-table";
@@ -32,43 +34,30 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { toast } from "sonner";
 import { adminApi, AdminSubscriptionItem } from "@/lib/api";
 
 export default function AdminSubscriptionsPage() {
   const router = useRouter();
-  const [subscriptions, setSubscriptions] = React.useState<AdminSubscriptionItem[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [refreshing, setRefreshing] = React.useState(false);
+  const {records:subscriptions,refreshing,refresh:fetchSubscriptions,searchControl,notice} =
+    useAdminRecords(adminApi.getSubscriptions, "Search by customer email");
+
   const [cancelTarget, setCancelTarget] = React.useState<AdminSubscriptionItem | null>(null);
   const [cancelImmediate, setCancelImmediate] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
 
-  const fetchSubscriptions = React.useCallback(async () => {
-    try {
-      setRefreshing(true);
-      const data = await adminApi.getSubscriptions();
-      setSubscriptions(data);
-    } catch (err) {
-      console.error("Failed to load subscriptions:", err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
 
-  React.useEffect(() => {
-    void Promise.resolve().then(() => fetchSubscriptions());
-  }, [fetchSubscriptions]);
 
   const handleCancelSubscription = async () => {
     if (!cancelTarget) return;
     try {
       setSubmitting(true);
-      await adminApi.cancelSubscription(cancelTarget.id, cancelImmediate);
+      const result = await adminApi.cancelSubscription(cancelTarget.id, cancelImmediate);
+      toast.success(result.message);
       setCancelTarget(null);
       await fetchSubscriptions();
-    } catch (err) {
-      console.error("Failed to cancel subscription:", err);
+    } catch {
+      toast.error("Cancellation was not confirmed. Refresh and check the pass.");
     } finally {
       setSubmitting(false);
     }
@@ -97,7 +86,7 @@ export default function AdminSubscriptionsPage() {
       accessorKey: "plan_name",
       header: ({ column }) => <DataTableColumnHeader column={column} title="Plan" />,
       cell: ({ row }) => {
-        const name = (row.getValue("plan_name") as string) || "PLAN_CORE_PASS";
+        const name = (row.getValue("plan_name") as string) || "Unknown plan";
         const cleanName = name.replace("PLAN_", "").replace(/_/g, " ");
         return (
           <Badge variant="outline" className="font-mono text-xs">
@@ -142,7 +131,7 @@ export default function AdminSubscriptionsPage() {
         const cancelAtEnd = row.original.cancel_at_period_end;
         return (
           <div className="flex flex-col text-xs font-mono">
-            <span className="text-foreground">{end ? new Date(end).toLocaleDateString() : "—"}</span>
+            <span className="text-foreground">{end ? new Date(end).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",dateStyle:"medium",timeStyle:"short"}) + " IST" : "—"}</span>
             {cancelAtEnd && (
               <span className="text-xs text-warning font-semibold">Cancels at end</span>
             )}
@@ -155,14 +144,14 @@ export default function AdminSubscriptionsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Started" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="text-xs text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
+        return <span className="text-xs text-muted-foreground">{dt ? formatAdminDate(dt, "date") : "—"}</span>;
       },
     },
     {
       id: "actions",
       cell: ({ row }) => {
         const sub = row.original;
-        const isCanceled = sub.status.toLowerCase() === "canceled";
+        const canCancel = sub.status.toUpperCase() === "ACTIVE" && sub.plan_id !== "FREE";
 
         return (
           <DropdownMenu>
@@ -175,20 +164,20 @@ export default function AdminSubscriptionsPage() {
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuLabel className="text-xs">Subscription</DropdownMenuLabel>
               <DropdownMenuItem onClick={() => router.push(`/admin/users/${sub.user_id}`)}>
-                <ExternalLink className="mr-2 size-3.5" />
+                <UserRound className="mr-2 size-3.5" />
                 <span>Customer Profile</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              {!isCanceled && (
+              {canCancel && (
                 <DropdownMenuItem
                   onClick={() => {
                     setCancelTarget(sub);
-                    setCancelImmediate(false);
+                    setCancelImmediate(!!sub.cancel_at_period_end);
                   }}
                   className="text-destructive focus:text-destructive"
                 >
                   <XCircle className="mr-2 size-3.5" />
-                  <span>Cancel Plan</span>
+                  <span>{sub.cancel_at_period_end ? "End access now" : "Cancel pass"}</span>
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
@@ -218,12 +207,12 @@ export default function AdminSubscriptionsPage() {
         }
       />
 
+      {notice}
       <DataTable
         columns={columns}
         data={subscriptions}
-        searchKey="user_email"
-        searchPlaceholder="Filter subscriptions by customer email..."
-        isLoading={loading}
+        searchControl={searchControl}
+        isLoading={refreshing && !subscriptions.length}
         exportFilename="fastac_subscriptions_export.csv"
       />
 
@@ -236,7 +225,8 @@ export default function AdminSubscriptionsPage() {
               <span>Cancel Customer Subscription</span>
             </DialogTitle>
             <DialogDescription>
-              Subscription for customer <span className="font-mono text-foreground">{cancelTarget?.user_email}</span> will be marked as canceled.
+              <strong>{cancelTarget?.user_email}</strong>{" "}
+              {cancelImmediate ? "will lose access immediately." : "will keep access until the pass expires."} This does not issue a refund.
             </DialogDescription>
           </DialogHeader>
 
@@ -244,11 +234,11 @@ export default function AdminSubscriptionsPage() {
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={cancelImmediate}
+                disabled={!!cancelTarget?.cancel_at_period_end} checked={cancelImmediate}
                 onChange={(e) => setCancelImmediate(e.target.checked)}
                 className="rounded border-border"
               />
-              <span className="text-foreground font-medium">Cancel immediately and revoke features right now</span>
+              <span className="text-foreground font-medium">End access now</span>
             </label>
             <p className="text-sm text-muted-foreground">
               If unchecked, the user retains access until the end of their current paid period.

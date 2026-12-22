@@ -1,181 +1,148 @@
 .page {
   background: var(--background);
   --shell: min(90vw, 1280px);
-  --ink: #09231f;
+  --ink: #071c19;
   --mint: #95ffce;
-}
-.header {
-  background: var(--background);
-  border-color: var(--border);
 }
 .header > div {
   width: min(90vw, 1280px);
   max-width: none;
   padding-inline: 0;
-  height: 76px;
+  height: 72px;
 }
 .header nav a {
   font-weight: 500;
-  position: relative;
 }
-.header nav a:after {
-  content: "";
-  position: absolute;
-  inset: auto 0 -5px;
-  height: 1px;
-  background: currentColor;
-  transform-origin: 0 0;
-  transform: scaleX(0);
-  transition: transform 0.24s;
-}
-.header nav a:hover:after {
-  transform: scaleX(1);
-}
-.header[data-inverse="true"] {
-  background: #09231f;
+.header {
+  background: #071c19fa;
+  backdrop-filter: blur(18px);
   color: #f5f8f2;
-  border-color: #29403b;
+  border-color: #b7f7db1e;
   --primary: #95ffce;
   --primary-foreground: #09231f;
   --muted-foreground: #bcd1ca;
 }
-.header[data-inverse="true"] > div > div:last-child > a:last-child {
+.header .account {
+  border-radius: 999px;
   background: #f4f7ed;
   color: #0a2924;
   border: 0;
   padding-inline: 18px;
 }
-.header[data-inverse="true"] > div > div:last-child > a:last-child:hover {
+.header .account:hover {
   background: #95ffce;
 }
-.stage,
-.workArea {
+.stage, .workArea, .header {--ring: #95ffce}
+.stage, .workArea {
   background: var(--ink);
-  color: #f4f7ed;
+  color: #f7f8f1;
 }
-.hero,
-.features,
-.demo,
-.work {
+.stage {
+  overflow: clip;
+  background:
+    radial-gradient(ellipse 42% 85% at 76% 52%, #144b3d 0%, transparent 84%),
+    var(--ink);
+}
+.hero, .demo, .work {
   margin-inline: auto;
   width: var(--shell);
 }
 .hero {
   display: grid;
-  grid-template-columns: 0.98fr 1.02fr;
+  grid-template-columns: 1fr 1fr;
   align-items: center;
-  padding-block: clamp(46px, 5vw, 88px) clamp(58px, 6vw, 100px);
-  gap: 2vw;
+  padding-block: clamp(54px, 4.5vw, 80px);
 }
+.copy { position: relative; z-index: 1 }
 .copy h1 {
-  font-weight: 545;
-  line-height: 0.99;
-  font-size: clamp(66px, 7.65vw, 112px);
-  letter-spacing: -0.062em;
+  font-size: clamp(68px, 7.55vw, 108px);
+  font-weight: 520;
+  line-height: .99;
+  letter-spacing: -.065em;
 }
-.copy em,
-.work em {
-  display: inline-block;
+.copy em, .work em {
+  display: block;
   color: var(--mint);
-  font-size: 1.065em;
-  letter-spacing: -0.046em;
+  font-size: 1.12em;
   font-weight: 400;
-  margin-top: 0.12em;
+  letter-spacing: -.045em;
+  margin-top: .1em;
 }
 .copy p {
-  font-size: clamp(17px, 1.42vw, 21px);
-  color: #c2d2cd;
-  max-width: 46ch;
-  line-height: 1.6;
-  margin: 22px 0 30px;
-  letter-spacing: -0.018em;
+  max-width: 41ch;
+  font-size: clamp(17px, 1.45vw, 21px);
+  line-height: 1.5;
+  letter-spacing: -.015em;
+  text-wrap: pretty;
+  color: #c0d4cc;
+  margin: 14px 0 30px;
 }
 .actions {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 12px 28px;
+  gap: 8px 28px;
+  align-items: center;
   font-size: 15px;
-  font-weight: 560;
+  font-weight: 550;
 }
-.actions a,
-.actions button,
-.work a {
+.actions a, .actions button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
   min-height: 50px;
-  transition:
-    color 0.2s,
-    background 0.2s,
-    transform 0.2s;
-}
-.actions a:hover,
-.work a {
-  color: var(--mint);
 }
 .actions button {
   background: var(--mint);
   color: var(--ink);
-  padding-inline: 22px;
-  border-radius: 8px;
-  cursor: pointer;
+  padding-inline: 24px;
+  border-radius: 999px;
 }
-.actions button:hover {
-  background: #c6ffe5;
-  transform: translateY(-2px);
-}
-.actions button:active {
-  transform: translateY(1px);
-}
+.actions button:hover {background: #d0ffe9}
+.actions a:hover {color: var(--mint)}
 .copy small {
   display: block;
-  margin-top: 20px;
+  margin-top: 16px;
   font-size: 13px;
-  color: #a3bcb4;
+  color: #aac6bd;
+}
+.copy small a {text-decoration: underline; text-underline-offset: 4px}
+.copy small a:hover {color: white}
+.art {
+  position: relative;
+  justify-self: center;
+  width: min(100%, 556px);
+  isolation: isolate;
+}
+.traces {
+  position: absolute;
+  inset: -50%;
+  width: 200%;
+  height: 200%;
+  pointer-events: none;
+  color: #70dcb4;
+  z-index: -1;
+  mask-image: radial-gradient(ellipse 39% 36% at 52% 58%, black 17%, #0007 63%, transparent);
 }
 .key {
-  position: relative;
   display: block;
-  min-width: 0;
-  outline-offset: 6px;
-  color: #bde4d4;
+  position: relative;
+  width: 100%;
+  outline-offset: 3px;
+  touch-action: manipulation;
+  cursor: pointer;
 }
-.key svg {
+.key [data-mechanism] {
   display: block;
   width: 100%;
   height: auto;
 }
-.key:hover {
-  color: var(--mint);
-}
-.features {
-  padding-block: clamp(44px, 5.3vw, 88px);
-  border-bottom: 1px solid var(--border);
-}
-.features h3 {
-  font-size: clamp(20px, 1.7vw, 25px);
-  font-weight: 570;
-  letter-spacing: -0.045em;
-}
-.features p {
-  max-width: 38ch;
-  font-size: 15px;
-}
-.features svg {
-  height: 30px;
-  width: 30px;
-  stroke-width: 1.55;
-}
-.demo,
-.work {
-  padding-block: clamp(64px, 7.5vw, 120px);
-}
-.demo > [role="tabpanel"] {
-  margin-top: 36px;
-}
-.demo figcaption {
-  padding: 18px 24px;
+.key [data-machine] {filter: drop-shadow(0 16px 20px #02171480)}
+.demo, .work {padding-block: clamp(56px, 5.6vw, 92px)}
+@media (min-width: 768px) and (max-width: 1150px) {
+  .traces {
+    mask-image: radial-gradient(ellipse 32% 35% at 57% 58%, black 14%, #0006 58%, transparent);
+  }
 }
 .page main h2:not(:global(.sr-only)),
 .work h2 {
@@ -185,10 +152,12 @@
   letter-spacing: -0.06em;
 }
 .page main > section:global(#passes),
-.page main > section:global(#faq) > div {
-  padding: clamp(60px, 7vw, 110px) 0;
+.page main > section:global(#faq) {
+  margin-inline: auto;
   width: var(--shell);
-  max-width: none;
+}
+.page main > section:global(#passes) {
+  padding-block: clamp(44px, 5.6vw, 92px);
 }
 .work {
   display: grid;
@@ -204,116 +173,65 @@
   color: #c2d2cd;
   margin: 22px 0 14px;
 }
-.work a {
-  font-weight: 530;
-  gap: 14px;
-}
-.work a:hover {
-  text-decoration: underline;
-}
 .work section {
-  color: var(--foreground);
-  scroll-margin-top: 40px;
+  color: #f0f5f4;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .copy > * {
-    animation: settle 0.6s cubic-bezier(0.16, 0.76, 0.2, 1) backwards;
-  }
-  .copy p {
-    animation-delay: 0.08s;
-  }
-  .actions,
-  .copy small {
-    animation-delay: 0.15s;
-  }
+@media (max-width: 980px) {
+  .copy h1 {font-size: 8.2vw}
+  .copy p {max-width: 33ch}
+  .actions {font-size: 14px; gap: 16px}
+  .actions button {padding-inline: 18px}
+  .work {gap: 4%}
 }
-@keyframes settle {
-  from {
-    transform: translateY(18px);
-    opacity: 0.2;
+@media (max-width: 767px) {
+  .hero, .work {grid-template-columns: minmax(0, 1fr); gap: 24px}
+  .hero {padding-block: 44px 30px; text-align: center}
+  .stage {
+    background: radial-gradient(ellipse 80% 42% at 50% 78%, #154839, transparent), var(--ink);
   }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-@media (max-width: 940px) {
-  .hero {
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-  .copy h1 {
-    font-size: 7.9vw;
-  }
-  .actions {
-    gap: 8px 18px;
-    font-size: 14px;
-  }
-  .actions button {
-    padding-inline: 16px;
-  }
-  .work {
-    gap: 5%;
-  }
-}
-@media (max-width: 760px) {
-  .hero,
-  .work {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
-  }
-  .hero {
-    padding-block: 52px 38px;
-  }
-  .copy h1 {
-    font-size: clamp(56px, 13.3vw, 84px);
-  }
+  .copy h1 {font-size: clamp(52px, 14.5vw, 78px)}
   .copy p {
     font-size: 16px;
-    max-width: 43ch;
-    margin-block: 20px 24px;
+    max-width: 39ch;
+    margin: 12px auto 24px;
+    text-wrap: balance;
   }
-  .copy small {
-    margin-top: 13px;
+  .copy small {margin-top: 12px; font-size: 13px; text-wrap: balance}
+  .actions {justify-content: center; gap: 20px}
+  .actions button, .actions a {min-height: 46px}
+  .actions button {background: transparent; color: #f4f7ed; padding-inline: 0}
+  .actions button:hover {background: transparent; color: var(--mint)}
+  .actions a {
+    order: -1;
+    background: var(--mint);
+    color: var(--ink);
+    border-radius: 999px;
+    padding-inline: 18px;
   }
-  .key {
-    width: min(100%, 470px);
-    justify-self: center;
-  }
+  .actions a:hover {color: var(--ink); background: #d0ffe9}
+  .art {width: min(76vw, 325px)}
+  .traces {mask-image: radial-gradient(ellipse 46% 29% at 50% 58%, black, transparent)}
+  .work em {display: inline}
+  .work > div > p {margin: 14px 0 0}
+  .work section :global(.example-code) {height: 204px}
+  .work section > div:last-child button {width: 100%; min-height: 40px}
+  .demo, .work {padding-block: 44px}
   .header > div {
     height: 66px;
     gap: 6px;
   }
-  .header[data-inverse="true"] > div > div:last-child > a:last-child {
+  .header .account {
     padding-inline: 11px;
     font-size: 13px;
   }
-  .features p {
-    max-width: none;
-  }
-  .demo figcaption {
-    padding: 14px;
-  }
-  .work br {
-    display: none;
-  }
-  .work h2 em {
-    margin-left: 0.18em;
-  }
+}
+@media (max-width: 385px) {
+  .copy small span {display: block; margin-top: 4px}
 }
 @media (max-width: 370px) {
-  .actions {
-    font-size: 13px;
-    gap: 12px;
-  }
-  .actions a,
-  .actions button {
-    gap: 6px;
-    min-height: 46px;
-  }
-  .actions button {
-    padding-inline: 12px;
-  }
+  .hero {padding-block: 32px 24px; gap: 16px}
+  .actions {font-size: 13px; gap: 14px}
+  .actions a {padding-inline: 14px}
   .header > div > div:first-child {
     gap: 1px;
   }
@@ -321,4 +239,31 @@
     font-size: 17px;
     gap: 4px;
   }
+}
+
+.spectrum svg :is([data-pulse], [data-pulse-bloom], [data-housing-flow], [data-cap-edge]) {
+  stroke: var(--art-spectrum);
+}
+.spectrum svg [data-cap-flash] {
+  fill: var(--art-spectrum);
+}
+.spectrum [data-mechanism],
+.spectrum [data-board-flow] {
+  animation: spectrum-wave 1.35s ease-out;
+}
+.priceDrop {
+  display: inline-block;
+  animation: price-arrive .65s cubic-bezier(.18,.85,.23,1.25);
+}
+@keyframes spectrum-wave {
+  0% { filter: hue-rotate(50deg) saturate(2) }
+  45% { filter: hue-rotate(235deg) saturate(2.5) drop-shadow(0 0 24px #ff9ec480) }
+  100% { filter: hue-rotate(360deg) saturate(1) }
+}
+@keyframes price-arrive {
+  from { opacity: .2; transform: translateY(-.35em) scale(.86) }
+  to { opacity: 1; transform: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .priceDrop, .spectrum [data-mechanism], .spectrum [data-board-flow] { animation: none }
 }

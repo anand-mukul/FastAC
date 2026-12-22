@@ -1,3 +1,4 @@
+import { installationFetch } from "../services/installation";
 /**
  * FastAC — Frontend Backend API Client (api.ts)
  * 
@@ -142,7 +143,7 @@ export class FastACApiClient {
         };
 
         try {
-          let response = await fetch(url, config);
+          let response = await installationFetch(url, config);
           clearTimeout(timeoutId);
 
           // Handle token expiration & automatic rotation (HTTP 401)
@@ -158,7 +159,7 @@ export class FastACApiClient {
                 options.signal.addEventListener('abort', () => retryController.abort(), { once: true });
               }
               try {
-                response = await fetch(url, {
+                response = await installationFetch(url, {
                   ...options,
                   signal: retryController.signal,
                   headers,

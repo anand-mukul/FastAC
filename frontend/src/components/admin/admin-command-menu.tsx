@@ -23,8 +23,8 @@ import {
   Activity,
   ScrollText,
   Settings,
-  ArrowRight,
-  ExternalLink,
+  CornerDownLeft,
+  PanelsTopLeft,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -61,7 +61,7 @@ const COMMAND_NAV_ITEMS: CommandItem[] = [
   { id: "health", title: "System Health & Probes", section: "Operations", href: "/admin/system-health", icon: Activity },
   { id: "audit", title: "Administrative Audit Trail", section: "Operations", href: "/admin/audit-logs", icon: ScrollText },
   { id: "settings", title: "Platform Settings & Policies", section: "Configuration", href: "/admin/settings", icon: Settings },
-  { id: "portal", title: "Open Customer Portal", section: "Quick Action", href: "/dashboard", icon: ExternalLink },
+  { id: "portal", title: "Open Customer Portal", section: "Quick Action", href: "/dashboard", icon: PanelsTopLeft },
 ];
 
 export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) {
@@ -165,7 +165,7 @@ export function AdminCommandMenu({ open, onOpenChange }: AdminCommandMenuProps) 
                       <span className="text-sm text-muted-foreground/70 font-mono">
                         {item.section}
                       </span>
-                      <ArrowRight className={cn("size-3 opacity-0", isSelected && "opacity-100 text-primary")} />
+                      <CornerDownLeft className={cn("size-3 opacity-0", isSelected && "opacity-100 text-primary")} />
                     </div>
                   </div>
                 );

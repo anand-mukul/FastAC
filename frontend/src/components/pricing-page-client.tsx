@@ -14,7 +14,7 @@ function PricingTableWithParams() {
   const autoCheckout = searchParams.get("checkout") === "1";
 
   return (
-    <PricingTable
+    <PricingTable landing headingLevel="h1"
       initialCoupon={initialCoupon}
       initialPlanId={initialPlanId}
       autoCheckout={autoCheckout}
@@ -24,30 +24,17 @@ function PricingTableWithParams() {
 
 export function PricingPageClient({ faqItems }: { faqItems: FaqItem[] }) {
   return (
-    <div className="public-page">
+    <div id="top" className="public-page">
       <SiteHeader />
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-14 pb-20 space-y-16">
-        <section className="max-w-2xl space-y-3">
-          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-foreground">
-            Plans and pricing
-          </h1>
-          <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
-            Start with five free solves a day. Paid passes start when Razorpay verifies your payment and expire without renewing.
-          </p>
-        </section>
-
+      <main className="flex-1 max-w-7xl w-[90vw] mx-auto pt-14 space-y-16">
         <section>
-          <h2 className="sr-only">Available passes</h2>
-          <Suspense fallback={<PricingTable />}>
+          <Suspense fallback={<PricingTable landing headingLevel="h1" />}>
             <PricingTableWithParams />
           </Suspense>
         </section>
 
-        <section className="max-w-3xl space-y-6">
-          <h2 className="text-2xl font-semibold tracking-tight">Billing questions</h2>
-          <Faq items={faqItems} />
-        </section>
+        <Faq title="Billing" items={faqItems} />
       </main>
       <SiteFooter />
     </div>

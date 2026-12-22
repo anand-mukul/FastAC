@@ -1,4 +1,5 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
 
 import * as React from "react";
 import { ColumnDef } from "@tanstack/react-table";
@@ -76,7 +77,7 @@ export default function AdminJobsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Last Execution" />,
       cell: ({ row }) => {
         const dt = row.getValue("last_run_at") as string | null;
-        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleString() : "Never"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? formatAdminDate(dt, "full") : "—"}</span>;
       },
     },
     {
@@ -92,7 +93,7 @@ export default function AdminJobsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Next Trigger" />,
       cell: ({ row }) => {
         const dt = row.getValue("next_run_at") as string | null;
-        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleTimeString() : "Pending"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? formatAdminDate(dt, "time") : "—"}</span>;
       },
     },
   ];

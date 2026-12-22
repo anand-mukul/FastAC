@@ -136,21 +136,11 @@ export default function RefundPage() {
           <span className="text-muted-foreground font-mono text-xs tabular-nums">05.</span>
           How to Request a Refund &amp; Settlement Timeline
         </h2>
-        <p>Email our support desk with your Razorpay transaction details:</p>
-        <div className="p-4 rounded-xl bg-card border border-border space-y-2 font-mono text-sm text-foreground">
-          <div>
-            <strong>Support Email:</strong>{" "}
-            <a href={`mailto:${SUPPORT_EMAIL}`} className="text-foreground underline underline-offset-4 decoration-border hover:text-foreground">
-              {SUPPORT_EMAIL}
-            </a>
-          </div>
-          <div>
-            <strong>Subject:</strong> Refund Request - [Your Account Email]
-          </div>
-          <div>
-            <strong>Include:</strong> Razorpay Order ID (<span className="text-muted-foreground">order_...</span>) or Payment ID (<span className="text-muted-foreground">pay_...</span>), payment date, and issue summary.
-          </div>
-        </div>
+        <p>
+          Email <a href={`mailto:${SUPPORT_EMAIL}`} className="text-primary">{SUPPORT_EMAIL}</a> with
+          the subject <strong>Refund request</strong> followed by your FastAC account email.
+          Include your Razorpay order ID or payment ID, the payment date and a brief description of the issue.
+        </p>
         <p>
           All refund requests are reviewed within <strong>24 business hours</strong>. Once approved through Razorpay, refunds credit back to the original UPI account, card, or bank within <strong>5–7 business days</strong> depending on bank settlement timelines.
         </p>

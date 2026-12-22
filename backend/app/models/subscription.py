@@ -45,6 +45,9 @@ class Subscription(Base, TimestampMixin):
     current_period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     current_period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    replaced_subscription_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    replaced_plan_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    replaced_period_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped["User"] = relationship("User", back_populates="subscriptions")
     plan: Mapped["Plan"] = relationship("Plan", back_populates="subscriptions")
@@ -66,6 +69,8 @@ class Payment(Base):
     provider: Mapped[str] = mapped_column(String(30), nullable=False, default="razorpay")
     provider_order_id: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
     provider_payment_id: Mapped[Optional[str]] = mapped_column(String(100), unique=True, index=True, nullable=True)
+    refunded_amount: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    pending_refund: Mapped[Optional[str]] = mapped_column(String(100))
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(10), nullable=False, default="INR")
     payment_status: Mapped[str] = mapped_column(SQLEnum(PaymentStatus, name="payment_status_enum", values_callable=lambda x: [e.value for e in x]), nullable=False, default=PaymentStatus.CREATED.value)

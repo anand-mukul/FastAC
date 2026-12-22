@@ -1,4 +1,5 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
 
 import * as React from "react";
 import {
@@ -48,7 +49,7 @@ export default function AdminSystemHealthPage() {
   const services = health
     ? [
         {
-          name: "PostgreSQL Database",
+          name: "Database",
           type: "Database / OLTP",
           status: dbConnected ? "Connected" : "Disconnected",
           latency: typeof dbPing === "number" ? `${dbPing}ms` : "—",
@@ -70,14 +71,6 @@ export default function AdminSystemHealthPage() {
           latency: typeof aiPing === "number" ? `${aiPing}ms` : "—",
           details: health.ai_providers?.error ? String(health.ai_providers.error) : `Model: ${aiModelName}`,
           healthy: aiAvailable,
-        },
-        {
-          name: "Live Operational Queues",
-          type: "Sessions & Support",
-          status: "Tracked",
-          latency: "SQL",
-          details: `${health.active_sessions_count} active sessions • ${health.unresolved_tickets_count} open tickets • ${health.pending_feedback_count} pending feedback`,
-          healthy: dbConnected,
         },
       ]
     : [];
@@ -118,12 +111,12 @@ export default function AdminSystemHealthPage() {
         <AdminStatCard
           title="Overall Platform Status"
           value={loading ? "..." : health?.status === "healthy" ? "Healthy" : (health?.status ?? "Unknown")}
-          changeLabel={health ? `Last probe ${new Date(health.timestamp).toLocaleTimeString()}` : "Awaiting probe"}
+          changeLabel={health ? `Last probe ${formatAdminDate(health.timestamp, "time")}` : "Awaiting probe"}
           icon={<CheckCircle2 className={`size-4 ${health?.status === "healthy" ? "text-success" : "text-warning"}`} />}
           subtitle={`${healthyCount} / ${services.length || 0} probes healthy`}
         />
         <AdminStatCard
-          title="PostgreSQL Ping"
+          title="Database ping"
           value={loading ? "..." : typeof dbPing === "number" ? `${dbPing}ms` : "N/A"}
           changeLabel={dbConnected ? "Pool responsive" : "Probe degraded"}
           icon={<Database className="size-4 text-primary" />}
@@ -145,7 +138,7 @@ export default function AdminSystemHealthPage() {
         />
       </div>
 
-      {/* Services Diagnostics Table */}
+      {health && <p className="text-sm text-muted-foreground">{health.unresolved_tickets_count} open tickets · {health.pending_feedback_count} pending feedback items</p>}
       <div className="rounded-xl border border-border bg-card p-6 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-border">
           <h3 className="text-base font-semibold text-foreground">Infrastructure Component Probes</h3>

@@ -20,6 +20,7 @@ from app.api.routes import (
     analytics,
     admin,
     feedback,
+    switch,
     feature_requests,
     support,
     feature_flags,
@@ -31,6 +32,7 @@ api_router = APIRouter(prefix="/api")
 
 # System & status endpoints
 api_router.include_router(health.router)
+api_router.include_router(switch.router)
 api_router.include_router(extension_config.router)
 
 # Authentication, Devices & Sessions

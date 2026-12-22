@@ -3,12 +3,14 @@ FastAC — Phase 8 Analytics Query Engine
 Provides aggregated, performant analytics queries for the internal admin dashboard.
 """
 
-from datetime import timedelta
+from math import ceil
 from typing import Any, Dict, List
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import utc_now
+from app.db.base import utc_now, ensure_utc
+from app.services.access import day
+from app.services.analytics.admin_reporting import current_pass, period_start
 from app.models.analytics import AnalyticsEvent
 from app.models.project import Project, ProjectPatch
 from app.models.subscription import Subscription
@@ -17,74 +19,57 @@ from app.models.user import User
 from app.services.pricing_registry import ModelPricingRegistry
 
 
+# Intermediate provider attempts are useful diagnostics, not additional customer calls.
+TERMINAL_AI = AnalyticsEvent.event_name.in_([
+    "code_generated", "code_optimized", "code_debugged", "code_repaired", "code_analyzed",
+    "code_explained", "ai_request_completed", "ai_request_failed",
+])
+FAILED_AI = (AnalyticsEvent.success.is_(False) | (AnalyticsEvent.event_name == "ai_request_failed"))
+
+
+def nearest_rank(values, fraction):
+    return values[max(0, ceil(len(values) * fraction) - 1)] if values else 0
+
+
 class AnalyticsQueries:
-    ESTIMATED_COST_PER_1K_TOKENS_USD: float = 0.0006  # Blended average across models
 
     @classmethod
     async def get_overview(cls, db: AsyncSession) -> Dict[str, Any]:
         """Provides high-level SaaS health overview."""
         now = utc_now()
-        day_ago = now - timedelta(days=1)
-        week_ago = now - timedelta(days=7)
-        month_ago = now - timedelta(days=30)
-
-        # 1. Total registered users
-        total_users_q = select(func.count(User.id))
-        total_users = (await db.execute(total_users_q)).scalar_one() or 0
-
-        # 2. Active users (DAU, WAU, MAU) based on analytics activity or last_login
-        dau_q = select(func.count(func.distinct(AnalyticsEvent.user_id))).where(AnalyticsEvent.created_at >= day_ago)
-        dau = (await db.execute(dau_q)).scalar_one() or 0
-
-        wau_q = select(func.count(func.distinct(AnalyticsEvent.user_id))).where(AnalyticsEvent.created_at >= week_ago)
-        wau = (await db.execute(wau_q)).scalar_one() or 0
-
-        mau_q = select(func.count(func.distinct(AnalyticsEvent.user_id))).where(AnalyticsEvent.created_at >= month_ago)
-        mau = (await db.execute(mau_q)).scalar_one() or 0
-
-        # 3. Plan Distribution
-        free_q = select(func.count(Subscription.id)).where(Subscription.plan_id == "FREE", Subscription.status == SubscriptionStatus.ACTIVE.value)
-        free_count = (await db.execute(free_q)).scalar_one() or 0
-
-        pro_q = select(func.count(Subscription.id)).where(Subscription.plan_id == "PLAN_CORE_PASS", Subscription.status == SubscriptionStatus.ACTIVE.value)
-        pro_count = (await db.execute(pro_q)).scalar_one() or 0
-
-        prem_q = select(func.count(Subscription.id)).where(Subscription.plan_id == "PLAN_AUTOPILOT_PASS", Subscription.status == SubscriptionStatus.ACTIVE.value)
-        prem_count = (await db.execute(prem_q)).scalar_one() or 0
-
-        # 4. Total AI Requests & Tokens
-        ai_events_q = select(
-            func.count(AnalyticsEvent.id).label("total_reqs"),
-            func.sum(case((AnalyticsEvent.success == True, 1), else_=0)).label("success_reqs"),
-            func.coalesce(func.sum(AnalyticsEvent.token_usage), 0).label("total_tokens"),
-        ).where(AnalyticsEvent.event_name.in_(["code_generated", "code_explained", "code_analyzed", "code_optimized", "code_debugged", "ai_request_completed"]))
-        ai_res = (await db.execute(ai_events_q)).first()
-
-        total_reqs = ai_res.total_reqs or 0
-        success_reqs = ai_res.success_reqs or 0
-        total_tokens = ai_res.total_tokens or 0
-        success_rate = round((success_reqs / total_reqs * 100), 2) if total_reqs > 0 else 100.0
-
-        estimated_cost = round((total_tokens / 1000.0) * cls.ESTIMATED_COST_PER_1K_TOKENS_USD, 4)
+        activity = await db.execute(select(*[
+            func.count(func.distinct(case((AnalyticsEvent.created_at >= period_start(n, now), User.id))))
+            for n in (1, 7, 30)
+        ]).join_from(AnalyticsEvent, User, AnalyticsEvent.user_id == User.id)
+          .where(User.role == "USER", AnalyticsEvent.created_at >= period_start(30, now),
+                 AnalyticsEvent.created_at <= now))
+        dau, wau, mau = activity.one()
+        # Count each customer once, including accounts with no subscription row yet.
+        latest = select(Subscription.user_id, Subscription.plan_id,
+            func.row_number().over(partition_by=Subscription.user_id,
+                order_by=(Subscription.created_at.desc(), Subscription.id)).label("rank")
+        ).where(current_pass(now)).subquery()
+        counts = dict((await db.execute(select(latest.c.plan_id, func.count(User.id))
+            .select_from(User).outerjoin(latest, (latest.c.user_id == User.id) & (latest.c.rank == 1))
+            .where(User.role == "USER").group_by(latest.c.plan_id))).all())
+        total_users = sum(counts.values())
+        pro_count = counts.get("PLAN_CORE_PASS", 0)
+        prem_count = counts.get("PLAN_AUTOPILOT_PASS", 0)
 
         return {
             "total_users": total_users,
             "active_users_daily": dau,
             "active_users_weekly": wau,
             "active_users_monthly": mau,
-            "free_users": free_count if free_count > 0 else max(total_users - pro_count - prem_count, 0),
+            "free_users": counts.get(None, 0) + counts.get("FREE", 0),
             "pro_users": pro_count,
             "premium_users": prem_count,
-            "total_ai_requests": total_reqs,
-            "overall_success_rate": success_rate,
-            "total_tokens_consumed": total_tokens,
-            "estimated_cost_usd": estimated_cost,
         }
 
     @classmethod
     async def get_feature_adoption(cls, db: AsyncSession, days: int = 30) -> List[Dict[str, Any]]:
         """Returns adoption and usage breakdown per feature."""
-        cutoff = utc_now() - timedelta(days=days)
+        cutoff = period_start(days)
         q = (
             select(
                 AnalyticsEvent.feature_name,
@@ -110,7 +95,7 @@ class AnalyticsQueries:
     @classmethod
     async def get_ai_performance(cls, db: AsyncSession, days: int = 7) -> Dict[str, Any]:
         """Calculates AI latency percentiles, error categories, and model distributions."""
-        cutoff = utc_now() - timedelta(days=days)
+        cutoff = period_start(days)
 
         # Failure categories
         failures_q = (
@@ -118,7 +103,7 @@ class AnalyticsQueries:
                 AnalyticsEvent.failure_category,
                 func.count(AnalyticsEvent.id).label("count"),
             )
-            .where(AnalyticsEvent.created_at >= cutoff, AnalyticsEvent.success == False)
+            .where(AnalyticsEvent.created_at >= cutoff, TERMINAL_AI, FAILED_AI)
             .group_by(AnalyticsEvent.failure_category)
         )
         failures_res = await db.execute(failures_q)
@@ -131,7 +116,7 @@ class AnalyticsQueries:
                 func.count(AnalyticsEvent.id).label("count"),
                 func.coalesce(func.sum(AnalyticsEvent.token_usage), 0).label("tokens"),
             )
-            .where(AnalyticsEvent.created_at >= cutoff, AnalyticsEvent.model_identifier.isnot(None))
+            .where(AnalyticsEvent.created_at >= cutoff, TERMINAL_AI, AnalyticsEvent.model_identifier.isnot(None))
             .group_by(AnalyticsEvent.model_identifier)
         )
         models_res = await db.execute(models_q)
@@ -143,7 +128,7 @@ class AnalyticsQueries:
         # Latency statistics
         durations_q = (
             select(AnalyticsEvent.duration_ms)
-            .where(AnalyticsEvent.created_at >= cutoff, AnalyticsEvent.duration_ms.isnot(None))
+            .where(AnalyticsEvent.created_at >= cutoff, TERMINAL_AI, AnalyticsEvent.duration_ms.isnot(None))
             .order_by(AnalyticsEvent.duration_ms.asc())
         )
         durations = (await db.execute(durations_q)).scalars().all()
@@ -154,8 +139,8 @@ class AnalyticsQueries:
         if durations:
             n = len(durations)
             avg_lat = round(sum(durations) / n, 1)
-            p50 = durations[int(n * 0.50)]
-            p95 = durations[min(int(n * 0.95), n - 1)]
+            p50 = nearest_rank(durations, 0.50)
+            p95 = nearest_rank(durations, 0.95)
 
         return {
             "total_measured_requests": len(durations),
@@ -174,23 +159,19 @@ class AnalyticsQueries:
         Calculates granular failure statistics, model error distributions,
         fallback activation & recovery rates, and returns the recent incident feed.
         """
-        cutoff = utc_now() - timedelta(days=days)
+        cutoff = period_start(days)
 
         # 1. Total AI events in period
         total_q = select(func.count(AnalyticsEvent.id)).where(
             AnalyticsEvent.created_at >= cutoff,
-            AnalyticsEvent.event_name.in_([
-                "code_generated", "code_optimized", "code_debugged",
-                "code_explained", "code_analyzed", "ai_request_completed",
-                "ai_request_failed", "ai_model_failure"
-            ]),
+            TERMINAL_AI,
         )
         total_calls = (await db.execute(total_q)).scalar_one() or 0
 
         # 2. Failed calls
         failed_q = select(func.count(AnalyticsEvent.id)).where(
             AnalyticsEvent.created_at >= cutoff,
-            (AnalyticsEvent.success == False) | (AnalyticsEvent.event_name.in_(["ai_request_failed", "ai_model_failure"])),
+            TERMINAL_AI, FAILED_AI,
         )
         failed_calls = (await db.execute(failed_q)).scalar_one() or 0
 
@@ -204,7 +185,7 @@ class AnalyticsQueries:
             )
             .where(
                 AnalyticsEvent.created_at >= cutoff,
-                (AnalyticsEvent.success == False) | (AnalyticsEvent.event_name == "ai_model_failure"),
+                (TERMINAL_AI & FAILED_AI) | (AnalyticsEvent.event_name == "ai_model_failure"),
                 AnalyticsEvent.model_identifier.isnot(None),
             )
             .group_by(AnalyticsEvent.model_identifier)
@@ -221,7 +202,7 @@ class AnalyticsQueries:
             )
             .where(
                 AnalyticsEvent.created_at >= cutoff,
-                AnalyticsEvent.failure_category.isnot(None),
+                TERMINAL_AI, FAILED_AI, AnalyticsEvent.failure_category.isnot(None),
             )
             .group_by(AnalyticsEvent.failure_category)
             .order_by(func.count(AnalyticsEvent.id).desc())
@@ -246,21 +227,16 @@ class AnalyticsQueries:
         fallback_recovery_rate = (
             round((recovered_fallbacks / total_fallbacks * 100), 2)
             if total_fallbacks > 0
-            else 100.0
+            else None
         )
 
-        # Primary failure attempts count
-        prim_fail_q = select(func.count(AnalyticsEvent.id)).where(
-            AnalyticsEvent.created_at >= cutoff,
-            AnalyticsEvent.event_name == "ai_model_failure",
-        )
-        primary_failures = (await db.execute(prim_fail_q)).scalar_one() or 0
-        primary_successes = max(0, total_calls - primary_failures)
+        primary_successes = max(0, total_calls - failed_calls - recovered_fallbacks)
+        primary_failures = total_calls - primary_successes
 
         # 6. Latency percentiles (P50, P90, P95, P99)
         durations_q = (
             select(AnalyticsEvent.duration_ms)
-            .where(AnalyticsEvent.created_at >= cutoff, AnalyticsEvent.duration_ms.isnot(None))
+            .where(AnalyticsEvent.created_at >= cutoff, TERMINAL_AI, AnalyticsEvent.duration_ms.isnot(None))
             .order_by(AnalyticsEvent.duration_ms.asc())
         )
         durations = (await db.execute(durations_q)).scalars().all()
@@ -270,24 +246,24 @@ class AnalyticsQueries:
         p99 = 0
         if durations:
             n = len(durations)
-            p50 = durations[int(n * 0.50)]
-            p90 = durations[min(int(n * 0.90), n - 1)]
-            p95 = durations[min(int(n * 0.95), n - 1)]
-            p99 = durations[min(int(n * 0.99), n - 1)]
+            p50 = nearest_rank(durations, 0.50)
+            p90 = nearest_rank(durations, 0.90)
+            p95 = nearest_rank(durations, 0.95)
+            p99 = nearest_rank(durations, 0.99)
 
         # Availability SLI against target 99.5%
-        availability_sli = round((1.0 - (failed_calls / total_calls)) * 100.0, 2) if total_calls > 0 else 100.0
+        availability_sli = round((1.0 - (failed_calls / total_calls)) * 100.0, 2) if total_calls > 0 else None
         target_slo = 99.5
-        error_budget_total = max(1.0, total_calls * 0.005)
-        error_budget_consumed = min(100.0, round((failed_calls / error_budget_total) * 100.0, 1)) if total_calls > 0 else 0.0
-        slo_status = "healthy" if error_budget_consumed < 60 else ("warning" if error_budget_consumed < 100 else "breached")
+        error_budget_total = total_calls * 0.005
+        error_budget_consumed = round((failed_calls / error_budget_total) * 100.0, 1) if total_calls > 0 else 0.0
+        slo_status = "unmeasured" if not total_calls else "healthy" if error_budget_consumed < 60 else ("warning" if error_budget_consumed <= 100 else "breached")
 
         # 7. Recent incident feed with full OpenTelemetry cascade trails
         incidents_q = (
             select(AnalyticsEvent)
             .where(
                 AnalyticsEvent.created_at >= cutoff,
-                (AnalyticsEvent.success == False) | (AnalyticsEvent.event_name.in_(["ai_model_failure", "ai_fallback_triggered"])),
+                (TERMINAL_AI & FAILED_AI) | (AnalyticsEvent.event_name.in_(["ai_model_failure", "ai_fallback_triggered"])),
             )
             .order_by(AnalyticsEvent.created_at.desc())
             .limit(limit)
@@ -307,7 +283,7 @@ class AnalyticsQueries:
 
             incident_list.append({
                 "id": ev.id,
-                "timestamp": ev.created_at.isoformat(),
+                "timestamp": ensure_utc(ev.created_at).isoformat(),
                 "event_name": ev.event_name,
                 "feature_name": ev.feature_name or "ai_task",
                 "model_identifier": ev.model_identifier or "unknown",
@@ -371,7 +347,7 @@ class AnalyticsQueries:
             "total_patches_generated": total_patches,
             "applied_patches": applied_patches,
             "rolled_back_patches": rolled_back,
-            "application_success_rate": round((applied_patches / total_patches * 100), 2) if total_patches > 0 else 100.0,
+            "application_success_rate": round((applied_patches / total_patches * 100), 2) if total_patches > 0 else None,
         }
 
     @classmethod
@@ -380,10 +356,10 @@ class AnalyticsQueries:
         Calculates official cost breakdowns per feature, provider, and model,
         and derives unit costs per 1k requests and per task.
         """
-        cutoff = utc_now() - timedelta(days=days)
+        cutoff = period_start(days)
         events_q = select(AnalyticsEvent).where(
             AnalyticsEvent.created_at >= cutoff,
-            AnalyticsEvent.token_usage.isnot(None),
+            TERMINAL_AI, (AnalyticsEvent.token_usage.isnot(None) | AnalyticsEvent.cost_usd.isnot(None)),
         )
         events_res = await db.execute(events_q)
         events = events_res.scalars().all()
@@ -414,16 +390,16 @@ class AnalyticsQueries:
 
             tok = ev.token_usage or 0
             p_tok = ev.prompt_tokens if ev.prompt_tokens is not None else int(tok * 0.6)
-            c_tok = ev.completion_tokens if ev.completion_tokens is not None else int(tok * 0.4)
+            c_tok = ev.completion_tokens if ev.completion_tokens is not None else max(0, tok - p_tok)
             cost = ev.cost_usd if ev.cost_usd is not None else ModelPricingRegistry.calculate_cost(p, m, p_tok, c_tok)["total_cost_usd"]
 
             total_cost_usd += cost
             feature = ev.feature_name or "other"
-            feature_costs[feature] = round(feature_costs.get(feature, 0.0) + cost, 5)
-            provider_costs[p] = round(provider_costs.get(p, 0.0) + cost, 5)
-            model_costs[m] = round(model_costs.get(m, 0.0) + cost, 5)
-            day_key = ev.created_at.strftime("%Y-%m-%d")
-            daily_costs[day_key] = round(daily_costs.get(day_key, 0.0) + cost, 5)
+            feature_costs[feature] = feature_costs.get(feature, 0.0) + cost
+            provider_costs[p] = provider_costs.get(p, 0.0) + cost
+            model_costs[m] = model_costs.get(m, 0.0) + cost
+            day_key = day(ensure_utc(ev.created_at))
+            daily_costs[day_key] = daily_costs.get(day_key, 0.0) + cost
 
             if ev.success is False:
                 failed_requests += 1
@@ -433,7 +409,7 @@ class AnalyticsQueries:
         total_tokens = sum(ev.token_usage or 0 for ev in events)
         cost_per_1k = round((total_cost_usd / total_requests * 1000.0), 4) if total_requests > 0 else 0.0
         daily_timeline = [
-            {"date": day, "cost_usd": usd_val, "cost_inr": round(usd_val * 87.0, 2)}
+            {"date": day, "cost_usd": usd_val, "cost_inr": round(usd_val * 87.0, 6)}
             for day, usd_val in sorted(daily_costs.items())
         ]
 
@@ -443,14 +419,14 @@ class AnalyticsQueries:
             "successful_requests": successful_requests,
             "failed_requests": failed_requests,
             "total_tokens": total_tokens,
-            "total_cost_usd": round(total_cost_usd, 4),
-            "total_cost_inr": round(total_cost_usd * 87.0, 2),
+            "total_cost_usd": round(total_cost_usd, 8),
+            "total_cost_inr": round(total_cost_usd * 87.0, 6),
             "cost_per_1000_requests_usd": cost_per_1k,
             "cost_per_feature": feature_costs,
             "cost_per_provider": provider_costs,
             "cost_per_model": model_costs,
-            "by_model": [{"model": k, "cost_usd": v, "cost_inr": round(v * 87.0, 2)} for k, v in model_costs.items()],
-            "by_feature": [{"feature": k, "cost_usd": v, "cost_inr": round(v * 87.0, 2)} for k, v in feature_costs.items()],
+            "by_model": [{"model": k, "cost_usd": v, "cost_inr": round(v * 87.0, 6)} for k, v in model_costs.items()],
+            "by_feature": [{"feature": k, "cost_usd": v, "cost_inr": round(v * 87.0, 6)} for k, v in feature_costs.items()],
             "daily_timeline": daily_timeline,
             "calculation_basis": "OFFICIAL_CATALOG_RATES",
         }

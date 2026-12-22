@@ -5,7 +5,8 @@ Pydantic V2 schemas for Plan retrieval, Subscription state, Razorpay Orders, and
 
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.db.base import ensure_utc
 
 
 class PlanResponse(BaseModel):
@@ -42,8 +43,9 @@ class SubscriptionResponse(BaseModel):
 
 
 class CreateOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     plan_id: str = Field(min_length=2, max_length=32)
-    coupon_code: Optional[str] = None
+    coupon_code: Optional[str] = Field(default=None, max_length=32)
 
 
 class CreateOrderResponse(BaseModel):
@@ -55,13 +57,18 @@ class CreateOrderResponse(BaseModel):
     plan_name: str
     discount_amount: int = 0
     coupon_applied: Optional[str] = None
+    resumed: bool = False
 
 
-class VerifyPaymentRequest(BaseModel):
-    razorpay_order_id: str
-    razorpay_payment_id: str
-    razorpay_signature: str
-    plan_id: str
+class CheckOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9_]{1,94}$")
+
+
+class VerifyPaymentRequest(CheckOrderRequest):
+    razorpay_payment_id: str = Field(pattern=r"^pay_[A-Za-z0-9_]{1,96}$")
+    razorpay_signature: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_]+$")
+    plan_id: str = Field(min_length=2, max_length=32)
 
 
 class VerifyPaymentResponse(BaseModel):
@@ -78,10 +85,16 @@ class PaymentHistoryItem(BaseModel):
     provider_order_id: str
     provider_payment_id: Optional[str] = None
     amount: int
+    refunded_amount: int = 0
     currency: str
     payment_status: str
     created_at: datetime
     verified_at: Optional[datetime] = None
+
+    @field_validator("created_at", "verified_at")
+    @classmethod
+    def normalize_time(cls, value):
+        return ensure_utc(value)
 
 
 class WebhookProcessingResult(BaseModel):

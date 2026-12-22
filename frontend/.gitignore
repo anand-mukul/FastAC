@@ -23,6 +23,7 @@ next-env.d.ts
 # Testing
 /coverage
 /test-results/
+/fastac-auth-*/
 /playwright-report/
 /blob-report/
 /playwright/.cache/

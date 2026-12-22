@@ -195,7 +195,7 @@ app.add_middleware(
         "Content-Type",
         "Idempotency-Key",
         "Origin",
-        "X-Device-ID",
+        "X-Device-ID", "X-Install-Key", "X-Install-Time", "X-Install-Proof",
         "X-Extension-Version",
         "X-FastAC-API-Key",
         "X-FastAC-Client",
@@ -248,7 +248,7 @@ async def security_and_tracing_middleware(request: Request, call_next):
     request.state.request_id = request_id
     set_request_id(request_id)
     # Authentication mutations must never replay a cached token or cookie.
-    is_auth = request.url.path.startswith("/api/auth/")
+    is_auth = request.url.path.startswith(("/api/auth/", "/api/interaction/", "/api/subscription/", "/api/payments/", "/api/problem/", "/api/solution/", "/api/projects/", "/api/tasks/"))
     idempotency_key = None if is_auth else request.headers.get("idempotency-key")
     scoped_idem_key = _build_idempotency_cache_key(request, idempotency_key) if (idempotency_key and request.method == "POST") else None
 
@@ -274,6 +274,7 @@ async def security_and_tracing_middleware(request: Request, call_next):
         or path.startswith("/api/auth/refresh")
         or path.startswith("/api/auth/logout")
         or path.startswith("/api/auth/me")
+        or path == "/api/payments/webhook"
         or path.startswith("/api/admin")
     )
     if not _maint_bypass:
@@ -421,7 +422,7 @@ async def security_and_tracing_middleware(request: Request, call_next):
             method,
             path,
             duration_ms,
-            format_exception_detail(exc),
+            type(exc).__name__,
         )
         raise exc
     finally:
@@ -501,7 +502,8 @@ async def global_exception_handler(request: Request, exc: Exception):
     Catches any unhandled server errors, logs securely, and returns safe 500 response.
     """
     request_id = getattr(request.state, "request_id", "unknown")
-    logger.error("Global unhandled exception on %s %s: %s", request.method, request.url.path, format_exception_detail(exc), exc_info=True)
+    # Exception strings and SQL bind parameters may include credentials or billing data.
+    logger.error("Unhandled %s on %s %s (request %s)", type(exc).__name__, request.method, request.url.path, request_id)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         headers={"X-Request-ID": request_id},

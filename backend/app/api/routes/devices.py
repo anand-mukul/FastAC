@@ -4,7 +4,7 @@ Allows registration, listing, renaming, and revocation of browser installation i
 """
 
 from typing import List
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -26,8 +26,7 @@ async def register_device(
     Registers a new browser installation UUID for the user.
     Enforces plan-level device limit.
     """
-    device, _ = await DeviceService.register_device(db, user, payload)
-    return device
+    raise HTTPException(403, "Register installations through extension sign-in.")
 
 
 @router.get("", response_model=List[DeviceResponse])
@@ -60,4 +59,3 @@ async def revoke_device(
     """Revokes a registered installation."""
     await DeviceService.revoke_device(db, user.id, device_id)
     return {"success": True, "message": f"Device {device_id} revoked successfully."}
-

@@ -248,7 +248,7 @@ export default function AdminFeatureFlagsPage() {
                   className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono text-foreground focus:outline-hidden"
                 >
                   <option value="all">All Users (Public)</option>
-                  <option value="beta_users">Beta Testing Users</option>
+                  <option value="beta_users" disabled>Beta (no enrollment configured)</option>
                   <option value="subscribers_only">Paid Subscribers Only</option>
                   <option value="internal_staff">Internal Administrators</option>
                 </select>

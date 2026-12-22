@@ -3,6 +3,7 @@ FastAC — Models Module
 Exports all SQLAlchemy ORM models.
 """
 
+from app.models.access import AccessState, Installation
 from app.models.user import User
 from app.models.device import UserDevice
 from app.models.session import UserSession

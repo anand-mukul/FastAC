@@ -1,4 +1,5 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
 
 import * as React from "react";
 import { ColumnDef } from "@tanstack/react-table";
@@ -108,7 +109,7 @@ export default function AdminAuditLogsPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Timestamp" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? formatAdminDate(dt, "full") : "—"}</span>;
       },
     },
     {
@@ -168,7 +169,7 @@ export default function AdminAuditLogsPage() {
               <span>Audit Event: {selectedLog?.action}</span>
             </DialogTitle>
             <DialogDescription>
-              Logged on {selectedLog?.created_at ? new Date(selectedLog.created_at).toLocaleString() : ""}
+              Logged on {selectedLog?.created_at ? formatAdminDate(selectedLog.created_at, "full") : ""}
             </DialogDescription>
           </DialogHeader>
 

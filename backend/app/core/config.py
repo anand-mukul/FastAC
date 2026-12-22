@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     )
 
     # Extension OTA Release & Config Metadata
-    LATEST_EXTENSION_VERSION: str = Field(default="1.0.3", description="Latest released extension semver")
+    LATEST_EXTENSION_VERSION: str = Field(default="1.0.4", description="Latest released extension semver")
     MIN_SUPPORTED_EXTENSION_VERSION: str = Field(default="1.0.0", description="Minimum supported extension semver")
     EXTENSION_DOWNLOAD_URL: Optional[str] = Field(
         default=None,

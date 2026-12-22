@@ -1,20 +1,55 @@
-import { ClipboardCheck, FolderTree, KeyRound } from "lucide-react";
+import { useEffect, useState } from "react";
+import styles from "./demo.module.css";
 
-const features = [
-  {icon:ClipboardCheck, name:"Review before inserting", description:"Check the suggested solution, then copy it or insert it directly in Ace or Monaco."},
-  {icon:FolderTree, name:"Work across files", description:"In a VS Code Web lab, review edits by file and download a ZIP of the changed files."},
-  {icon:KeyRound, name:"Use your own API key", description:"With AutoPilot, connect OpenAI, Anthropic, Google Gemini, DeepSeek or OpenRouter in the extension."},
-];
+const views = [
+  { id: "multifile", name: "Multi-file edits", description: "Review each change in a React project, then run it in Cloud Labs." },
+  { id: "clipboard", name: "Smart Clipboard", description: "Preview a snippet before inserting it at the cursor or replacing a file." },
+  { id: "screenshots", name: "Screenshots", description: "Explore the side panel in CodeChef Practice and Cloud Labs." },
+] as const;
 
-export function ProductFeatures() {
+export type View = typeof views[number]["id"];
+
+export function ProductFeatures({ active, select }: { active: View; select: (view: View) => void }) {
+  const [vertical, setVertical] = useState(false);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 981px)");
+    const update = () => setVertical(desktop.matches);
+    update();
+    desktop.addEventListener("change", update);
+    return () => desktop.removeEventListener("change", update);
+  }, []);
+
   return (
-    <div className="grid gap-8 md:grid-cols-3 md:gap-12">
-      {features.map(({ icon: Icon, name, description }) => (
-        <div key={name} className="space-y-2">
-          <Icon className="mb-4 size-6 text-primary" aria-hidden="true" />
-          <h3 className="text-lg font-semibold tracking-tight">{name}</h3>
-          <p className="text-muted-foreground leading-relaxed">{description}</p>
-        </div>
+    <div role="tablist" aria-orientation={vertical ? "vertical" : "horizontal"} aria-label="Product demo views" className={styles.tabs}>
+      {views.map(({ id, name, description }, index) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          id={"view-" + id}
+          aria-controls="product-preview"
+          aria-selected={active === id}
+          aria-label={name}
+          aria-describedby={"about-" + id}
+          tabIndex={active === id ? 0 : -1}
+          onClick={() => select(id)}
+          onKeyDown={event => {
+            if (!vertical && (event.key === "ArrowUp" || event.key === "ArrowDown")) return;
+            const next = ({
+              ArrowLeft: index - 1, ArrowUp: index - 1,
+              ArrowRight: index + 1, ArrowDown: index + 1,
+              Home: 0, End: views.length - 1,
+            } as Record<string, number>)[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            const tab = views[(next + views.length) % views.length];
+            select(tab.id);
+            document.getElementById("view-" + tab.id)?.focus();
+          }}
+        >
+          <span>{name}</span>
+          <small id={"about-" + id}>{description}</small>
+        </button>
       ))}
     </div>
   );

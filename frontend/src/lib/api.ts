@@ -85,7 +85,7 @@ export interface CouponItem {
   description?: string;
   discount_percent: number;
   target_plan_id?: string | null;
-  max_redemptions: number;
+  max_redemptions: number | null;
   times_redeemed: number;
   max_uses?: number;
   current_uses?: number;
@@ -124,6 +124,7 @@ export interface SupportTicketItem {
 }
 
 export interface CustomerPaymentItem {
+  refunded_amount?: number;
   id: string;
   provider: string;
   provider_order_id: string;
@@ -184,7 +185,7 @@ export interface AdminUserDetails {
   subscription?: SubscriptionSummary | null;
   active_subscription?: SubscriptionSummary | null;
   subscriptions?: Array<Record<string, unknown>>;
-  payments: AdminPaymentItem[];
+  payments: AdminPaymentItem[] | null;
   devices: DeviceItem[];
   sessions?: Array<{
     id: string;
@@ -208,6 +209,8 @@ export interface AdminUserDetails {
 }
 
 export interface AdminPaymentItem {
+  refunded_amount?: number;
+  pending_refund?: string | null;
   id: string;
   user_id?: string;
   user_email?: string;
@@ -244,13 +247,11 @@ export interface AdminRevenueAnalytics {
   gross_collected_rupees: number;
   total_refunds_rupees: number;
   net_revenue_rupees: number;
-  gross_collected_usd: number;
-  net_revenue_usd: number;
+  captured_orders: number;
+  failed_orders: number;
   total_paying_customers: number;
   active_paid_subscriptions: number;
-  payment_success_rate: number;
-  estimated_mrr_rupees: number;
-  estimated_arr_rupees: number;
+  payment_success_rate: number | null;
   revenue_by_plan: Array<{ plan: string; revenue_rupees: number; count: number }>;
   daily_revenue_timeline: Array<{ date: string; amount_rupees: number; payment_count: number }>;
 }
@@ -300,7 +301,7 @@ export interface AdminProductAnalytics {
   total_ai_calls?: number;
   failed_calls?: number;
   error_rate_percent?: number;
-  fallback_recovery_rate_percent?: number;
+  fallback_recovery_rate_percent?: number | null;
 }
 
 export interface PublicReadyStatus {
@@ -314,6 +315,7 @@ export interface PublicReadyStatus {
 }
 
 export interface AdminAIDetailedCost {
+  measured_requests: number;
   total_tokens_consumed: number;
   estimated_total_cost_usd: number;
   estimated_total_cost_inr: number;
@@ -390,7 +392,7 @@ export interface AdminAIFailureAnalytics {
   failures_by_category: Record<string, number>;
   total_fallbacks: number;
   recovered_fallbacks: number;
-  fallback_recovery_rate_percent: number;
+  fallback_recovery_rate_percent: number | null;
   recent_incidents: AdminAIFailureItem[];
 }
 
@@ -410,7 +412,7 @@ export interface AdminPlatformSettings {
   announcement_banner: string | null;
   daily_ai_request_global_cap: number;
   allow_new_registrations: boolean;
-  updated_at: string;
+  updated_at: string | null;
 }
 
 export interface AdminExtensionOTAConfig {
@@ -516,7 +518,7 @@ export class ApiError extends Error {
   }
 }
 
-const authActions = new Set(["google","google/config","login","register","refresh","verify-email","resend-verification","forgot-password","reset-password","handoff/exchange"].map(name => "/api/auth/" + name));
+const authActions = new Set(["approve-device","google","google/config","login","register","refresh","verify-email","resend-verification","forgot-password","reset-password","handoff/exchange"].map(name => "/api/auth/" + name));
 let activeRefreshPromise: Promise<boolean> | null = null;
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
 let sessionGeneration = 0;
@@ -563,6 +565,17 @@ export async function fetchWithAuth<T = unknown>(endpoint: string, options: Requ
 }
 
 export const authApi = {
+  approveDevice(token: string) {
+    return fetchWithAuth("/api/auth/approve-device", { method: "POST", body: JSON.stringify({token}) });
+  },
+  googleStatus() {
+    return fetchWithAuth<{linked: boolean}>("/api/auth/google/status");
+  },
+  linkGoogle(password: string, id_token: string) {
+    return fetchWithAuth<{linked: boolean}>("/api/auth/google/link", {
+      method: "POST", body: JSON.stringify({password, id_token}),
+    });
+  },
   async register(email: string, password: string, displayName: string) {
     return fetchWithAuth<UserProfile>("/api/auth/register", {
       method: "POST", body: JSON.stringify({ email, password, display_name: displayName }),
@@ -672,6 +685,20 @@ export const authApi = {
   },
 };
 
+export type PersonalOffer = { code: string; percent: number; plan: string | null; original_price_paise?: number };
+export const interactionApi = {
+  press(ticket: string) {
+    return fetchWithAuth<{ ticket: string; ready: boolean; expires: number }>("/api/interaction/press", {
+      method: "POST", body: JSON.stringify({ ticket }),
+    });
+  },
+  offer(ticket?: string) {
+    return ticket
+      ? fetchWithAuth<{offer: PersonalOffer | null}>("/api/interaction/claim", {method: "POST", body: JSON.stringify({ticket})})
+      : fetchWithAuth<{offer: PersonalOffer | null}>("/api/interaction/offer");
+  },
+};
+
 export const subscriptionApi = {
   async getPlans() {
     return fetchWithAuth<PlanItem[]>('/api/subscription/plans');
@@ -727,6 +754,10 @@ export const devicesApi = {
 };
 
 export const paymentsApi = {
+  check(orderId: string) {
+    return fetchWithAuth<{status: "ACTIVE" | "PREVIOUS" | "REVIEW" | "PENDING" | "UNPAID" | "REFUNDED"}>(
+      "/api/payments/check", {method: "POST", body: JSON.stringify({razorpay_order_id: orderId})});
+  },
   async createOrder(planId: string, couponCode?: string) {
     return fetchWithAuth<{
       order_id: string;
@@ -735,6 +766,7 @@ export const paymentsApi = {
       key_id: string;
       plan_id: string;
       discount_amount: number;
+      resumed?: boolean;
     }>('/api/payments/create-order', {
       method: 'POST',
       body: JSON.stringify({ plan_id: planId, coupon_code: couponCode || null }),
@@ -781,8 +813,8 @@ export const adminApi = {
     return fetchWithAuth<Record<string, unknown>>('/api/admin/analytics/overview');
   },
 
-  async getUsers() {
-    return fetchWithAuth<AdminUserItem[]>('/api/admin/users');
+  async getUsers(search = "", offset = 0, limit = 50) {
+    return fetchWithAuth<AdminUserItem[]>(`/api/admin/users?search=${encodeURIComponent(search)}&offset=${offset}&limit=${limit}`);
   },
 
   async suspendUser(userId: string, reason = 'Administrative suspension') {
@@ -902,8 +934,8 @@ export const adminApi = {
     });
   },
 
-  async getSubscriptions() {
-    return fetchWithAuth<AdminSubscriptionItem[]>('/api/admin/subscriptions');
+  async getSubscriptions(search = "", offset = 0, limit = 50) {
+    return fetchWithAuth<AdminSubscriptionItem[]>(`/api/admin/subscriptions?search=${encodeURIComponent(search)}&offset=${offset}&limit=${limit}`);
   },
 
   async cancelSubscription(subscriptionId: string, immediately = false) {
@@ -912,8 +944,8 @@ export const adminApi = {
     });
   },
 
-  async getPayments() {
-    return fetchWithAuth<AdminPaymentItem[]>('/api/admin/payments');
+  async getPayments(search = "", offset = 0, limit = 50) {
+    return fetchWithAuth<AdminPaymentItem[]>(`/api/admin/payments?search=${encodeURIComponent(search)}&offset=${offset}&limit=${limit}`);
   },
 
   async processRefund(paymentId: string, reason: string, amountPaise?: number) {
@@ -923,8 +955,22 @@ export const adminApi = {
     });
   },
 
-  async getRefunds() {
-    return fetchWithAuth<AdminPaymentItem[]>('/api/admin/refunds');
+  async checkRefund(paymentId: string) {
+    return fetchWithAuth<{
+      payment_id: string;
+      payment_status: string;
+      refunded_amount: number;
+      pending_refund: string | null;
+      reconciled_status: string;
+      full_refund_applied: boolean;
+      restored_subscription_id: string | null;
+    }>(`/api/admin/payments/${paymentId}/refund/check`, {
+      method: 'POST',
+    });
+  },
+
+  async getRefunds(search = "", offset = 0, limit = 50) {
+    return fetchWithAuth<AdminPaymentItem[]>(`/api/admin/refunds?search=${encodeURIComponent(search)}&offset=${offset}&limit=${limit}`);
   },
 
   async getRevenueAnalytics(days = 30) {
@@ -994,6 +1040,9 @@ export const adminApi = {
       fetchWithAuth<AdminAIFailureAnalytics>('/api/admin/analytics/ai-failures?days=30&limit=10'),
     ]);
 
+    if ([aiRes, featuresRes, failuresRes].some(r => r.status === "rejected")) {
+      throw new Error("Product analytics unavailable");
+    }
     const ai = aiRes.status === 'fulfilled' ? aiRes.value : null;
     const features = featuresRes.status === 'fulfilled' ? featuresRes.value : [];
     const failures = failuresRes.status === 'fulfilled' ? failuresRes.value : null;

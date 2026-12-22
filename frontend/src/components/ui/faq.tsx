@@ -1,63 +1,40 @@
-"use client";
-
-import React from "react";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
-import { cn } from "@/lib/utils";
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { Minus, Plus } from "lucide-react";
+import { editorial } from "@/components/public/editorial";
+import styles from "./faq.module.css";
 
 export interface FaqItem {
   id: string;
   question: string;
   answer: string;
-  category?: string;
+  action?: ReactNode;
 }
 
-export interface FaqProps {
-  items: FaqItem[];
-  className?: string;
-  defaultOpenId?: string;
-}
-
-export function Faq({ items, className, defaultOpenId }: FaqProps) {
+export function Faq({ items, title = "Common" }: { items: FaqItem[]; title?: string }) {
   return (
-    <Accordion
-      multiple={false}
-      defaultValue={defaultOpenId ? [defaultOpenId] : []}
-      className={cn(
-        "rounded-none border-x-0 border-y border-border divide-y divide-border bg-transparent",
-        className
-      )}
-      data-slot="faq"
-    >
-      {items.map((item) => (
-        <AccordionItem
-          key={item.id}
-          value={item.id}
-          className="border-b-0 data-open:bg-transparent"
-        >
-          <AccordionTrigger className="py-5 px-0 hover:no-underline group cursor-pointer items-center">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4 text-left">
-              {item.category && (
-                <span className="text-xs text-muted-foreground shrink-0 w-24">
-                  {item.category}
-                </span>
-              )}
-              <span className="text-sm font-medium text-foreground group-hover:text-foreground transition-colors">
-                {item.question}
-              </span>
-            </div>
-          </AccordionTrigger>
-          <AccordionContent className="px-0">
-            <div className="pb-5 text-[13px] text-muted-foreground leading-relaxed max-w-3xl sm:pl-28">
-              {item.answer}
-            </div>
-          </AccordionContent>
-        </AccordionItem>
-      ))}
-    </Accordion>
+    <section id="faq" aria-labelledby="faq-heading" className={styles.section}>
+      <div className={styles.layout}>
+        <h2 id="faq-heading">{title} <em className={editorial.className}>questions</em></h2>
+        <div className={styles.list}>
+          {items.map(({ id, question, answer, action }) => (
+            <details key={id}>
+              <summary>
+                {question}
+                <Plus aria-hidden size={19} strokeWidth={1.6} />
+                <Minus aria-hidden size={19} strokeWidth={1.6} />
+              </summary>
+              <div className={styles.answer}>
+                <p>{answer}</p>
+                {action}
+              </div>
+            </details>
+          ))}
+        </div>
+        <p className={styles.support}>
+          Still need help? <Link href="/contact">Contact support</Link>
+        </p>
+      </div>
+    </section>
   );
 }

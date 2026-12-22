@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CheckCircle2, LoaderCircle, MailCheck } from "lucide-react";
+import { CircleHelp, CheckCircle2, LoaderCircle, MailCheck } from "lucide-react";
 import { SwitchArt } from "./landing/switch-art";
 import { GoogleSignIn } from "./google-sign-in";
 import { BrandMark } from "./brand-mark";
@@ -35,18 +35,15 @@ export function AuthScreen({ mode }: { mode: Mode }) {
           </span>
           FastAC
         </Link>
-        <Link href="/contact">Get help</Link>
+        <Link href="/contact" className={styles.help} aria-label="Get help" title="Get help">
+          <CircleHelp size={19} />
+        </Link>
       </header>
       <main>
         <Suspense fallback={<p role="status">Loading…</p>}>
           <Form mode={mode} />
         </Suspense>
       </main>
-      <footer>
-        <Link href="/privacy">Privacy</Link>
-        <Link href="/terms">Terms</Link>
-        <Link href="/contact">Contact</Link>
-      </footer>
     </div>
   );
 }
@@ -323,6 +320,13 @@ function Form({ mode }: { mode: Mode }) {
     </button>
   );
 
+  // No credential UI while restoring an existing session or navigating away.
+  if ((signingIn || signup) && (isLoading || (user && !connect))) {
+    return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+      <LoaderCircle className="size-4 animate-spin" />{isLoading ? "Checking your session…" : "Opening your account…"}
+    </p>;
+  }
+
   if (connect && user && !isLoading) {
     const linkSession = async () => {
       if (busy) return;
@@ -336,6 +340,7 @@ function Form({ mode }: { mode: Mode }) {
           return;
         }
         const result = await authApi.createHandoffCode();
+        let connectionError = "Could not connect. Check that your extension is up to date and retry.";
         const connected = await new Promise<boolean>((resolve) => {
           const timer = window.setTimeout(() => {
             window.removeEventListener("message", onAck);
@@ -350,6 +355,12 @@ function Form({ mode }: { mode: Mode }) {
               return;
             window.clearTimeout(timer);
             window.removeEventListener("message", onAck);
+            switch (event.data?.reason) {
+              case "APPROVE": connectionError = "Check your email to approve this browser, then click Connect extension again."; break;
+              case "DEVICES": connectionError = "Open Devices in your dashboard and remove the old installation, then try again."; break;
+              case "COOLDOWN": connectionError = "You can replace one installation every 24 hours. Contact support if you need help."; break;
+              case "PAUSED": connectionError = "AI access and device changes are paused for two hours. Check your security email."; break;
+            }
             resolve(event.data?.success === true);
           }
           window.addEventListener("message", onAck);
@@ -360,9 +371,7 @@ function Form({ mode }: { mode: Mode }) {
         });
         if (!connected) {
           setSentToExtension(false);
-          setError(
-            "Could not connect the extension. Reload the extension and this page, then try again.",
-          );
+          setError(connectionError);
           return;
         }
         setSentToExtension(true);

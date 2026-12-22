@@ -45,39 +45,33 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/80 px-4">
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border bg-card/90 px-4 backdrop-blur-lg lg:px-8">
       <div className="flex items-center gap-3">
         <Button
           variant="ghost"
           size="icon"
           onClick={onToggleSidebar}
-          className="size-8 md:hidden text-muted-foreground"
+          className="size-10 lg:hidden text-muted-foreground"
         >
           <Menu className="size-4" />
           <span className="sr-only">Toggle Sidebar</span>
         </Button>
 
         <nav className="flex items-center space-x-1.5 text-sm text-muted-foreground">
-          <Link href="/" className="hover:text-foreground transition-colors hidden sm:inline">
-            Home
-          </Link>
-          <span className="hidden sm:inline">/</span>
-          <Link href="/dashboard" className="hover:text-foreground transition-colors">
-            Portal
-          </Link>
-          <span>/</span>
+          <Link href="/dashboard" className="hidden sm:inline hover:text-foreground">Workspace</Link>
+          <span aria-hidden="true" className="hidden px-1 sm:inline">/</span>
           <span className="font-semibold text-foreground">{getBreadcrumb()}</span>
         </nav>
       </div>
 
       <div className="flex items-center gap-2.5">
         {/* Chrome Extension Modal Trigger */}
-        <ExtensionModal>
-          <button className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-sm font-medium text-foreground hover:bg-muted transition-colors cursor-pointer">
-            <ChromeIcon className="size-3.5 text-warning" />
-            <span>CodeChef Extension</span>
+        {pathname !== "/dashboard" && <ExtensionModal>
+          <button className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card min-h-10 px-3 py-1 text-sm font-medium text-foreground hover:bg-muted transition-colors cursor-pointer">
+            <ChromeIcon className="size-3.5 text-primary" />
+            <span className="sr-only sm:not-sr-only">Install extension</span>
           </button>
-        </ExtensionModal>
+        </ExtensionModal>}
 
         {/* Theme Toggle */}
         <Button
@@ -88,7 +82,7 @@ export function CustomerHeader({ onToggleSidebar }: CustomerHeaderProps) {
           title="Toggle color theme"
         >
           {mounted && theme === "dark" ? (
-            <Sun className="size-4 text-warning" />
+            <Sun className="size-4 text-primary" />
           ) : (
             <Moon className="size-4" />
           )}

@@ -1,17 +1,16 @@
 import Link from "next/link";
-import { Newsreader } from "next/font/google";
+import { editorial } from "@/components/public/editorial";
 import { HeroKey } from "@/components/landing/hero-key";
 import { SwitchArt } from "@/components/landing/switch-art";
 import styles from "@/components/landing/studio.module.css";
-import { ArrowRight, ArrowDownToLine, Play } from "lucide-react";
-import { ExtensionModal } from "@/components/extension-modal";
+import { BoardTraces } from "@/components/landing/board-traces";
 import { PricingTable } from "@/components/PricingTable";
-import { Faq } from "@/components/ui/faq";
+import { ExtensionModal } from "@/components/extension-modal";
+import { Faq, type FaqItem } from "@/components/ui/faq";
 import { SiteFooter } from "@/components/public/site-footer";
 import { SiteHeader } from "@/components/landing/site-header";
 import { WorkspaceMockup } from "@/components/landing/workspace-mockup";
-import { ProductFeatures } from "@/components/landing/bento-architecture";
-import { ProductDemo } from "@/components/landing/product-demo";
+import { ProductIntro } from "@/components/landing/product-intro";
 import { highlightCodeServer } from "@/lib/shiki-highlight";
 import {
   buildPageMetadata,
@@ -22,13 +21,6 @@ import {
   softwareAppJsonLd,
   websiteJsonLd,
 } from "@/lib/seo";
-
-const editorial = Newsreader({
-  subsets: ["latin"],
-  weight: "400",
-  style: "italic",
-  display: "swap",
-});
 
 export const metadata = buildPageMetadata({
   title: "FastAC — Coding tools for CodeChef and cloud labs",
@@ -82,36 +74,52 @@ ORDER BY o.order_id;`;
 const sqlStarter = `-- Include the customer name for each order.
 SELECT order_id, total FROM orders;`;
 
-const questions = [
+const questions: FaqItem[] = [
+  {
+    id: "free",
+    question: "What can I try for free?",
+    answer:
+      "Try the examples on this page without signing in. With a free account, you get daily AI requests in the Chrome extension and can copy solutions into your editor.",
+    action: <a href="#workspace">Explore the examples</a>,
+  },
+  {
+    id: "install",
+    question: "How do I install FastAC?",
+    answer:
+      "Use Chrome on a computer. Download and unzip the extension, then load the folder in Chrome’s Developer mode. Sign in from the side panel and approve the installation by email.",
+    action: <ExtensionModal><button type="button">Get the ZIP and setup instructions</button></ExtensionModal>,
+  },
   {
     id: "editors",
-    question: "Which editors does FastAC support?",
+    question: "Where can I use the extension?",
     answer:
-      "Use the Chrome extension with Ace and Monaco on CodeChef Practice or VS Code Web in Cloud Labs. Supported languages include C++, Java, Python, SQL, C#, JavaScript and TypeScript.",
+      "FastAC works with Ace and Monaco in CodeChef Practice and VS Code Web in Cloud Labs. Supported languages include C++, Java, Python, SQL, C#, JavaScript and TypeScript.",
   },
   {
     id: "insertion",
-    question: "Can I review changes before applying them?",
+    question: "Can I review code before applying it?",
     answer:
-      "Yes. Review the suggested code in the side panel, then copy it or apply it to the editor. For multi-file projects, you can export just the edited files.",
+      "Yes. Read the suggestion in the side panel and copy it when you’re ready. Core and AutoPilot also let you insert code directly into supported editors.",
+  },
+  {
+    id: "privacy",
+    question: "What happens to code I send for AI help?",
+    answer:
+      "FastAC sends the relevant code and problem description to the AI provider to generate a response. Remove passwords, API keys and other sensitive data before sending a request.",
+    action: <Link href="/privacy">Read the privacy policy</Link>,
   },
   {
     id: "byok",
-    question: "Can I use my own API key?",
+    question: "Do I need my own AI API key?",
     answer:
-      "The AutoPilot pass lets you connect a supported provider in the extension. Requests with your key use that provider’s billing and limits.",
+      "No. All plans include AI requests. With AutoPilot, you can also connect your own key and use your provider’s billing and limits.",
   },
   {
     id: "billing",
-    question: "Do paid passes renew automatically?",
+    question: "When does my pass start, and will it renew?",
     answer:
-      "No. Each pass is a one-time purchase in Indian rupees. When it expires, you return to the free plan.",
-  },
-  {
-    id: "delivery",
-    question: "How do I activate my pass?",
-    answer:
-      "Once Razorpay verifies your payment, sign in to the extension with the same FastAC account you used at checkout.",
+      "Your pass starts when Razorpay verifies payment. Use the same FastAC account in the extension. There’s no automatic renewal. When the pass expires, you return to Free.",
+    action: <Link href="/pricing#faq">More about payments and refunds</Link>,
   },
 ];
 
@@ -140,65 +148,28 @@ export default async function LandingPage() {
   ];
 
   return (
-    <div className={"public-page " + styles.page}>
+    <div id="top" className={"public-page " + styles.page}>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }}
       />
-      <SiteHeader inverse />
+      <SiteHeader landing />
       <main>
-        <section className={styles.stage}>
-          <div className={styles.hero}>
-            <div className={styles.copy}>
-              <h1>
-                Solve it in
-                <br />
-                <em className={editorial.className}>your editor.</em>
-              </h1>
-              <p>
-                FastAC brings code explanations, fixes and multi-file edits to
-                CodeChef and Cloud Labs, right in the Chrome side panel.
-              </p>
-              <div className={styles.actions}>
-                <ExtensionModal>
-                  <button type="button">
-                    <ArrowDownToLine size={19} />
-                    Install for Chrome
-                  </button>
-                </ExtensionModal>
-                <a href="#demo">
-                  <Play size={15} fill="currentColor" />
-                  Watch demo
-                </a>
-              </div>
-              <small>Five free solves a day. No card required.</small>
-            </div>
-            <HeroKey>
-              <SwitchArt />
-            </HeroKey>
-          </div>
-        </section>
-        <section id="architecture" className={styles.features}>
-          <h2 className="sr-only">Extension features</h2>
-          <ProductFeatures />
-        </section>
-        <section id="demo" className={styles.demo} data-enter>
-          <ProductDemo />
-        </section>
-        <div className={styles.workArea}>
-          <div className={styles.work} data-enter>
+        <ProductIntro>
+          <HeroKey>
+            <SwitchArt showGrid={false} />
+            <BoardTraces />
+          </HeroKey>
+        </ProductIntro>
+        <section id="workspace" className={styles.workArea} aria-labelledby="sample-title">
+          <div className={styles.work}>
             <div>
-              <h2>
-                From problem <br />
-                to <em className={editorial.className}>solution.</em>
+              <h2 id="sample-title">
+                Try it on <em className={editorial.className}>sample code.</em>
               </h2>
               <p>
-                Pick a language. Compare the starter code with a solution, or
-                explore how the Java example splits the work between two files.
+                Preview a fix in C++ or SQL, or explore two Java files. No account needed. Your AI limit stays the same.
               </p>
-              <Link href="/register">
-                Create a free account <ArrowRight size={17} />
-              </Link>
             </div>
             <WorkspaceMockup
               snippets={{
@@ -211,56 +182,11 @@ export default async function LandingPage() {
               }}
             />
           </div>
-        </div>
-        <section
-          data-enter
-          id="passes"
-          className="mx-auto max-w-6xl space-y-8 border-t px-4 py-16 sm:px-6"
-        >
-          <div className="space-y-3">
-            <h2 className="text-3xl font-semibold tracking-tight">
-              Plans and pricing
-            </h2>
-            <p className="text-muted-foreground">
-              Paid passes start after payment verification and expire without
-              renewing.
-            </p>
-          </div>
-          <PricingTable />
-          <p className="text-sm text-muted-foreground">
-            Read our{" "}
-            <Link
-              href="/shipping"
-              className="text-primary underline underline-offset-4"
-            >
-              delivery policy
-            </Link>{" "}
-            and{" "}
-            <Link
-              href="/refund"
-              className="text-primary underline underline-offset-4"
-            >
-              refund policy
-            </Link>
-            .
-          </p>
         </section>
-        <section data-enter id="faq" className="border-t bg-card">
-          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_2fr]">
-            <div>
-              <h2 className="text-3xl font-semibold tracking-tight">
-                Common questions
-              </h2>
-              <Link
-                href="/contact"
-                className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"
-              >
-                Contact support <ArrowRight size={15} />
-              </Link>
-            </div>
-            <Faq items={questions} />
-          </div>
+        <section id="passes" className="mx-auto">
+          <PricingTable landing />
         </section>
+        <Faq items={questions} />
       </main>
       <SiteFooter />
     </div>

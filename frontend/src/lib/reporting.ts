@@ -11,13 +11,13 @@ export function csvCell(value: unknown) {
 }
 
 export function paymentTotals(
-  payments: { payment_status: string; amount: number }[],
+  payments: { payment_status: string; amount: number; refunded_amount?: number }[],
 ) {
   let captured = 0;
   let pending = 0;
   for (const payment of payments) {
     const status = payment.payment_status.toUpperCase();
-    if (status === "CAPTURED" || status === "PAID") captured += payment.amount;
+    if (status === "CAPTURED" || status === "PAID") captured += payment.amount - (payment.refunded_amount || 0);
     if (status === "AUTHORIZED") pending += payment.amount;
   }
   return { captured, pending };

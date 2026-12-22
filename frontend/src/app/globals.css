@@ -168,10 +168,15 @@
 .example-code[data-wrap="true"] .shiki,
 .example-code[data-wrap="true"] .shiki code {
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.example-code[data-wrap="true"] .shiki code {
+  display: block;
+  padding-left: 2.25rem;
 }
 .example-code .line::before {
   counter-increment: line;
+  margin-left: -2.25rem;
   content: counter(line);
   display: inline-block;
   width: 1.25rem;
@@ -185,4 +190,29 @@
   html:has(.public-page) {scroll-behavior:smooth}
 }
 .public-page main>section>h1 {font-size:clamp(2.5rem,5vw,4.5rem);letter-spacing:-.06em;line-height:1.07;font-weight:550}
-.public-page footer>div {max-width:none;width:min(90vw,1280px);padding-inline:0}
+
+.policy-copy section[id] { scroll-margin-top: 6rem }
+.policy-copy section h2 {
+  align-items: baseline;
+  gap: .85rem;
+  padding-bottom: 1rem;
+  font-size: clamp(1.3rem, 2.1vw, 1.75rem);
+  line-height: 1.25;
+  letter-spacing: -.035em;
+}
+.policy-copy section h2 span { color: var(--primary); letter-spacing: 0 }
+.policy-copy section:target h2 { border-color: var(--primary) }
+.policy-copy li::marker { color: var(--primary) }
+a.text-link, .policy-copy a, .quota-panel a, .report-heading a {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: .28em;
+  text-decoration-skip-ink: auto;
+}
+:is(a.text-link,.policy-copy a,.quota-panel a,.report-heading a):is(:hover,:focus-visible) {
+  text-decoration-color: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  a.text-link, .policy-copy a, .quota-panel a, .report-heading a {transition: text-decoration-color .2s, color .2s}
+}

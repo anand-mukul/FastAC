@@ -8,6 +8,7 @@ from functools import partial
 from secrets import compare_digest
 from time import time
 from typing import Optional
+from pydantic import BaseModel, Field
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
@@ -66,6 +67,11 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 def _set_web_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
     is_prod = (settings.ENVIRONMENT or "").lower().strip() == "production"
+    # A short-lived routing hint only. Keep both credentials scoped to the API.
+    response.set_cookie(
+        key="fastac_signed_in", value="1", httponly=True, secure=is_prod,
+        samesite="lax", path="/", max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
     response.set_cookie(
         key="fastac_access_token",
         value=access_token,
@@ -88,6 +94,7 @@ def _set_web_auth_cookies(response: Response, access_token: str, refresh_token: 
 
 def _clear_web_auth_cookies(response: Response) -> None:
     is_prod = (settings.ENVIRONMENT or "").lower().strip() == "production"
+    response.delete_cookie(key="fastac_signed_in", path="/", secure=is_prod, samesite="lax")
     response.delete_cookie(key="fastac_access_token", path="/api", secure=is_prod, samesite="lax")
     response.delete_cookie(key="fastac_refresh_token", path="/api/auth", secure=is_prod, samesite="lax")
 
@@ -247,7 +254,7 @@ async def login_user(
         browser_version=payload.browser_version,
         extension_version=payload.extension_version or "1.0.0",
     )
-    await DeviceService.register_device(db, user, dev_request, commit=False)
+    await DeviceService.register_device(db, user, dev_request, commit=False, public_key=request.headers.get("x-install-key"))
 
     ip_hash = hash_token(client_ip)[:16]
     user_agent = request.headers.get("user-agent", "")
@@ -327,24 +334,12 @@ def _verify_google_token(token: str, client_id: str):
     return claims
 
 
-@router.post("/google", response_model=TokenResponse)
-async def login_with_google(
-    payload: GoogleLoginRequest,
-    request: Request,
-    response: Response,
-    db: AsyncSession = Depends(get_db),
-    x_forwarded_for: Optional[str] = Header(default=None),
-):
-    """
-    Authenticates or provisions a user using Google OAuth ID token,
-    registers device (Layer 1), starts session (Layer 2), and returns JWT access + refresh tokens.
-    """
-    token_str = payload.id_token.strip()
+async def google_identity(request, token_str, web):
+    token_str = token_str.strip()
     google_client_id = _google_client_id()
     if not google_client_id:
         raise HTTPException(status_code=503, detail="Google sign-in is unavailable.")
     await enforce_scoped_rate_limit("auth_google_ip", resolve_rate_limit_client_id(request), limit=10, window_seconds=60)
-    web = payload.device_id == "web_portal"
     challenge = request.cookies.get("gsi_challenge")
     if web and not challenge:
         raise AuthError(401, "GOOGLE_CHALLENGE_EXPIRED", "Google sign-in expired. Please try again.")
@@ -381,6 +376,77 @@ async def login_with_google(
     google_sub = idinfo.get("sub")
     if not isinstance(google_sub, str) or not google_sub or len(google_sub) > 100:
         raise HTTPException(status_code=401, detail="Invalid Google identity.")
+    return idinfo, email, google_sub
+
+
+class LinkGoogle(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+    id_token: str = Field(min_length=1, max_length=16384)
+
+
+@router.get("/google/status")
+async def google_status(user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    return {"linked": bool(await db.scalar(select(User.google_id).where(User.id == user.id)))}
+
+
+@router.post("/google/link")
+async def link_google(payload: LinkGoogle, request: Request, response: Response,
+                      context=Depends(get_current_user_and_session), db: AsyncSession = Depends(get_db)):
+    user, session = context
+    if session.device_id != "web_portal":
+        raise HTTPException(403, "Link Google in your web dashboard.")
+    await enforce_scoped_rate_limit("link_google", user.id, limit=5, window_seconds=900)
+    _, email, subject = await google_identity(request, payload.id_token, True)
+    account = await db.scalar(select(User).where(User.id == user.id).with_for_update()
+                              .execution_options(populate_existing=True))
+    if account.email != email or not account.password_hash or not await run_in_threadpool(
+            verify_password, payload.password, account.password_hash):
+        raise HTTPException(403, "Check your password and use the same verified email address.")
+    if account.google_id and account.google_id != subject:
+        raise HTTPException(409, "Another Google identity is already linked.")
+    account.google_id = subject
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "This identity is already linked.") from None
+    response.delete_cookie("gsi_challenge", path="/api/auth/google")
+    from app.services.notification_service import NotificationService
+    await NotificationService.send_security_alert(email, "Google linked", "Google sign-in was added to FastAC.")
+    return {"linked": True}
+
+
+class Approval(BaseModel):
+    token: str = Field(min_length=40, max_length=64)
+
+
+@router.post("/approve-device")
+async def approve_device(payload: Approval, db: AsyncSession = Depends(get_db)):
+    from app.models.access import Installation
+    from app.services.access import digest
+    result = await db.execute(update(Installation).where(
+        Installation.approval_hash == digest(payload.token.encode()), Installation.expires > utc_now()
+    ).values(approved=True, approval_hash=None, expires=None))
+    if result.rowcount != 1:
+        raise HTTPException(400, "Approval expired or already used. Try signing in again.")
+    await db.commit()
+    return {"success": True}
+
+
+@router.post("/google", response_model=TokenResponse)
+async def login_with_google(
+    payload: GoogleLoginRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    x_forwarded_for: Optional[str] = Header(default=None),
+):
+    """
+    Authenticates or provisions a user using Google OAuth ID token,
+    registers device (Layer 1), starts session (Layer 2), and returns JWT access + refresh tokens.
+    """
+    web = payload.device_id == "web_portal"
+    idinfo, email, google_sub = await google_identity(request, payload.id_token, web)
     display_name = idinfo.get("name") or idinfo.get("given_name") or email.split("@")[0]
     # Only Google-managed Gmail and Workspace addresses establish
     # current mailbox ownership. Third-party addresses use our email loop.
@@ -392,7 +458,7 @@ async def login_with_google(
     if matches:
         user = matches[0]
         if len(matches) != 1 or user.google_id != google_sub or user.email != email:
-            raise AuthError(403, "ACCOUNT_LINK_REQUIRED", "Use your existing sign-in method for this account.")
+            raise AuthError(403, "ACCOUNT_LINK_REQUIRED", "Use your existing sign-in method. To add Google, open Dashboard → Security.")
     else:
         from app.services.platform_settings import get_platform_settings
         if not (await get_platform_settings(db)).get("allow_new_registrations", True):
@@ -422,7 +488,7 @@ async def login_with_google(
         browser_version=payload.browser_version,
         extension_version=payload.extension_version or "1.0.0",
     )
-    await DeviceService.register_device(db, user, dev_request, commit=False)
+    await DeviceService.register_device(db, user, dev_request, commit=False, public_key=request.headers.get("x-install-key"))
 
     client_ip = resolve_rate_limit_client_id(request)
     ip_hash = hash_token(client_ip)[:16]
@@ -465,10 +531,6 @@ async def refresh_access_token(
     Rotates refresh token and issues new access token.
     Detects refresh token reuse and immediately invalidates compromised sessions.
     """
-    client_ip = resolve_rate_limit_client_id(request)
-    await enforce_scoped_rate_limit("auth_refresh_ip", client_ip, limit=20, window_seconds=60)
-    ip_hash = hash_token(client_ip)[:16]
-
     raw_refresh = (payload.refresh_token or request.cookies.get("fastac_refresh_token") or "").strip()
     if not raw_refresh:
         raise HTTPException(
@@ -477,6 +539,10 @@ async def refresh_access_token(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # Anonymous page loads carry no credentials and cannot rotate a session.
+    client_ip = resolve_rate_limit_client_id(request)
+    await enforce_scoped_rate_limit("auth_refresh_ip", client_ip, limit=20, window_seconds=60)
+    ip_hash = hash_token(client_ip)[:16]
     eff_device = payload.device_id or request.headers.get("x-device-id")
     new_access_token, new_refresh_token, user = await SessionService.rotate_refresh_token(
         db=db,
@@ -485,7 +551,7 @@ async def refresh_access_token(
         ip_hash=ip_hash,
     )
 
-    if eff_device == "web_portal" or request.cookies.get("fastac_refresh_token"):
+    if eff_device == "web_portal" or (not eff_device and not payload.refresh_token):
         _set_web_auth_cookies(response, new_access_token, new_refresh_token)
 
     return TokenResponse(
@@ -689,6 +755,7 @@ async def change_password(
 
 @router.post("/handoff/create", response_model=HandoffCreateResponse)
 async def create_auth_handoff(
+    response: Response,
     user_and_session=Depends(get_current_user_and_session),
 ):
     """
@@ -696,6 +763,8 @@ async def create_auth_handoff(
     The target receives a separate session scoped to the browser or extension.
     """
     user, session = user_and_session
+    await enforce_scoped_rate_limit("auth_handoff_create", user.id, limit=20)
+    response.headers["Cache-Control"] = "private, no-store"
     code, expires_in = await HandoffService.create_handoff_code(user.id, session.id, ttl_seconds=60)
     return HandoffCreateResponse(handoff_code=code, expires_in=expires_in)
 
@@ -734,7 +803,7 @@ async def exchange_auth_handoff(
     await DeviceService.register_device(
         db, user, DeviceRegisterRequest(
             device_id=payload.device_id, device_name="Web portal" if web else "Chrome Extension"
-        ), commit=False,
+        ), commit=False, public_key=request.headers.get("x-install-key"),
     )
     session, access_token, raw_refresh_token = await SessionService.create_session(
         db=db, user=user, device_id=payload.device_id,

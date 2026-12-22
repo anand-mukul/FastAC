@@ -2,7 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { Scale, CheckCircle2, AlertCircle } from "lucide-react";
 import type { Metadata } from "next";
-import { PublicPolicyShell, SUPPORT_EMAIL } from "@/components/public/policy-layout";
+import { PolicyContact, PublicPolicyShell } from "@/components/public/policy-layout";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = buildPageMetadata({
@@ -79,9 +79,11 @@ export default function TermsPage() {
           FastAC grants you a limited, non-exclusive, non-transferable, revocable digital license for individual software engineering and learning workflows strictly within active plan limits:
         </p>
         <ul className="list-disc pl-5 space-y-1.5 text-foreground">
-          <li><strong>Free Tier (₹0):</strong> 5 AI problem-solving requests/day, 1 registered Chromium device.</li>
-          <li><strong>Core Pass (₹21):</strong> 25 AI problem-solving requests/day, 1 registered browser device, 24-hour digital validity window.</li>
-          <li><strong>AutoPilot Pass (₹61):</strong> 100 AI requests/day plus unlimited personal BYOK dispatches, up to 3 registered devices, 7-day (168-hour) digital validity window.</li>
+          <li><strong>Free Tier (₹0):</strong> 5 managed AI requests per IST day, 1 registered Chromium device.</li>
+          <li><strong>Core Pass (₹21):</strong> 25 managed AI requests per 24-hour pass, 1 registered browser device, 24-hour digital validity window.</li>
+          <li><strong>AutoPilot Pass (₹61):</strong> 100 managed AI requests per IST day plus unlimited personal BYOK dispatches, up to 3 registered devices, 7-day (168-hour) digital validity window.</li>
+          <li>Daily limits reset at midnight IST. Each successful managed AI step counts as a request. Core renewals add another 24-hour window with 25 requests when the current window ends.</li>
+          <li>One AI request can run at a time. New extension installations require email approval. You can replace one installation per 24 hours. Repeated attempts to exceed these limits may pause AI access and device registration for two hours. Contact support if you need help.</li>
         </ul>
       </section>
 
@@ -138,16 +140,9 @@ export default function TermsPage() {
           Updates &amp; Contact Information
         </h2>
         <p>
-          We may update these Terms from time to time; updated versions take effect immediately upon publication on this page. For legal notices, billing questions, or compliance requests, contact our digital support team:
+          We may update these Terms from time to time; updated versions take effect immediately upon publication on this page. For legal notices, billing questions, or compliance requests, contact our support team.
         </p>
-        <div className="p-4 rounded-xl bg-card border border-border font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-foreground underline underline-offset-4 decoration-border hover:text-foreground">
-            {SUPPORT_EMAIL}
-          </a>
-          <Link href="/contact" className="text-muted-foreground hover:text-foreground transition">
-            Contact Us →
-          </Link>
-        </div>
+        <PolicyContact />
       </section>
     </PublicPolicyShell>
   );

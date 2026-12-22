@@ -124,10 +124,8 @@ class PromoService:
         plan_query = select(Plan).where(or_(Plan.id == norm_plan_id, Plan.id == plan_id))
         plan_res = await db.execute(plan_query)
         plan = plan_res.scalars().first()
-        if not plan:
-            plan_query = select(Plan).where(Plan.id == PlanTier.PLAN_AUTOPILOT_PASS.value)
-            plan_res = await db.execute(plan_query)
-            plan = plan_res.scalars().first()
+        if not plan or not plan.active or plan.price <= 0:
+            raise HTTPException(400, "Select an active paid plan.")
 
         # Query PromoCode from database
         promo_model = await cls.get_promo_model(db, clean)
@@ -193,6 +191,12 @@ class PromoService:
         else:
             end_time = now + timedelta(days=duration_days)
 
+        from app.services.access import lock_state, reconcile, CORE
+        state = await lock_state(db, user.id)
+        if plan.id == CORE and sub.plan_id != CORE:
+            state.core_start, state.core_used = now, 0
+        await reconcile(db, user.id, plan)
+        db.add(sub)
         sub.plan_id = plan.id
         sub.status = SubscriptionStatus.ACTIVE.value
         sub.billing_provider = "promo_code"
@@ -284,6 +288,12 @@ class PromoService:
         else:
             end_time = now + timedelta(days=duration_days)
 
+        from app.services.access import lock_state, reconcile, CORE
+        state = await lock_state(db, target_user.id)
+        if plan.id == CORE and sub.plan_id != CORE:
+            state.core_start, state.core_used = now, 0
+        await reconcile(db, target_user.id, plan)
+        db.add(sub)
         sub.plan_id = plan.id
         sub.status = SubscriptionStatus.ACTIVE.value
         sub.billing_provider = "admin_promotional_grant"
@@ -351,6 +361,10 @@ class PromoService:
     ) -> PromoCode:
         """Creates a new promo code with audit logging."""
         clean_code = data.code.strip().upper()
+        if len(clean_code) < 2 or clean_code.startswith("FX-"):
+            raise HTTPException(422, "Choose another coupon code.")
+        if not data.is_free and data.discount_percent == 0:
+            raise HTTPException(422, "Set a positive discount.")
 
         # Check uniqueness
         existing = await cls.get_promo_model(db, clean_code)
@@ -376,8 +390,8 @@ class PromoService:
             code=clean_code,
             description=data.description.strip(),
             discount_percent=discount_percent,
-            is_free=data.is_free,
-            free_duration_days=data.free_duration_days if data.is_free else 1,
+            is_free=discount_percent == 100,
+            free_duration_days=data.free_duration_days if discount_percent == 100 else 1,
             target_plan_id=data.target_plan_id,
             max_redemptions=data.max_redemptions,
             times_redeemed=0,
@@ -424,6 +438,10 @@ class PromoService:
             promo.is_free = data.is_free
             if promo.is_free:
                 promo.discount_percent = 100
+        if data.discount_percent is not None or data.is_free is not None:
+            if data.is_free is False and promo.discount_percent == 100:
+                raise HTTPException(422, "Choose a discount below 100 percent for paid checkout.")
+            promo.is_free = promo.discount_percent == 100
         if data.free_duration_days is not None:
             promo.free_duration_days = data.free_duration_days
         if data.target_plan_id is not None:

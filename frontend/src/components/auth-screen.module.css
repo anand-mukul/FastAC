@@ -1,13 +1,12 @@
 .shell {
   min-height: 100svh;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto 1fr;
   background: var(--background);
   color: var(--foreground);
   font-size: 14px;
 }
-.shell header,
-.shell footer {
+.shell header {
   display: flex;
   align-items: center;
   gap: 24px;
@@ -16,10 +15,15 @@
 .shell header {
   justify-content: space-between;
 }
-.shell footer {
-  justify-content: center;
-  font-size: 13px;
+.help {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
 }
+.help:hover { background: var(--muted) }
 .brand {
   display: flex;
   align-items: center;
@@ -35,7 +39,6 @@
   color: var(--primary);
   font-weight: 550;
 }
-.shell footer a:not(.brand, .primary),
 .shell header a:not(.brand) {
   color: var(--muted-foreground);
   font-weight: 500;
@@ -286,10 +289,6 @@
     grid-column: 2;
     grid-row: 2;
     padding: 20px 48px;
-  }
-  .shell footer {
-    grid-column: 2;
-    grid-row: 3;
   }
   .panel {
     width: min(100%, 400px);

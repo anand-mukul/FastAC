@@ -16,7 +16,7 @@ export function AdminStatCard({
   title,
   value,
   change,
-  changeLabel = "vs last month",
+  changeLabel,
   icon,
   subtitle,
   className,
@@ -28,7 +28,7 @@ export function AdminStatCard({
   return (
     <div
       className={cn(
-        "min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs hover:border-border/80 transition-colors flex flex-col justify-between",
+        "admin-stat min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs hover:border-border/80 transition-colors flex flex-col justify-between",
         className
       )}
     >
@@ -38,12 +38,12 @@ export function AdminStatCard({
       </div>
 
       <div className="mt-3 flex items-baseline gap-2">
-        <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums break-all">
+        <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
           {value}
         </span>
       </div>
 
-      {(typeof change === "number" || subtitle) && (
+      {(typeof change === "number" || subtitle || changeLabel) && (
         <div className="mt-2.5 flex items-center gap-1.5 text-sm text-muted-foreground">
           {typeof change === "number" && (
             <span

@@ -15,6 +15,7 @@ import {
   clearSessionRequests,
   type UserProfile,
 } from "./api";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 interface AuthContextType {
@@ -46,15 +47,19 @@ function notifyExtension(type: string, code?: string) {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isLoading, setLoading] = useState(true);
   const [verificationRequired, setRequired] = useState(false);
   const generation = useRef(0);
   const expectingSync = useRef(false);
+  const pendingConnection = useRef<number | null>(null);
   const started = useRef(false);
+  const sessionChannel = useRef<BroadcastChannel | null>(null);
 
   const apply = useCallback((profile: UserProfile | null, pending = false) => {
     generation.current++;
+    pendingConnection.current = null;
     clearSessionRequests();
     expectingSync.current = false;
     setUser(profile?.email_verified === true ? profile : null);
@@ -65,11 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearSession = useCallback(() => {
     apply(null);
     notifyExtension("FASTAC_WEB_LOGOUT_SYNC");
-    if ("BroadcastChannel" in window) {
-      const channel = new BroadcastChannel("fastac-session");
-      channel.postMessage("logout");
-      channel.close();
-    }
+    sessionChannel.current?.postMessage("logout");
   }, [apply]);
 
   const refreshUser = useCallback(
@@ -110,11 +111,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     function sync(event: MessageEvent) {
       if (
-        !expectingSync.current ||
         event.origin !== location.origin ||
         event.source !== window
       )
         return;
+      if (
+        event.data?.type === "FASTAC_WEB_AUTH_SYNC_RESULT" &&
+        pendingConnection.current === generation.current
+      ) {
+        pendingConnection.current = null;
+        if (event.data.success !== true) {
+          toast.info(
+            event.data.reason === "APPROVE"
+              ? "Check your email to approve this browser, then connect the extension."
+              : "Signed in here. The extension still needs to connect.",
+            {
+              duration: 9000,
+              action: {
+                label: "Connect",
+                onClick: () => router.push("/login?connect=extension"),
+              },
+            },
+          );
+        }
+        return;
+      }
+      if (!expectingSync.current) return;
       if (event.data?.type === "FASTAC_EXTENSION_READY") {
         notifyExtension("FASTAC_REQUEST_AUTH_SYNC");
         return;
@@ -135,10 +157,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       "BroadcastChannel" in window
         ? new BroadcastChannel("fastac-session")
         : null;
+    sessionChannel.current = channel;
     if (channel)
       channel.onmessage = (e) => {
         if (e.data === "logout") apply(null);
+        if (e.data === "login") void refreshUser();
+
       };
+    function resume(event: PageTransitionEvent) {
+      if (event.persisted) {
+        setLoading(true);
+        void refreshUser();
+      }
+    }
+    window.addEventListener("pageshow", resume);
     if (!started.current) {
       started.current = true;
       const url = new URL(location.href);
@@ -167,11 +199,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void refreshUser(code || undefined);
     }
     return () => {
+      window.removeEventListener("pageshow", resume);
+      sessionChannel.current = null;
       channel?.close();
       window.removeEventListener("fastac-session-ended", ended);
       window.removeEventListener("message", sync);
     };
-  }, [apply, refreshUser]);
+  }, [apply, refreshUser, router]);
 
   async function login(email: string, password: string) {
     expectingSync.current = false;
@@ -187,6 +221,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     apply(result.user);
     if (!result.user?.email_verified)
       throw new Error("Verify your email before signing in.");
+    // Send from the listening channel so only other tabs revalidate.
+    sessionChannel.current?.postMessage("login");
     if (new URLSearchParams(location.search).get("connect") === "extension")
       return;
     if (document.documentElement.dataset.fastacExtension === "ready") {
@@ -194,8 +230,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void authApi
         .createHandoffCode()
         .then(({ handoff_code }) => {
-          if (generation.current === version)
+          if (generation.current === version) {
+            pendingConnection.current = version;
             notifyExtension("FASTAC_WEB_AUTH_SYNC", handoff_code);
+          }
         })
         .catch(() =>
           toast.info("Signed in here. Sign in separately in the extension."),

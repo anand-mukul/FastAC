@@ -21,7 +21,8 @@ import { toast } from "sonner";
 export default function CustomerDevicesPage() {
   const [devices, setDevices] = React.useState<DeviceItem[]>([]);
   const [sessions, setSessions] = React.useState<CustomerSessionItem[]>([]);
-  const [refreshing, setRefreshing] = React.useState(false);
+  const [refreshing, setRefreshing] = React.useState(true);
+  const [missing, setMissing] = React.useState({devices:false, sessions:false});
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
 
   const fetchData = React.useCallback(async () => {
@@ -32,10 +33,11 @@ export default function CustomerDevicesPage() {
         sessionsApi.list(),
       ]);
 
-      if (devRes.status === "fulfilled") setDevices(devRes.value);
+      setMissing({devices:devRes.status === "rejected",sessions:sessRes.status === "rejected"});
+      if (devRes.status === "fulfilled") setDevices(devRes.value.filter(d => d.device_id !== "web_portal"));
       if (sessRes.status === "fulfilled") setSessions(sessRes.value);
-    } catch (err) {
-      console.error("Failed to load device data:", err);
+    } catch {
+      setMissing({devices:true,sessions:true});
     } finally {
       setRefreshing(false);
     }
@@ -84,9 +86,9 @@ export default function CustomerDevicesPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Connected Devices & Extension</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Devices</h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Manage your registered Chrome extension clients, active web tokens, and browser sessions.
+            See where you’re signed in and remove devices you no longer use.
           </p>
         </div>
         <Button
@@ -105,27 +107,27 @@ export default function CustomerDevicesPage() {
       <div className="rounded-xl border border-primary/30 bg-primary/5 p-5 space-y-3">
         <div className="flex items-center gap-2.5">
           <Terminal className="size-4 text-primary" />
-          <h3 className="text-base font-semibold text-foreground">How Extension Device Binding Works</h3>
+          <h3 className="text-base font-semibold text-foreground">Connecting a new browser</h3>
         </div>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          When you install the FastAC Chrome extension, clicking &quot;Connect to Portal&quot; binds a hardware-safe device identifier to your account. This ensures your daily quota is synced seamlessly between your web portal and your browser side panel.
+          Approve each new browser profile by email, then sign in again. Disconnect an old installation before replacing it. One replacement is allowed every 24 hours. Repeated switching attempts can pause AI access for two hours.
         </p>
       </div>
 
-      {/* Registered Devices List */}
+      {/* Registered devices List */}
       <div className="rounded-xl border border-border bg-card p-6 space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-border">
+        <div className="flex flex-wrap gap-3 items-center justify-between pb-3 border-b border-border">
           <div className="flex items-center gap-2">
             <Laptop className="size-4 text-primary" />
-            <h3 className="text-base font-semibold text-foreground">Registered Devices</h3>
+            <h3 className="text-base font-semibold text-foreground">Registered devices</h3>
           </div>
           <span className="font-mono text-sm text-muted-foreground">
-            {devices.filter((d) => d.device_status === "active").length} Active Device(s)
+            {!missing.devices && !refreshing && devices.filter(d => !d.revoked_at && d.device_status.toUpperCase() === "ACTIVE").length + " active"}
           </span>
         </div>
 
         <div className="divide-y divide-border/60">
-          {devices.length > 0 ? (
+          {missing.devices ? <p className="py-4 text-sm" role="alert">Devices unavailable. Refresh to try again.</p> : refreshing ? <p role="status">Checking devices…</p> : devices.length > 0 ? (
             devices.map((device) => (
               <div key={device.id} className="flex flex-col sm:flex-row sm:items-center justify-between py-3.5 gap-2">
                 <div className="space-y-0.5">
@@ -135,7 +137,7 @@ export default function CustomerDevicesPage() {
                     </span>
                     <span
                       className={`inline-flex rounded px-1.5 py-0.2 text-xs font-mono  ${
-                        device.device_status === "active"
+                        device.device_status.toUpperCase() === "ACTIVE"
                           ? "bg-emerald-500/10 text-success"
                           : "bg-muted text-muted-foreground"
                       }`}
@@ -152,9 +154,9 @@ export default function CustomerDevicesPage() {
 
                 <div className="flex items-center gap-3">
                   <span className="text-sm text-muted-foreground font-mono">
-                    Last seen: {device.last_seen_at ? new Date(device.last_seen_at).toLocaleDateString() : "Recently"}
+                    Last seen: {device.last_seen_at ? new Date(device.last_seen_at).toLocaleDateString("en-IN", {timeZone: "Asia/Kolkata"}) + " IST" : "Unknown"}
                   </span>
-                  {device.device_status === "active" && (
+                  {device.device_status.toUpperCase() === "ACTIVE" && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -178,12 +180,12 @@ export default function CustomerDevicesPage() {
 
       {/* Active Browser Sessions */}
       <div className="rounded-xl border border-border bg-card p-6 space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-border">
+        <div className="flex flex-wrap gap-3 items-center justify-between pb-3 border-b border-border">
           <div className="flex items-center gap-2">
             <Shield className="size-4 text-success" />
-            <h3 className="text-base font-semibold text-foreground">Active Web Sessions</h3>
+            <h3 className="text-base font-semibold text-foreground">Active sessions</h3>
           </div>
-          {sessions.length > 1 && (
+          {!missing.sessions && !refreshing && sessions.length > 1 && (
             <Button
               variant="outline"
               size="sm"
@@ -191,13 +193,13 @@ export default function CustomerDevicesPage() {
               className="h-7 text-xs text-destructive hover:bg-rose-500/10 border-rose-500/30"
             >
               <LogOut className="size-3 mr-1" />
-              <span>Revoke Other Sessions</span>
+              <span>Sign out others</span>
             </Button>
           )}
         </div>
 
         <div className="divide-y divide-border/60">
-          {sessions.length > 0 ? (
+          {missing.sessions ? <p className="py-4 text-sm" role="alert">Sessions unavailable. Refresh to try again.</p> : refreshing ? <p role="status">Checking sessions…</p> : sessions.length > 0 ? (
             sessions.map((sess) => (
               <div key={sess.id} className="flex flex-col sm:flex-row sm:items-center justify-between py-3 gap-2">
                 <div className="space-y-0.5">
@@ -218,7 +220,7 @@ export default function CustomerDevicesPage() {
 
                 <div className="flex items-center gap-3">
                   <span className="text-sm text-muted-foreground font-mono">
-                    Last active: {new Date(sess.last_seen_at).toLocaleTimeString()}
+                    Last active: {new Date(sess.last_seen_at).toLocaleTimeString("en-IN", {timeZone: "Asia/Kolkata"}) + " IST"}
                   </span>
                   {!sess.is_current && (
                     <Button
@@ -235,7 +237,7 @@ export default function CustomerDevicesPage() {
             ))
           ) : (
             <div className="py-6 text-center text-sm text-muted-foreground">
-              Current browser session active.
+              No sessions listed.
             </div>
           )}
         </div>

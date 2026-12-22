@@ -76,7 +76,7 @@ export default function UserSubscriptionPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Plan and limits</h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Review your daily allowance and available passes.
+            Compare passes and check your current allowance.
           </p>
         </div>
         <Button
@@ -127,18 +127,18 @@ export default function UserSubscriptionPage() {
           </div>
 
           {/* Quota Progress & Quota Breakdown */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="space-y-2 md:col-span-2">
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+            <div className="space-y-2 xl:col-span-2">
               <div className="flex justify-between text-xs">
                 <span className="font-medium text-foreground flex items-center gap-1.5">
                   <Zap className="size-3.5 text-primary" />
-                  Daily solves
+                  AI requests
                 </span>
                 <span className="font-mono text-muted-foreground">
                   {quota ? quota.used + " of " + quota.limit + " used" : "Unavailable"}
                 </span>
               </div>
-              <div hidden={!quota?.limit} role="progressbar" aria-label="Daily solves used" aria-valuenow={pct} className="h-2 w-full rounded bg-muted overflow-hidden">
+              <div hidden={!quota?.limit} role="progressbar" aria-label="AI requests used" aria-valuenow={pct} className="h-2 w-full rounded bg-muted overflow-hidden">
                 <div
                   className={`h-full transition-all duration-300 ${
                     pct > 90 ? "bg-rose-500" : pct > 75 ? "bg-amber-500" : "bg-primary"
@@ -147,13 +147,13 @@ export default function UserSubscriptionPage() {
                 />
               </div>
               <span className="text-sm text-muted-foreground block">
-                Usage resets automatically every 24 hours at 00:00 UTC.
+                {subscription.plan_id === "PLAN_CORE_PASS" ? subscription.ai_usage_limit + " requests per 24-hour pass." : "Resets at midnight IST."}
               </span>
             </div>
 
             <div className="rounded-lg bg-muted/40 p-4 border border-border text-xs space-y-2">
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Device Limit</span>
+                <span className="text-muted-foreground">Device limit</span>
                 <span className="font-mono font-bold text-foreground">
                   {subscription.device_limit}
                 </span>
@@ -167,8 +167,8 @@ export default function UserSubscriptionPage() {
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Access until</span>
                 <span className="font-mono text-foreground">
-                  {subscription?.current_period_end
-                    ? new Date(subscription.current_period_end).toLocaleDateString()
+                  {isPaid && subscription?.current_period_end
+                    ? new Date(subscription.current_period_end).toLocaleString("en-IN", {timeZone: "Asia/Kolkata"}) + " IST"
                     : "Continuous"}
                 </span>
               </div>

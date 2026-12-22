@@ -1,3 +1,4 @@
+import { installationFetch } from "../services/installation";
 /**
  * Project Intelligence Service
  * Provides typed methods for multi-file project import, architecture analysis,
@@ -150,7 +151,7 @@ export class ProjectService {
 
     const headers = await this.getAuthHeaders();
 
-    const response = await fetch(url, {
+    const response = await installationFetch(url, {
       method: 'POST',
       headers,
       body: formData,
@@ -172,7 +173,7 @@ export class ProjectService {
   public static async listProjects(): Promise<ProjectDTO[]> {
     const url = `${this.getBaseUrl()}/api/projects`;
     const headers = await this.getAuthHeaders();
-    const response = await fetch(url, { headers });
+    const response = await installationFetch(url, { headers });
     if (!response.ok) throw new Error('Failed to fetch projects');
     return response.json();
   }
@@ -183,7 +184,7 @@ export class ProjectService {
   public static async getProject(id: string): Promise<ProjectDTO> {
     const url = `${this.getBaseUrl()}/api/projects/${id}`;
     const headers = await this.getAuthHeaders();
-    const response = await fetch(url, { headers });
+    const response = await installationFetch(url, { headers });
     if (!response.ok) throw new Error('Project not found');
     return response.json();
   }
@@ -194,7 +195,7 @@ export class ProjectService {
   public static async deleteProject(id: string): Promise<void> {
     const url = `${this.getBaseUrl()}/api/projects/${id}`;
     const headers = await this.getAuthHeaders();
-    await fetch(url, { method: 'DELETE', headers });
+    await installationFetch(url, { method: 'DELETE', headers });
   }
 
   /**
@@ -203,7 +204,7 @@ export class ProjectService {
   public static async getFileTree(projectId: string): Promise<ProjectFileDTO[]> {
     const url = `${this.getBaseUrl()}/api/projects/${projectId}/tree`;
     const headers = await this.getAuthHeaders();
-    const response = await fetch(url, { headers });
+    const response = await installationFetch(url, { headers });
     if (!response.ok) throw new Error('Failed to load file tree');
     return response.json();
   }
@@ -214,7 +215,7 @@ export class ProjectService {
   public static async getGraph(projectId: string): Promise<ProjectGraphDTO> {
     const url = `${this.getBaseUrl()}/api/projects/${projectId}/graph`;
     const headers = await this.getAuthHeaders();
-    const response = await fetch(url, { headers });
+    const response = await installationFetch(url, { headers });
     if (!response.ok) throw new Error('Failed to load project graph');
     return response.json();
   }
@@ -225,7 +226,7 @@ export class ProjectService {
   public static async getArchitecture(projectId: string): Promise<ProjectArchitectureDTO> {
     const url = `${this.getBaseUrl()}/api/projects/${projectId}/architecture`;
     const headers = await this.getAuthHeaders();
-    const response = await fetch(url, { headers });
+    const response = await installationFetch(url, { headers });
     if (!response.ok) throw new Error('Failed to load architecture');
     return response.json();
   }
@@ -236,7 +237,7 @@ export class ProjectService {
   public static async planTask(projectId: string, taskDescription: string): Promise<PlanResponseDTO> {
     const url = `${this.getBaseUrl()}/api/projects/${projectId}/plan`;
     const headers = { ...(await this.getAuthHeaders()), 'Content-Type': 'application/json' };
-    const response = await fetch(url, {
+    const response = await installationFetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({ task_description: taskDescription }),
@@ -258,7 +259,7 @@ export class ProjectService {
   ): Promise<PatchResponseDTO> {
     const url = `${this.getBaseUrl()}/api/projects/${projectId}/patches`;
     const headers = { ...(await this.getAuthHeaders()), 'Content-Type': 'application/json' };
-    const response = await fetch(url, {
+    const response = await installationFetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({ task_description: taskDescription, target_files: targetFiles }),
@@ -276,7 +277,7 @@ export class ProjectService {
   public static async applyPatch(projectId: string, patchId: string): Promise<{ status: string; applied_files_count: number }> {
     const url = `${this.getBaseUrl()}/api/projects/${projectId}/patches/${patchId}/apply`;
     const headers = { ...(await this.getAuthHeaders()), 'Content-Type': 'application/json' };
-    const response = await fetch(url, {
+    const response = await installationFetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({}),
@@ -294,7 +295,7 @@ export class ProjectService {
   public static async rollbackPatch(projectId: string, patchId: string): Promise<{ status: string; reverted_files_count: number }> {
     const url = `${this.getBaseUrl()}/api/projects/${projectId}/patches/${patchId}/rollback`;
     const headers = { ...(await this.getAuthHeaders()), 'Content-Type': 'application/json' };
-    const response = await fetch(url, {
+    const response = await installationFetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({}),
@@ -312,7 +313,7 @@ export class ProjectService {
   public static async diagnoseError(projectId: string, errorOutput: string): Promise<DiagnoseResponseDTO> {
     const url = `${this.getBaseUrl()}/api/projects/${projectId}/diagnose`;
     const headers = { ...(await this.getAuthHeaders()), 'Content-Type': 'application/json' };
-    const response = await fetch(url, {
+    const response = await installationFetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({ error_output: errorOutput }),
@@ -331,7 +332,7 @@ export class ProjectService {
     try {
       const url = `${this.getBaseUrl()}/api/projects/ephemeral/clear-context`;
       const headers = await this.getAuthHeaders();
-      const response = await fetch(url, {
+      const response = await installationFetch(url, {
         method: 'POST',
         headers,
       });

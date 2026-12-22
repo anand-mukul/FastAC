@@ -307,7 +307,7 @@ import {
         if (type === 'FASTAC_WEB_AUTH_SYNC' && typeof handoff_code === 'string') {
           const result = await chrome.runtime.sendMessage({ type: 'EXCHANGE_PORTAL_HANDOFF', handoff_code });
           window.postMessage(
-            { type: 'FASTAC_WEB_AUTH_SYNC_RESULT', success: Boolean(result?.success) },
+            { type: 'FASTAC_WEB_AUTH_SYNC_RESULT', success: Boolean(result?.success), reason: result?.reason },
             portal
           );
         } else if (type === 'FASTAC_WEB_LOGOUT_SYNC') {

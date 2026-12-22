@@ -1,8 +1,10 @@
 "use client";
+import "./admin.css";
 import { canAccess } from "@/lib/permissions";
 
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { useSidebarPreference } from "@/components/sidebar";
 import { AdminSidebar } from "@/components/admin/admin-sidebar";
 import { AdminHeader } from "@/components/admin/admin-header";
 import { AdminCommandMenu } from "@/components/admin/admin-command-menu";
@@ -18,27 +20,9 @@ export default function AdminLayout({
   const router = useRouter();
   const { user, token, isLoading, verificationRequired } = useAuth();
   const path = usePathname();
-  const isCollapsed = React.useSyncExternalStore(
-    (cb) => {
-      window.addEventListener("fastac-sidebar-pref", cb);
-      window.addEventListener("storage", cb);
-      return () => {
-        window.removeEventListener("fastac-sidebar-pref", cb);
-        window.removeEventListener("storage", cb);
-      };
-    },
-    () => typeof window !== "undefined" && localStorage.getItem("fastac_admin_sidebar_collapsed") === "true",
-    () => false
-  );
+  const { collapsed: isCollapsed, toggle: handleToggleCollapse } = useSidebarPreference("admin");
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
-
-  const handleToggleCollapse = () => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("fastac_admin_sidebar_collapsed", String(!isCollapsed));
-      window.dispatchEvent(new Event("fastac-sidebar-pref"));
-    }
-  };
 
   React.useEffect(() => {
     if (!isLoading && !token) {
@@ -91,7 +75,7 @@ export default function AdminLayout({
   }
 
   return (
-    <div className="workspace flex min-h-screen w-full bg-background text-foreground antialiased selection:bg-primary/20 selection:text-primary">
+    <div className="workspace admin-shell flex min-h-screen w-full bg-background text-foreground antialiased selection:bg-primary/20 selection:text-primary">
       <a className="sr-only focus:not-sr-only focus:fixed focus:z-50 focus:bg-card focus:p-3" href="#main">Skip to content</a>
       {/* Persistent Left Sidebar */}
       <AdminSidebar
@@ -108,7 +92,7 @@ export default function AdminLayout({
           onOpenCommand={() => setCommandOpen(true)}
         />
 
-        <main key={user?.id} id="main" className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main key={user?.id} id="main" className="flex-1 min-w-0 p-4 sm:p-6 xl:p-8 max-w-[1536px] w-full mx-auto">
           {children}
         </main>
       </div>

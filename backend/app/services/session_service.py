@@ -50,7 +50,7 @@ class SessionService:
         sub_query = (
             select(Plan.concurrent_session_limit)
             .join(Subscription, Subscription.plan_id == Plan.id)
-            .where(and_(Subscription.user_id == user_id, Subscription.status == SubscriptionStatus.ACTIVE.value))
+            .where(and_(Subscription.user_id == user_id, Subscription.status == SubscriptionStatus.ACTIVE.value, Subscription.current_period_end > utc_now()))
             .order_by(Subscription.created_at.desc())
             .limit(1)
         )
@@ -202,9 +202,22 @@ class SessionService:
             raise HTTPException(status_code=403, detail="Session device mismatch.")
         await db.refresh(session)
 
-        # Reuse detection: revoke all active sessions on compromised refresh token.
         sess_expires = ensure_utc(session.expires_at) or now
-        if (session.session_status or "").upper() != SessionStatus.ACTIVE.value or sess_expires <= now:
+        if sess_expires <= now or session.session_status == SessionStatus.EXPIRED.value:
+            # Ordinary expiry is local to this session. Other devices may still be valid.
+            if session.session_status == SessionStatus.ACTIVE.value:
+                expired_id = session.id
+                session.session_status = SessionStatus.EXPIRED.value
+                await db.commit()
+                from app.services.auth_cache import AuthCache
+                await AuthCache.invalidate_session(expired_id)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if (session.session_status or "").upper() != SessionStatus.ACTIVE.value:
             revoke_all_q = select(UserSession).where(
                 and_(UserSession.user_id == user.id, UserSession.session_status == SessionStatus.ACTIVE.value)
             )
@@ -237,7 +250,7 @@ class SessionService:
         )
         dev_res = await db.execute(dev_query)
         dev = dev_res.scalars().first()
-        if dev and (dev.device_status or "").upper() == DeviceStatus.REVOKED.value:
+        if not dev or (dev.device_status or "").upper() == DeviceStatus.REVOKED.value:
             session.session_status = SessionStatus.REVOKED.value
             session.revoked_at = now
             await db.commit()

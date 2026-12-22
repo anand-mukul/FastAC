@@ -34,12 +34,12 @@ export function NavigationDrawer({
     >
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/45" />
-        <Dialog.Popup className="fixed inset-y-0 left-0 z-50 w-72 max-w-[92vw] bg-card text-foreground shadow-xl outline-none">
+        <Dialog.Popup className="fixed inset-y-0 left-0 z-50 w-80 max-w-[92vw] overflow-y-auto overscroll-contain bg-card text-foreground shadow-xl outline-none">
           <Dialog.Title className="sr-only">Navigation</Dialog.Title>
           {children}
           <Dialog.Close
             aria-label="Close menu"
-            className="absolute right-3 top-3 grid size-8 place-items-center rounded-lg hover:bg-muted"
+            className="absolute right-3 top-3 grid size-11 place-items-center rounded-lg hover:bg-muted"
           >
             <X size={18} />
           </Dialog.Close>

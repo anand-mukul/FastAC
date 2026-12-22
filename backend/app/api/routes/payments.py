@@ -13,9 +13,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.security import enforce_scoped_rate_limit
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.payment import (
+    CheckOrderRequest,
     CreateOrderRequest,
     CreateOrderResponse,
     PaymentHistoryItem,
@@ -41,6 +43,7 @@ async def create_payment_order(
     Client-supplied pricing is strictly disallowed.
     Supports promotional discount coupons.
     """
+    await enforce_scoped_rate_limit("checkout", user.id, limit=10)
     return await PaymentService.create_order(
         db, user, payload.plan_id, coupon_code=payload.coupon_code
     )
@@ -55,6 +58,7 @@ async def verify_payment_signature(
     """
     Verifies payment signature using server-side Razorpay secret and activates subscription.
     """
+    await enforce_scoped_rate_limit("checkout_verify", user.id, limit=20)
     updated_sub = await PaymentService.verify_payment(
         db=db,
         user=user,
@@ -70,6 +74,17 @@ async def verify_payment_signature(
     )
 
 
+@router.post("/check")
+async def check_order(
+    payload: CheckOrderRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Recover a missed checkout callback using the provider's order records."""
+    await enforce_scoped_rate_limit("checkout_check", user.id, limit=6)
+    return await PaymentService.check_order(db, user, payload.razorpay_order_id)
+
+
 @router.post("/webhook", response_model=WebhookProcessingResult)
 async def handle_razorpay_webhook(
     request: Request,
@@ -80,9 +95,13 @@ async def handle_razorpay_webhook(
     """
     Ingests and processes Razorpay webhooks idempotently with raw HMAC signature verification.
     """
-    raw_body = await request.body()
+    raw_body = bytearray()
+    async for part in request.stream():
+        if len(raw_body) + len(part) > 256 * 1024:
+            raise HTTPException(413, "Webhook body too large.")
+        raw_body.extend(part)
     return await PaymentService.process_webhook(
-        db, raw_body, x_razorpay_signature, event_id_header=x_razorpay_event_id
+        db, bytes(raw_body), x_razorpay_signature, event_id_header=x_razorpay_event_id
     )
 
 

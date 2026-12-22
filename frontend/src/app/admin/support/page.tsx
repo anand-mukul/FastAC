@@ -1,4 +1,5 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
 import { useAuth } from "@/lib/auth-context";
 
 import * as React from "react";
@@ -188,7 +189,7 @@ export default function AdminSupportPage() {
       header: ({ column }) => <DataTableColumnHeader column={column} title="Submitted" />,
       cell: ({ row }) => {
         const dt = row.getValue("created_at") as string;
-        return <span className="font-mono text-sm text-muted-foreground">{dt ? new Date(dt).toLocaleDateString() : "—"}</span>;
+        return <span className="font-mono text-sm text-muted-foreground">{dt ? formatAdminDate(dt, "date") : "—"}</span>;
       },
     },
     {
@@ -249,7 +250,7 @@ export default function AdminSupportPage() {
             </DialogTitle>
             <DialogDescription>
               Customer ID: <span className="font-mono text-foreground">{activeTicket?.user_id}</span> • Created:{" "}
-              {activeTicket?.created_at ? new Date(activeTicket.created_at).toLocaleString() : ""}
+              {activeTicket?.created_at ? formatAdminDate(activeTicket.created_at, "full") : ""}
             </DialogDescription>
           </DialogHeader>
 
@@ -278,7 +279,7 @@ export default function AdminSupportPage() {
                           </Badge>
                         )}
                       </span>
-                      <span>{new Date(m.created_at).toLocaleString()}</span>
+                      <span>{formatAdminDate(m.created_at, "full")}</span>
                     </div>
                     <p className="text-foreground whitespace-pre-wrap">{m.message_text}</p>
                   </div>

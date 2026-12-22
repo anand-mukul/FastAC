@@ -1,4 +1,5 @@
 "use client";
+import { formatAdminDate } from "@/lib/admin-time";
 
 import * as React from "react";
 import {
@@ -78,6 +79,7 @@ export default function AdminSettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!settings || saving || refreshing) return;
     try {
       setSaving(true);
       const updated = await adminApi.updateSettings({
@@ -97,6 +99,7 @@ export default function AdminSettingsPage() {
 
   const handleSaveOta = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!otaConfig || otaSaving || refreshing) return;
     setOtaJsonError(null);
     let parsedRemaps: Record<string, string>;
     let parsedSelectors: Record<string, Record<string, string[]>>;
@@ -171,7 +174,7 @@ export default function AdminSettingsPage() {
             variant="outline"
             size="sm"
             onClick={fetchSettings}
-            disabled={refreshing}
+            disabled={refreshing || saving || otaSaving}
             className="h-8 gap-1.5 text-xs"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -180,6 +183,11 @@ export default function AdminSettingsPage() {
         }
       />
 
+      {!settings || !otaConfig ? (
+        <p className="rounded-xl border bg-card p-6 text-sm" role="status">
+          {refreshing ? "Loading settings..." : "Settings unavailable. Use Refresh to try again."}
+        </p>
+      ) : <>
       <form onSubmit={handleSave} className="space-y-6">
         {/* Maintenance Mode & Safety */}
         <div className="rounded-xl border border-border bg-card p-6 space-y-4">
@@ -230,7 +238,7 @@ export default function AdminSettingsPage() {
               Banner Message (Markdown / Plain Text)
             </label>
             <Input
-              placeholder="e.g. Scheduled database maintenance will occur this Sunday at 02:00 UTC."
+              placeholder="e.g. Scheduled database maintenance will occur this Sunday at 07:30 IST."
               value={announcementBanner}
               onChange={(e) => setAnnouncementBanner(e.target.value)}
               className="text-xs"
@@ -255,14 +263,15 @@ export default function AdminSettingsPage() {
               </label>
               <Input
                 type="number"
-                min="1000"
-                step="5000"
+                required
+                min="1"
+                step="1"
                 value={dailyCap}
                 onChange={(e) => setDailyCap(Number(e.target.value))}
                 className="font-mono text-xs"
               />
               <span className="text-sm text-muted-foreground">
-                Emergency breaker: stops all AI generation if total requests exceed this threshold in a 24h window.
+                Counts managed requests through Redis when configured. Resets at midnight IST. Personal API keys are excluded.
               </span>
             </div>
 
@@ -289,9 +298,9 @@ export default function AdminSettingsPage() {
         {/* Save Bar */}
         <div className="flex items-center justify-between pt-2">
           <span className="text-sm text-muted-foreground font-mono">
-            Last updated: {settings?.updated_at ? new Date(settings.updated_at).toLocaleString() : "Never"}
+            Last updated: {settings?.updated_at ? formatAdminDate(settings.updated_at, "full") : "Never"}
           </span>
-          <Button type="submit" size="sm" disabled={saving} className="gap-1.5 text-xs">
+          <Button type="submit" size="sm" disabled={saving || refreshing} className="gap-1.5 text-xs">
             <Save className="size-3.5" />
             <span>{saving ? "Saving Changes..." : "Save Settings"}</span>
           </Button>
@@ -415,7 +424,7 @@ export default function AdminSettingsPage() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <span className="text-sm text-muted-foreground font-mono">
-            OTA updated: {otaConfig?.updated_at ? new Date(otaConfig.updated_at).toLocaleString() : "Defaults"}
+            OTA updated: {otaConfig?.updated_at ? formatAdminDate(otaConfig.updated_at, "full") : "Defaults"}
           </span>
           <div className="flex items-center gap-2">
             <Button
@@ -429,13 +438,14 @@ export default function AdminSettingsPage() {
               <RotateCcw className="size-3.5" />
               <span>Reset Selectors to Defaults</span>
             </Button>
-            <Button type="submit" size="sm" disabled={otaSaving} className="gap-1.5 text-xs">
+            <Button type="submit" size="sm" disabled={otaSaving || refreshing} className="gap-1.5 text-xs">
               <Save className="size-3.5" />
               <span>{otaSaving ? "Publishing OTA..." : "Save OTA Config"}</span>
             </Button>
           </div>
         </div>
       </form>
+      </>}
     </div>
   );
 }

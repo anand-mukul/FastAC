@@ -11,11 +11,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.provider_manager import ProviderManager
-from app.db.base import utc_now
+from app.db.base import utc_now, ensure_utc
+from app.services.analytics.admin_reporting import current_pass, effective_status
 from app.db.session import get_db
 from app.models.admin import AdminAuditLog
 from app.models.device import UserDevice
-from app.models.feature_flag import FeatureFlag, FeatureFlagChange
+from app.models.feature_flag import FeatureFlag, FeatureFlagChange, CONFIG_KEYS
 from app.models.feedback import UserFeedback
 from app.models.session import UserSession
 from app.models.subscription import Plan, Subscription, Payment, UsageRecord
@@ -51,6 +52,7 @@ from app.schemas.admin import (
     AdminAIFailureAnalyticsResponse,
     AdminBackgroundJobDTO,
     AdminSettingsDTO,
+    AdminSettingsUpdate,
     AdminFeatureFlagDTO,
     AdminFeatureFlagUpdateRequest,
     AdminPlanUpdateRequest,
@@ -70,6 +72,7 @@ from app.services.analytics.analytics_queries import AnalyticsQueries
 from app.services.rbac_service import (
     AdminPermission,
     AuditService,
+    has_admin_permission,
     require_admin_permission,
 )
 
@@ -133,6 +136,18 @@ async def get_admin_project_metrics(
 
 # --- User Management ---
 
+async def _check_account_action(db, admin, user_id):
+    target = await db.scalar(select(User).where(User.id == user_id).with_for_update()
+                             .execution_options(populate_existing=True))
+    if not target:
+        raise HTTPException(404, "Account not found.")
+    if admin.id == user_id:
+        raise HTTPException(403, "Manage your own sessions in the customer portal.")
+    if admin.role != "ADMIN" and target.role != "USER":
+        raise HTTPException(403, "Only administrators can manage staff accounts.")
+    return target
+
+
 @router.get("/users", response_model=List[AdminUserSummaryDTO])
 async def list_admin_users(
     search: Optional[str] = Query(default=None, max_length=100),
@@ -142,7 +157,7 @@ async def list_admin_users(
     db: AsyncSession = Depends(get_db),
 ):
     """Lists registered users with roles, subscription tiers, and session counts."""
-    query = select(User).order_by(User.created_at.desc())
+    query = select(User).order_by(User.created_at.desc(), User.id)
     if search:
         from app.core.security import escape_like
         safe_s = escape_like(search)
@@ -152,29 +167,27 @@ async def list_admin_users(
     res = await db.execute(query)
     users = res.scalars().all()
 
+    if not users:
+        return []
+    now = utc_now()
+    ids = [user.id for user in users]
+    plans = {}
+    rows = await db.execute(select(Subscription.user_id, Plan.id, Plan.name)
+        .join(Plan, Subscription.plan_id == Plan.id)
+        .where(Subscription.user_id.in_(ids), current_pass(now))
+        .order_by(Subscription.created_at.desc(), Subscription.id))
+    for uid, pid, name in rows:
+        plans.setdefault(uid, (pid, name))
+    devices = dict((await db.execute(select(UserDevice.user_id, func.count(UserDevice.id))
+        .where(UserDevice.user_id.in_(ids), UserDevice.device_status == "ACTIVE",
+               UserDevice.device_id != "web_portal").group_by(UserDevice.user_id))).all())
+    sessions = dict((await db.execute(select(UserSession.user_id, func.count(UserSession.id))
+        .where(UserSession.user_id.in_(ids), UserSession.session_status == "ACTIVE", UserSession.expires_at > now)
+        .group_by(UserSession.user_id))).all())
     summaries = []
     for u in users:
-        # Fetch active sub
-        sub_q = select(Subscription, Plan).join(Plan, Subscription.plan_id == Plan.id).where(
-            Subscription.user_id == u.id,
-            Subscription.status == SubscriptionStatus.ACTIVE.value
-        )
-        sub_res = await db.execute(sub_q)
-        sub_row = sub_res.first()
-
-        plan_id = sub_row[0].plan_id if sub_row else PlanTier.FREE.value
-        plan_name = sub_row[1].name if sub_row else "Free Tier"
-
-        # Count devices
-        dev_count = (await db.execute(select(func.count(UserDevice.id)).where(UserDevice.user_id == u.id))).scalar_one() or 0
-        # Count sessions
-        sess_count = (await db.execute(
-            select(func.count(UserSession.id)).where(
-                UserSession.user_id == u.id,
-                UserSession.session_status == SessionStatus.ACTIVE.value
-            )
-        )).scalar_one() or 0
-
+        plan_id, plan_name = plans.get(u.id, ("FREE", "Free Tier"))
+        dev_count, sess_count = devices.get(u.id, 0), sessions.get(u.id, 0)
         summaries.append(
             AdminUserSummaryDTO(
                 id=u.id,
@@ -183,8 +196,8 @@ async def list_admin_users(
                 role=u.role or UserRole.USER.value,
                 account_status=u.account_status,
                 email_verified=u.email_verified,
-                created_at=u.created_at,
-                last_login_at=u.last_login_at,
+                created_at=ensure_utc(u.created_at),
+                last_login_at=ensure_utc(u.last_login_at),
                 plan_id=plan_id,
                 plan_name=plan_name,
                 device_count=dev_count,
@@ -203,14 +216,10 @@ async def suspend_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Suspends a user account and terminates all active sessions. Audited."""
-    target_q = select(User).where(User.id == user_id)
-    target = (await db.execute(target_q)).scalars().first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Target user not found.")
+    target = await _check_account_action(db, admin, user_id)
 
-    if target.role == UserRole.ADMIN.value and target.id == admin.id:
-        raise HTTPException(status_code=400, detail="Administrators cannot suspend their own account.")
-
+    if target.account_status != "ACTIVE":
+        raise HTTPException(409, "Only active accounts can be suspended.")
     target.account_status = AccountStatus.SUSPENDED.value
 
     # Terminate all active sessions
@@ -245,11 +254,10 @@ async def reactivate_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Reactivates a suspended user account. Audited."""
-    target_q = select(User).where(User.id == user_id)
-    target = (await db.execute(target_q)).scalars().first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Target user not found.")
+    target = await _check_account_action(db, admin, user_id)
 
+    if target.account_status != "SUSPENDED":
+        raise HTTPException(409, "Only suspended users can be reactivated.")
     target.account_status = AccountStatus.ACTIVE.value
     await db.commit()
     from app.services.auth_cache import AuthCache
@@ -278,13 +286,13 @@ async def update_user_role(
     db: AsyncSession = Depends(get_db),
 ):
     """Assigns an administrative role. Restricted to Super Admins. Audited."""
-    target_q = select(User).where(User.id == user_id)
-    target = (await db.execute(target_q)).scalars().first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Target user not found.")
+    target = await _check_account_action(db, admin, user_id)
 
     prev_role = target.role
     target.role = payload.role.upper()
+    if target.role != prev_role:
+        await db.execute(update(UserSession).where(UserSession.user_id == user_id,
+            UserSession.session_status == "ACTIVE").values(session_status="REVOKED"))
     await db.commit()
     from app.services.auth_cache import AuthCache
     await AuthCache.invalidate_user(user_id)
@@ -311,6 +319,7 @@ async def revoke_user_sessions(
     db: AsyncSession = Depends(get_db),
 ):
     """Forcefully terminates all active sessions for a user. Audited."""
+    await _check_account_action(db, admin, user_id)
     res = await db.execute(
         update(UserSession)
         .where(UserSession.user_id == user_id, UserSession.session_status == SessionStatus.ACTIVE.value)
@@ -370,26 +379,30 @@ async def get_admin_system_health(
         db_ok = False
 
     # AI Provider Probe
-    provider = ProviderManager.get_provider()
-    provider_status = await provider.check_connection()
+    try:
+        provider = ProviderManager.get_provider()
+        provider_status = await provider.check_connection()
+    except Exception:
+        provider_status = {"available": False, "error": "Provider check unavailable."}
 
     # Redis Working Memory Probe
     from app.services.upstash_service import UpstashRedisService
     redis_status = await UpstashRedisService.check_connection()
 
     # Active queues
+    now = utc_now()
     active_sessions = (await db.execute(
-        select(func.count(UserSession.id)).where(UserSession.session_status == SessionStatus.ACTIVE.value)
+        select(func.count(UserSession.id)).where(UserSession.session_status == SessionStatus.ACTIVE.value, UserSession.expires_at > now)
     )).scalar_one() or 0
     unresolved_tickets = (await db.execute(
-        select(func.count(SupportTicket.id)).where(SupportTicket.status == TicketStatus.OPEN.value)
+        select(func.count(SupportTicket.id)).where(SupportTicket.status.notin_(["RESOLVED", "CLOSED"]))
     )).scalar_one() or 0
     pending_feedback = (await db.execute(
         select(func.count(UserFeedback.id)).where(UserFeedback.status == FeedbackStatus.NEW.value)
     )).scalar_one() or 0
 
     return AdminSystemHealthResponse(
-        status="healthy" if db_ok and provider_status.get("available") else "degraded",
+        status="healthy" if db_ok and provider_status.get("available") and redis_status.get("available") else "degraded",
         timestamp=utc_now(),
         database={"connected": db_ok, "ping_ms": db_latency_ms},
         ai_providers=provider_status,
@@ -671,18 +684,18 @@ async def get_admin_user_details(
     if not target:
         raise HTTPException(status_code=404, detail="Customer not found.")
 
-    # Fetch active subscription
+    now = utc_now()
     sub_q = select(Subscription, Plan).join(Plan, Subscription.plan_id == Plan.id).where(
         Subscription.user_id == user_id,
-        Subscription.status == SubscriptionStatus.ACTIVE.value
-    )
+        current_pass(now)
+    ).order_by(Subscription.created_at.desc(), Subscription.id)
     sub_row = (await db.execute(sub_q)).first()
     active_sub = {
         "id": sub_row[0].id if sub_row else None,
         "plan_id": sub_row[0].plan_id if sub_row else "FREE",
         "plan_name": sub_row[1].name if sub_row else "Free Tier",
         "status": sub_row[0].status if sub_row else "ACTIVE",
-        "current_period_end": sub_row[0].current_period_end.isoformat() if sub_row else None,
+        "current_period_end": ensure_utc(sub_row[0].current_period_end).isoformat() if sub_row else None,
         "cancel_at_period_end": sub_row[0].cancel_at_period_end if sub_row else False,
     }
 
@@ -696,17 +709,18 @@ async def get_admin_user_details(
             "id": s[0].id,
             "plan_id": s[0].plan_id,
             "plan_name": s[1].name,
-            "status": s[0].status,
-            "current_period_start": s[0].current_period_start.isoformat(),
-            "current_period_end": s[0].current_period_end.isoformat(),
-            "created_at": s[0].created_at.isoformat(),
+            "status": effective_status(s[0], now),
+            "current_period_start": ensure_utc(s[0].current_period_start).isoformat(),
+            "current_period_end": ensure_utc(s[0].current_period_end).isoformat(),
+            "created_at": ensure_utc(s[0].created_at).isoformat(),
         }
         for s in subs_rows
     ]
 
-    # Fetch all payments
+    # Apply the same permission as the payments endpoint on this nested response.
+    view_payments = has_admin_permission(admin, AdminPermission.VIEW_ANALYTICS)
     payments_q = select(Payment).where(Payment.user_id == user_id).order_by(Payment.created_at.desc())
-    payments_rows = (await db.execute(payments_q)).scalars().all()
+    payments_rows = (await db.execute(payments_q)).scalars().all() if view_payments else []
     payments = [
         {
             "id": p.id,
@@ -715,14 +729,15 @@ async def get_admin_user_details(
             "status": p.payment_status,
             "provider_order_id": p.provider_order_id,
             "provider_payment_id": p.provider_payment_id,
-            "coupon_code": p.coupon_code,
-            "created_at": p.created_at.isoformat(),
+            "coupon_code": None if (p.coupon_code or "").startswith("FX-") else p.coupon_code,
+            "refunded_amount": p.refunded_amount,
+            "created_at": ensure_utc(p.created_at).isoformat(),
         }
         for p in payments_rows
     ]
 
     # Fetch devices
-    dev_q = select(UserDevice).where(UserDevice.user_id == user_id).order_by(UserDevice.created_at.desc())
+    dev_q = select(UserDevice).where(UserDevice.user_id == user_id, UserDevice.device_id != "web_portal").order_by(UserDevice.created_at.desc())
     devices = [
         {
             "id": d.id,
@@ -731,8 +746,8 @@ async def get_admin_user_details(
             "browser_name": d.browser_name,
             "browser_version": d.browser_version,
             "device_status": d.device_status,
-            "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None,
-            "created_at": d.created_at.isoformat(),
+            "last_seen_at": ensure_utc(d.last_seen_at).isoformat() if d.last_seen_at else None,
+            "created_at": ensure_utc(d.created_at).isoformat(),
         }
         for d in (await db.execute(dev_q)).scalars().all()
     ]
@@ -743,9 +758,9 @@ async def get_admin_user_details(
         {
             "id": s.id,
             "device_id": s.device_id,
-            "session_status": s.session_status,
-            "created_at": s.created_at.isoformat(),
-            "expires_at": s.expires_at.isoformat(),
+            "session_status": "EXPIRED" if s.session_status == "ACTIVE" and ensure_utc(s.expires_at) <= now else s.session_status,
+            "created_at": ensure_utc(s.created_at).isoformat(),
+            "expires_at": ensure_utc(s.expires_at).isoformat(),
         }
         for s in (await db.execute(sess_q)).scalars().all()
     ]
@@ -760,7 +775,7 @@ async def get_admin_user_details(
             "id": n.id,
             "note": json.loads(n.details_json or "{}").get("note", ""),
             "admin_email": json.loads(n.details_json or "{}").get("admin_email", "Admin"),
-            "created_at": n.created_at.isoformat(),
+            "created_at": ensure_utc(n.created_at).isoformat(),
         }
         for n in (await db.execute(notes_q)).scalars().all()
     ]
@@ -777,12 +792,12 @@ async def get_admin_user_details(
             "role": target.role or UserRole.USER.value,
             "account_status": target.account_status,
             "email_verified": target.email_verified,
-            "created_at": target.created_at.isoformat(),
-            "last_login_at": target.last_login_at.isoformat() if target.last_login_at else None,
+            "created_at": ensure_utc(target.created_at).isoformat(),
+            "last_login_at": ensure_utc(target.last_login_at).isoformat() if target.last_login_at else None,
         },
         "active_subscription": active_sub,
         "subscriptions": subscriptions,
-        "payments": payments,
+        "payments": payments if view_payments else None,
         "devices": devices,
         "sessions": sessions,
         "notes": notes,
@@ -799,10 +814,7 @@ async def ban_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Permanently bans a user account and terminates all sessions. Audited."""
-    target_q = select(User).where(User.id == user_id)
-    target = (await db.execute(target_q)).scalars().first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Customer not found.")
+    target = await _check_account_action(db, admin, user_id)
 
     target.account_status = AccountStatus.DISABLED.value
     await db.execute(
@@ -835,11 +847,10 @@ async def unban_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Unbans a user account. Audited."""
-    target_q = select(User).where(User.id == user_id)
-    target = (await db.execute(target_q)).scalars().first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Customer not found.")
+    target = await _check_account_action(db, admin, user_id)
 
+    if target.account_status != "DISABLED":
+        raise HTTPException(409, "This account is not banned.")
     target.account_status = AccountStatus.ACTIVE.value
     await db.commit()
     from app.services.auth_cache import AuthCache
@@ -900,22 +911,14 @@ async def revoke_user_device(
     db: AsyncSession = Depends(get_db),
 ):
     """Revokes a registered device installation for a user. Audited."""
+    await _check_account_action(db, admin, user_id)
     dev_q = select(UserDevice).where(UserDevice.user_id == user_id, UserDevice.device_id == device_id)
     dev = (await db.execute(dev_q)).scalars().first()
     if not dev:
         raise HTTPException(status_code=404, detail="Device not found for this user.")
 
-    dev.device_status = DeviceStatus.REVOKED.value
-    # Also revoke active sessions on this device
-    await db.execute(
-        update(UserSession)
-        .where(UserSession.user_id == user_id, UserSession.device_id == device_id)
-        .values(session_status=SessionStatus.REVOKED.value)
-    )
-    await db.commit()
-    from app.services.auth_cache import AuthCache
-    await AuthCache.invalidate_device(user_id, device_id)
-    await AuthCache.invalidate_user(user_id)
+    from app.services.device_service import DeviceService
+    await DeviceService.revoke_device(db, user_id, device_id)
 
     await AuditService.log_admin_action(
         db=db,
@@ -944,11 +947,20 @@ async def list_admin_subscriptions(
     """Lists all customer subscriptions with user emails and plan names."""
     q = select(Subscription, User, Plan).join(User, Subscription.user_id == User.id).join(Plan, Subscription.plan_id == Plan.id)
     if search:
-        q = q.where(User.email.ilike(f"%{search}%"))
+        from app.core.security import escape_like
+        q = q.where(User.email.ilike(f"%{escape_like(search)}%", escape="\\"))
+    now = utc_now()
     if status_filter:
-        q = q.where(Subscription.status == status_filter.upper())
+        value = status_filter.upper()
+        if value == "ACTIVE":
+            q = q.where(current_pass(now))
+        elif value == "EXPIRED":
+            q = q.where((Subscription.status == "EXPIRED") |
+                        ((Subscription.status == "ACTIVE") & (Subscription.current_period_end <= now)))
+        else:
+            q = q.where(Subscription.status == value)
 
-    q = q.order_by(Subscription.created_at.desc()).limit(limit).offset(offset)
+    q = q.order_by(Subscription.created_at.desc(), Subscription.id).limit(limit).offset(offset)
     res = await db.execute(q)
     rows = res.all()
 
@@ -961,12 +973,12 @@ async def list_admin_subscriptions(
                 user_email=u.email,
                 plan_id=sub.plan_id,
                 plan_name=p.name,
-                status=sub.status,
+                status=effective_status(sub, now),
                 billing_provider=sub.billing_provider,
-                current_period_start=sub.current_period_start,
-                current_period_end=sub.current_period_end,
+                current_period_start=ensure_utc(sub.current_period_start),
+                current_period_end=ensure_utc(sub.current_period_end),
                 cancel_at_period_end=sub.cancel_at_period_end,
-                created_at=sub.created_at,
+                created_at=ensure_utc(sub.created_at),
             )
         )
     return output
@@ -976,32 +988,34 @@ async def list_admin_subscriptions(
 async def admin_cancel_subscription(
     subscription_id: str,
     request: Request,
+    immediately: bool = Query(default=False),
     admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_SUBSCRIPTIONS)),
     db: AsyncSession = Depends(get_db),
 ):
-    """Administratively cancels an active subscription immediately. Audited."""
-    sub_q = select(Subscription).where(Subscription.id == subscription_id)
-    sub = (await db.execute(sub_q)).scalars().first()
-    if not sub:
-        raise HTTPException(status_code=404, detail="Subscription not found.")
-
-    sub.status = SubscriptionStatus.CANCELLED.value
-    sub.cancel_at_period_end = True
+    """Schedule expiration or revoke immediately, serialized with renewals."""
+    from app.services.access import lock_state
+    owner = await db.scalar(select(Subscription.user_id).where(Subscription.id == subscription_id))
+    if not owner:
+        raise HTTPException(404, "Subscription not found.")
+    await lock_state(db, owner)
+    sub = await db.scalar(select(Subscription).where(Subscription.id == subscription_id,
+                          current_pass(utc_now())).with_for_update())
+    if not sub or sub.plan_id == "FREE":
+        raise HTTPException(409, "Only a current pass can be cancelled.")
+    if not immediately and sub.cancel_at_period_end:
+        raise HTTPException(409, "Cancellation already scheduled.")
+    sub.cancel_at_period_end = not immediately
+    if immediately:
+        sub.status = SubscriptionStatus.CANCELLED.value
     await db.commit()
     from app.services.auth_cache import AuthCache
-    await AuthCache.invalidate_subscription(sub.user_id)
-
+    await AuthCache.invalidate_user(owner)
     await AuditService.log_admin_action(
-        db=db,
-        admin_user=admin,
-        action="SUBSCRIPTION_CANCELLED_BY_ADMIN",
-        resource_type="subscription",
-        resource_id=subscription_id,
-        target_user_id=sub.user_id,
-        details={"plan_id": sub.plan_id},
-        request=request,
-    )
-    return {"status": "success", "message": f"Subscription '{subscription_id}' cancelled."}
+        db=db, admin_user=admin,
+        action="SUBSCRIPTION_CANCELLED_BY_ADMIN" if immediately else "SUBSCRIPTION_END_SCHEDULED",
+        resource_type="subscription", resource_id=subscription_id, target_user_id=owner,
+        details={"plan_id": sub.plan_id, "immediately": immediately}, request=request)
+    return {"status": sub.status, "message": "Access ended." if immediately else "Access continues until expiry."}
 
 
 # PAYMENTS & REFUND RECONCILIATION
@@ -1025,10 +1039,12 @@ async def list_admin_payments(
             Payment.provider_order_id.ilike(f"%{safe_s}%", escape="\\") |
             Payment.provider_payment_id.ilike(f"%{safe_s}%", escape="\\")
         )
-    if status_filter:
+    if status_filter == "WITH_REFUNDS":
+        q = q.where((Payment.refunded_amount > 0) | Payment.pending_refund.is_not(None))
+    elif status_filter:
         q = q.where(Payment.payment_status == status_filter.upper())
 
-    q = q.order_by(Payment.created_at.desc()).limit(limit).offset(offset)
+    q = q.order_by(Payment.created_at.desc(), Payment.id).limit(limit).offset(offset)
     res = await db.execute(q)
     rows = res.all()
 
@@ -1039,7 +1055,7 @@ async def list_admin_payments(
         "PLAN_AUTOPILOT_PASS": "AutoPilot Pass",
     }
     for pay, u in rows:
-        resolved_plan_id = pay.plan_id or pay.subscription_id
+        resolved_plan_id = pay.plan_id
         output.append(
             AdminPaymentSummaryDTO(
                 id=pay.id,
@@ -1048,16 +1064,18 @@ async def list_admin_payments(
                 plan_id=resolved_plan_id,
                 plan_name=plan_titles.get((pay.plan_id or "").upper(), pay.plan_id or "FastAC Pass"),
                 amount_paise=pay.amount,
+                refunded_amount=pay.refunded_amount,
+                pending_refund=pay.pending_refund,
                 amount_rupees=round(pay.amount / 100.0, 2),
                 currency=pay.currency,
                 payment_status=pay.payment_status,
                 provider=pay.provider,
                 provider_order_id=pay.provider_order_id,
                 provider_payment_id=pay.provider_payment_id,
-                coupon_code=pay.coupon_code,
+                coupon_code=None if (pay.coupon_code or "").startswith("FX-") else pay.coupon_code,
                 discount_amount_paise=pay.discount_amount,
-                created_at=pay.created_at,
-                verified_at=pay.verified_at,
+                created_at=ensure_utc(pay.created_at),
+                verified_at=ensure_utc(pay.verified_at),
             )
         )
     return output
@@ -1078,25 +1096,31 @@ async def refund_payment(
     import asyncio
     from app.core.config import settings
 
-    pay_q = select(Payment).where(Payment.id == payment_id)
-    pay = (await db.execute(pay_q)).scalars().first()
-    if not pay:
+    from app.services.access import lock_state
+    owner = await db.scalar(select(Payment.user_id).where(Payment.id == payment_id))
+    if not owner:
         raise HTTPException(status_code=404, detail="Payment record not found.")
+    await lock_state(db, owner)
+    pay = await db.scalar(select(Payment).where(Payment.id == payment_id).with_for_update())
 
-    if pay.payment_status == PaymentStatus.REFUNDED.value:
-        raise HTTPException(status_code=400, detail="This payment has already been refunded.")
+    if not pay or pay.payment_status != PaymentStatus.CAPTURED.value or not pay.provider_payment_id or pay.pending_refund:
+        raise HTTPException(409, "Only captured payments without a pending refund can be refunded.")
 
-    refund_amount = payload.amount_paise if payload.amount_paise and payload.amount_paise > 0 else pay.amount
-    if refund_amount > pay.amount:
-        raise HTTPException(status_code=400, detail="Refund amount cannot exceed original payment amount.")
+    remaining = pay.amount - pay.refunded_amount
+    refund_amount = payload.amount_paise or remaining
+    if not 0 < refund_amount <= remaining:
+        raise HTTPException(400, "Refund exceeds the remaining balance.")
 
     provider_refund_id = None
+    receipt = f"rfnd_{payment_id.replace('-', '')[:12]}_{pay.refunded_amount}_{refund_amount}"
     is_live_razorpay = (
         settings.ENVIRONMENT != "test"
         and settings.is_razorpay_configured
         and pay.provider_payment_id
         and not pay.provider_payment_id.startswith("pay_sandbox_")
     )
+    if not is_live_razorpay and settings.ENVIRONMENT != "test":
+        raise HTTPException(503, "Refund service unavailable.")
     if is_live_razorpay:
         try:
             import razorpay
@@ -1108,43 +1132,51 @@ async def refund_payment(
                     {
                         "amount": refund_amount,
                         "speed": "normal",
-                        "notes": {"reason": payload.reason, "admin_id": admin.id},
+                        "receipt": receipt,
+                        "notes": {"reason_code": "admin_refund"},
                     },
                 ),
                 timeout=15.0,
             )
             provider_refund_id = refund_resp.get("id")
-        except Exception as exc:
+            if (not provider_refund_id or refund_resp.get("payment_id") != pay.provider_payment_id
+                    or refund_resp.get("amount") != refund_amount or refund_resp.get("status") not in ("processed", "pending")):
+                raise ValueError()
+            pay.pending_refund = provider_refund_id
+        except Exception:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Razorpay gateway refund failed: {exc}",
-            )
+                detail=f"Refund not confirmed. Check Razorpay for receipt '{receipt}' before retrying.",
+            ) from None
 
-    # Mark payment as refunded
-    pay.payment_status = PaymentStatus.REFUNDED.value
-
-    # If user has an active subscription tied to this payment, cancel it
-    if pay.subscription_id:
-        sub_q = select(Subscription).where(Subscription.id == pay.subscription_id)
-        sub = (await db.execute(sub_q)).scalars().first()
-        if sub:
-            sub.status = SubscriptionStatus.CANCELLED.value
+    # Live balances change only on a signed refund notification or explicit reconciliation.
+    full_refund_applied = False
+    if not is_live_razorpay:
+        pay.refunded_amount += refund_amount
+        if pay.refunded_amount == pay.amount:
+            from app.services.payment_service import PaymentService
+            await PaymentService._apply_full_refund(db, pay)
+            full_refund_applied = True
 
     await db.commit()
     from app.services.auth_cache import AuthCache
-    await AuthCache.invalidate_subscription(pay.user_id)
+    if full_refund_applied:
+        await AuthCache.invalidate_user(pay.user_id)
+    else:
+        await AuthCache.invalidate_subscription(pay.user_id)
 
     # Log audit event
     await AuditService.log_admin_action(
         db=db,
         admin_user=admin,
-        action="PAYMENT_REFUNDED",
+        action="REFUND_REQUESTED" if is_live_razorpay else "PAYMENT_REFUNDED",
         resource_type="payment",
         resource_id=payment_id,
         target_user_id=pay.user_id,
         details={
             "amount_rupees": round(refund_amount / 100.0, 2),
             "reason": payload.reason,
+            "receipt": receipt,
             "provider_payment_id": pay.provider_payment_id,
             "provider_refund_id": provider_refund_id,
         },
@@ -1152,17 +1184,66 @@ async def refund_payment(
     )
 
     return {
-        "status": "success",
+        "status": "pending" if is_live_razorpay else "success",
         "payment_id": payment_id,
         "provider_refund_id": provider_refund_id,
-        "payment_status": PaymentStatus.REFUNDED.value,
-        "amount_refunded_rupees": round(refund_amount / 100.0, 2),
+        "receipt": receipt,
+        "payment_status": pay.payment_status,
+        "amount_refunded_rupees": 0 if is_live_razorpay else round(refund_amount / 100.0, 2),
         "reason": payload.reason,
+    }
+
+
+@router.post("/payments/{payment_id}/refund/check")
+async def reconcile_payment_refund(
+    payment_id: str,
+    request: Request,
+    admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_SUBSCRIPTIONS)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Polls Razorpay to reconcile a pending or delayed refund against the local ledger. Audited."""
+    from app.services.payment_service import PaymentService
+
+    result = await PaymentService.reconcile_refund(db, payment_id)
+    pay = result["payment"]
+    await db.commit()
+
+    if result["full_refund_applied"] or pay.refunded_amount != result["previous_refunded_amount"]:
+        from app.services.auth_cache import AuthCache
+        await AuthCache.invalidate_user(pay.user_id)
+
+    await AuditService.log_admin_action(
+        db=db,
+        admin_user=admin,
+        action="REFUND_RECONCILED",
+        resource_type="payment",
+        resource_id=payment_id,
+        target_user_id=pay.user_id,
+        details={
+            "previous_refunded_amount": result["previous_refunded_amount"],
+            "new_refunded_amount": pay.refunded_amount,
+            "cleared_pending_refund": result["cleared_pending_refund"],
+            "full_refund_applied": result["full_refund_applied"],
+            "restored_subscription_id": result["restored_subscription_id"],
+            "reconciled_status": result["reconciled_status"],
+        },
+        request=request,
+    )
+
+    return {
+        "payment_id": pay.id,
+        "payment_status": pay.payment_status,
+        "refunded_amount": pay.refunded_amount,
+        "pending_refund": pay.pending_refund,
+        "reconciled_status": result["reconciled_status"],
+        "full_refund_applied": result["full_refund_applied"],
+        "restored_subscription_id": result["restored_subscription_id"],
     }
 
 
 @router.get("/refunds", response_model=List[AdminPaymentSummaryDTO])
 async def list_admin_refunds(
+    search: Optional[str] = Query(default=None, max_length=100),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
@@ -1170,8 +1251,8 @@ async def list_admin_refunds(
 ):
     """Lists all refunded payments and historical refunds."""
     return await list_admin_payments(
-        search=None,
-        status_filter="REFUNDED",
+        search=search,
+        status_filter="WITH_REFUNDS",
         limit=limit,
         offset=offset,
         admin=admin,
@@ -1187,143 +1268,8 @@ async def get_admin_revenue_analytics(
     admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
     db: AsyncSession = Depends(get_db),
 ):
-    """Returns accurate financial accounting: gross collected, refunds, net revenue, MRR, ARR, and real SQL timelines."""
-    # 1. Gross collected payments (includes currently captured, authorized, and formerly captured->refunded)
-    gross_paise = (await db.execute(
-        select(func.coalesce(func.sum(Payment.amount), 0)).where(
-            Payment.payment_status.in_([
-                PaymentStatus.CAPTURED.value,
-                PaymentStatus.AUTHORIZED.value,
-                PaymentStatus.REFUNDED.value,
-            ])
-        )
-    )).scalar_one() or 0
-
-    # 2. Total refunds
-    refunds_paise = (await db.execute(
-        select(func.coalesce(func.sum(Payment.amount), 0)).where(
-            Payment.payment_status == PaymentStatus.REFUNDED.value
-        )
-    )).scalar_one() or 0
-
-    net_paise = max(0, gross_paise - refunds_paise)
-    gross_rupees = round(gross_paise / 100.0, 2)
-    refunds_rupees = round(refunds_paise / 100.0, 2)
-    net_rupees = round(net_paise / 100.0, 2)
-
-    usd_rate = 87.0  # ₹87/USD
-    gross_usd = round(gross_rupees / usd_rate, 2)
-    net_usd = round(net_rupees / usd_rate, 2)
-
-    # Paying customers count
-    paying_users = (await db.execute(
-        select(func.count(func.distinct(Payment.user_id))).where(
-            Payment.payment_status.in_([PaymentStatus.CAPTURED.value, PaymentStatus.REFUNDED.value])
-        )
-    )).scalar_one() or 0
-
-    # Active paid subscriptions
-    active_paid_subs = (await db.execute(
-        select(func.count(Subscription.id)).where(
-            Subscription.status == SubscriptionStatus.ACTIVE.value,
-            Subscription.plan_id != "FREE"
-        )
-    )).scalar_one() or 0
-
-    # Total payment attempts and success rate
-    total_payments = (await db.execute(select(func.count(Payment.id)))).scalar_one() or 0
-    successful_payments = (await db.execute(
-        select(func.count(Payment.id)).where(
-            Payment.payment_status.in_([PaymentStatus.CAPTURED.value, PaymentStatus.REFUNDED.value])
-        )
-    )).scalar_one() or 0
-    success_rate = round((successful_payments / total_payments * 100), 2) if total_payments > 0 else 100.0
-
-    # Real revenue breakdown by plan from captured/refunded payments
-    plan_payments = (await db.execute(
-        select(
-            func.coalesce(Payment.plan_id, Subscription.plan_id, "UNSPECIFIED").label("resolved_plan"),
-            func.count(Payment.id).label("payment_count"),
-            func.coalesce(func.sum(Payment.amount), 0).label("revenue_paise"),
-        )
-        .outerjoin(Subscription, Subscription.id == Payment.subscription_id)
-        .where(Payment.payment_status.in_([PaymentStatus.CAPTURED.value, PaymentStatus.AUTHORIZED.value]))
-        .group_by("resolved_plan")
-    )).all()
-
-    revenue_by_plan = [
-        {
-            "plan": row.resolved_plan or "UNSPECIFIED",
-            "revenue_rupees": round((row.revenue_paise or 0) / 100.0, 2),
-            "count": row.payment_count or 0,
-        }
-        for row in plan_payments
-    ]
-
-    # Normalized MRR from active paid subscriptions scaled by billing_interval
-    active_sub_plans = (await db.execute(
-        select(Plan.price, Plan.billing_interval)
-        .join(Subscription, Plan.id == Subscription.plan_id)
-        .where(
-            Subscription.status == SubscriptionStatus.ACTIVE.value,
-            Subscription.plan_id != "FREE",
-        )
-    )).all()
-
-    interval_multipliers = {
-        "DAY": 30.0,
-        "WEEK": 30.0 / 7.0,
-        "MONTH": 1.0,
-        "YEAR": 1.0 / 12.0,
-    }
-    mrr_paise = 0.0
-    for price_paise, b_interval in active_sub_plans:
-        mult = interval_multipliers.get((b_interval or "MONTH").upper(), 1.0)
-        mrr_paise += (price_paise or 0) * mult
-    estimated_mrr_rupees = round(mrr_paise / 100.0, 2)
-    estimated_arr_rupees = round(estimated_mrr_rupees * 12.0, 2)
-
-    # Real SQL daily revenue timeline over requested window
-    cutoff = utc_now() - timedelta(days=days)
-    recent_payments = (await db.execute(
-        select(Payment.created_at, Payment.amount)
-        .where(
-            Payment.created_at >= cutoff,
-            Payment.payment_status.in_([PaymentStatus.CAPTURED.value, PaymentStatus.AUTHORIZED.value]),
-        )
-        .order_by(Payment.created_at.asc())
-    )).all()
-
-    daily_buckets: Dict[str, Dict[str, Any]] = {}
-    for p_created_at, p_amount in recent_payments:
-        day_str = p_created_at.strftime("%Y-%m-%d")
-        bucket = daily_buckets.setdefault(day_str, {"date": day_str, "amount_paise": 0, "payment_count": 0})
-        bucket["amount_paise"] += p_amount or 0
-        bucket["payment_count"] += 1
-
-    timeline = [
-        {
-            "date": day,
-            "amount_rupees": round(b["amount_paise"] / 100.0, 2),
-            "payment_count": b["payment_count"],
-        }
-        for day, b in sorted(daily_buckets.items())
-    ]
-
-    return AdminRevenueAnalyticsResponse(
-        gross_collected_rupees=gross_rupees,
-        total_refunds_rupees=refunds_rupees,
-        net_revenue_rupees=net_rupees,
-        gross_collected_usd=gross_usd,
-        net_revenue_usd=net_usd,
-        total_paying_customers=paying_users,
-        active_paid_subscriptions=active_paid_subs,
-        payment_success_rate=success_rate,
-        estimated_mrr_rupees=estimated_mrr_rupees,
-        estimated_arr_rupees=estimated_arr_rupees,
-        revenue_by_plan=revenue_by_plan,
-        daily_revenue_timeline=timeline,
-    )
+    from app.services.analytics.admin_reporting import revenue_report
+    return await revenue_report(db, days)
 
 
 # GRANULAR AI USAGE & COST CONTROL ANALYTICS
@@ -1340,6 +1286,7 @@ async def get_admin_ai_detailed_cost(
     active_model = ProviderManager.get_default_model_name() or "default"
 
     return AdminAIDetailedCostResponse(
+        measured_requests=cost_report["total_measured_requests"],
         total_tokens_consumed=cost_report["total_tokens"],
         estimated_total_cost_usd=cost_report["total_cost_usd"],
         estimated_total_cost_inr=cost_report["total_cost_inr"],
@@ -1368,7 +1315,7 @@ async def list_admin_background_jobs(
     redis_status = await UpstashRedisService.check_connection()
 
     active_sessions = (await db.execute(
-        select(func.count(UserSession.id)).where(UserSession.session_status == SessionStatus.ACTIVE.value)
+        select(func.count(UserSession.id)).where(UserSession.session_status == SessionStatus.ACTIVE.value, UserSession.expires_at > now)
     )).scalar_one() or 0
     expired_sessions = (await db.execute(
         select(func.count(UserSession.id)).where(UserSession.expires_at < now, UserSession.session_status == SessionStatus.ACTIVE.value)
@@ -1391,10 +1338,10 @@ async def list_admin_background_jobs(
         AdminBackgroundJobDTO(
             id="job_analytics_daily_rollup",
             name="Daily Analytics Aggregation Rollup",
-            schedule="0 0 * * * (Every 24h)",
+            schedule="Every 24 hours",
             status=rollup_status,
             last_run_at=rollup_last_run,
-            next_run_at=now + timedelta(hours=24),
+            next_run_at=rollup_last_run + timedelta(hours=24) if rollup_last_run else None,
             duration_ms=rollup_duration,
             details=rollup_details,
         ),
@@ -1403,7 +1350,7 @@ async def list_admin_background_jobs(
             name="Upstash Ephemeral Task Memory TTL Sweeper",
             schedule="Automatic Redis EX / In-Memory Pruner",
             status="ACTIVE" if redis_status.get("available") else "FALLBACK_LOCAL",
-            last_run_at=now,
+            last_run_at=None,
             next_run_at=None,
             duration_ms=redis_status.get("latency_ms"),
             details={
@@ -1417,7 +1364,7 @@ async def list_admin_background_jobs(
             name="Device Session Lifecycle Tracker",
             schedule="On Session Refresh / Expiration",
             status="ACTIVE",
-            last_run_at=now,
+            last_run_at=None,
             next_run_at=None,
             duration_ms=None,
             details={
@@ -1444,7 +1391,7 @@ async def get_admin_settings(
             announcement_banner=None,
             daily_ai_request_global_cap=100000,
             allow_new_registrations=True,
-            updated_at=utc_now(),
+            updated_at=None,
         )
 
     try:
@@ -1454,21 +1401,15 @@ async def get_admin_settings(
             announcement_banner=data.get("announcement_banner"),
             daily_ai_request_global_cap=data.get("daily_ai_request_global_cap", 100000),
             allow_new_registrations=data.get("allow_new_registrations", True),
-            updated_at=flag.updated_at or flag.created_at,
+            updated_at=ensure_utc(flag.updated_at or flag.created_at),
         )
-    except Exception:
-        return AdminSettingsDTO(
-            maintenance_mode=False,
-            announcement_banner=None,
-            daily_ai_request_global_cap=100000,
-            allow_new_registrations=True,
-            updated_at=utc_now(),
-        )
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored settings are invalid") from exc
 
 
 @router.put("/settings", response_model=AdminSettingsDTO)
 async def update_admin_settings(
-    payload: AdminSettingsDTO,
+    payload: AdminSettingsUpdate,
     request: Request,
     admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_FEATURE_FLAGS)),
     db: AsyncSession = Depends(get_db),
@@ -1521,7 +1462,7 @@ async def update_admin_settings(
         request=request,
     )
 
-    return payload
+    return AdminSettingsDTO(**payload.model_dump(), updated_at=ensure_utc(flag.updated_at or flag.created_at))
 
 
 def _build_admin_extension_config_dto(
@@ -1654,57 +1595,8 @@ async def list_admin_feature_flags(
     db: AsyncSession = Depends(get_db),
 ):
     """Lists all registered feature flags and rollout targets."""
-    res = await db.execute(select(FeatureFlag).order_by(FeatureFlag.name.asc()))
-    flags = list(res.scalars().all())
-
-    # Seed defaults if empty
-    if not flags:
-        default_flags = [
-            FeatureFlag(
-                key="multimodal_diagram_explainer",
-                name="Multimodal Diagram Explainer",
-                description="Vision model diagram & whiteboard architecture analysis",
-                is_enabled=True,
-                target_audience="all",
-                rollout_percentage=100,
-                created_by_id=admin.id,
-            ),
-            FeatureFlag(
-                key="hybrid_agentic_compiler",
-                name="Hybrid Agentic Compiler",
-                description="Subprocess compiler execution with agentic self-repair",
-                is_enabled=True,
-                target_audience="all",
-                rollout_percentage=100,
-                created_by_id=admin.id,
-            ),
-            FeatureFlag(
-                key="deepseek_r1_reasoning_mode",
-                name="DeepSeek R1 Reasoning Display",
-                description="Expose step-by-step thinking tokens in response stream",
-                is_enabled=True,
-                target_audience="subscribers_only",
-                minimum_plan="PLAN_CORE_PASS",
-                rollout_percentage=100,
-                created_by_id=admin.id,
-            ),
-            FeatureFlag(
-                key="extension_side_panel_v2",
-                name="Chrome Extension Side Panel v2",
-                description="Optimized Chrome side panel with persistent state synchronization",
-                is_enabled=True,
-                target_audience="all",
-                rollout_percentage=100,
-                created_by_id=admin.id,
-            ),
-        ]
-        for f in default_flags:
-            db.add(f)
-        await db.commit()
-        for f in default_flags:
-            await db.refresh(f)
-        flags = default_flags
-
+    flags = (await db.scalars(select(FeatureFlag).where(FeatureFlag.key.notin_(CONFIG_KEYS))
+                              .order_by(FeatureFlag.name.asc()))).all()
     return [
         AdminFeatureFlagDTO(
             id=f.id,
@@ -1731,7 +1623,7 @@ async def update_admin_feature_flag(
     db: AsyncSession = Depends(get_db),
 ):
     """Updates status or rollout configuration of a feature flag."""
-    res = await db.execute(select(FeatureFlag).where(FeatureFlag.id == flag_id))
+    res = await db.execute(select(FeatureFlag).where(FeatureFlag.id == flag_id, FeatureFlag.key.notin_(CONFIG_KEYS)))
     flag = res.scalar_one_or_none()
     if not flag:
         raise HTTPException(status_code=404, detail="Feature flag not found")
@@ -1792,6 +1684,11 @@ async def update_admin_plan(
     if not plan:
         raise HTTPException(status_code=404, detail=f"Plan '{plan_id}' not found.")
 
+    price = payload.price if payload.price is not None else plan.price
+    if (plan.id == "FREE" and price != 0) or (plan.id != "FREE" and price < 200):
+        raise HTTPException(422, "Free must cost zero. Paid passes must support at least INR 1 after the half-price offer.")
+    if (payload.concurrent_session_limit or plan.concurrent_session_limit) > (payload.device_limit or plan.device_limit):
+        raise HTTPException(422, "Concurrent extension sessions cannot exceed registered devices.")
     before = {
         "price": plan.price,
         "ai_usage_limit": plan.ai_usage_limit,
@@ -1822,6 +1719,8 @@ async def update_admin_plan(
     await db.refresh(plan)
 
     from app.services.auth_cache import AuthCache
+    from app.services.subscription_service import SubscriptionService
+    SubscriptionService.invalidate_plans_cache()
     await AuthCache.invalidate_plans()
 
     await AuditService.log_admin_action(

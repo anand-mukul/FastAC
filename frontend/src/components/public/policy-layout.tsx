@@ -1,95 +1,79 @@
-import React from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
+import { ChevronDown } from "lucide-react";
 import { SiteHeader } from "@/components/landing/site-header";
-import { SiteFooter } from "./site-footer";
+import { SiteFooter, SUPPORT_EMAIL } from "./site-footer";
+import { editorial } from "./editorial";
 export { SUPPORT_EMAIL } from "./site-footer";
 
-export interface PolicyHighlight {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-}
-
-export interface PolicySectionLink {
-  id: string;
-  label?: string;
-  title?: string;
+export function PolicyContact() {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-y py-4 text-sm font-medium text-primary">
+      <a href={`mailto:${SUPPORT_EMAIL}`} className="text-link">{SUPPORT_EMAIL}</a>
+      <Link href="/contact" className="text-link">Support options</Link>
+    </div>
+  );
 }
 
 interface PublicPolicyShellProps {
   badgeLabel: string;
-  kickerIcon?: React.ReactNode;
+  kickerIcon?: ReactNode;
   kickerText?: string;
   kickerColorClass?: string;
   title: string;
   subtitle: string;
-  highlights?: React.ReactNode | PolicyHighlight[];
-  sections?: PolicySectionLink[];
-  children: React.ReactNode;
+  highlights?: ReactNode;
+  sections?: { id: string; label?: string; title?: string }[];
+  children: ReactNode;
 }
 
 export function PublicPolicyShell({
-  badgeLabel,
-  kickerText,
-  title,
-  subtitle,
-  sections,
-  children,
+  badgeLabel, kickerIcon, title, subtitle, sections, children,
 }: PublicPolicyShellProps) {
+  const words = title.split(" ");
+  const accent = words.pop();
+  const contents = sections?.length ? (
+    <nav aria-label="Contents" className="grid gap-1">
+      {sections.map((section) => (
+        <a key={section.id} href={`#${section.id}`}
+          className="rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-primary">
+          {section.label || section.title}
+        </a>
+      ))}
+    </nav>
+  ) : null;
+
   return (
-    <div className="public-page">
+    <div className="public-page" id="top">
       <SiteHeader />
-
-      {/* Main Editorial Column */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-12 pb-20">
-        <div className="border-b border-border pb-8 mb-10">
-          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground mb-3">
-            <Link href="/" className="hover:text-primary transition-colors">Home</Link>
+      <main className="mx-auto w-[90%] max-w-6xl pb-24">
+        <section className="mb-10 border-b py-12 sm:mb-16 sm:py-20">
+          <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-3 text-sm text-muted-foreground">
+            <Link href="/" className="hover:underline">Home</Link>
             <span aria-hidden="true">/</span>
-            <span>{badgeLabel}</span>
-            {kickerText && (
-              <>
-                <span aria-hidden="true">/</span>
-                <span>{kickerText}</span>
-              </>
-            )}
+            <span className="flex items-center gap-2 text-primary">{kickerIcon}{badgeLabel}</span>
           </nav>
-          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-foreground mb-3">
-            {title}
-          </h1>
-          <p className="text-sm sm:text-base text-muted-foreground max-w-2xl leading-relaxed">
-            {subtitle}
-          </p>
-        </div>
-
-        <div className={sections && sections.length > 0 ? "grid lg:grid-cols-[200px_minmax(0,1fr)] gap-10" : "max-w-3xl"}>
-          {sections && sections.length > 0 && (
-            <aside className="hidden lg:block">
-              <div className="sticky top-24 space-y-2.5">
-                <p className="text-sm font-medium text-muted-foreground">
-                  Contents
-                </p>
-                <nav className="flex flex-col border-l border-border">
-                  {sections.map((section) => (
-                    <a
-                      key={section.id}
-                      href={`#${section.id}`}
-                      className="pl-3 py-1.5 text-sm text-muted-foreground hover:text-foreground border-l border-transparent hover:border-border -ml-px transition-colors"
-                    >
-                      {section.label || section.title}
-                    </a>
-                  ))}
-                </nav>
+          <h1 className="text-balance">{words.join(" ")} <em className={editorial.className + " text-primary"}>{accent}</em></h1>
+          <p className="mt-5 max-w-2xl leading-relaxed text-muted-foreground">{subtitle}</p>
+        </section>
+        <div className={contents ? "grid gap-8 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-20" : ""}>
+          {contents && (
+            <aside>
+              <details className="group rounded-2xl border bg-card p-4 lg:hidden">
+                <summary className="flex items-center justify-between font-medium">
+                  Contents <ChevronDown size={18} className="group-open:rotate-180" />
+                </summary>
+                <div className="mt-3">{contents}</div>
+              </details>
+              <div className="sticky top-24 hidden max-h-[calc(100dvh-7rem)] overflow-auto rounded-2xl border bg-card p-4 lg:block">
+                <p className="mb-3 px-3 pt-2 font-semibold">Contents</p>
+                {contents}
               </div>
             </aside>
           )}
-
-          <div className="min-w-0">
-            <article className="space-y-8 text-base text-foreground leading-relaxed">
-              {children}
-            </article>
-
-          </div>
+          <article className={contents ? "policy-copy min-w-0 max-w-[72ch] space-y-12 leading-7" : ""}>
+            {children}
+          </article>
         </div>
       </main>
       <SiteFooter />

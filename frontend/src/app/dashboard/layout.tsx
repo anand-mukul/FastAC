@@ -1,5 +1,6 @@
 "use client";
 
+import "./workspace.css";
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -46,7 +47,7 @@ export default function CustomerDashboardLayout({
   }
 
   return (
-    <div className="workspace flex min-h-screen bg-background text-foreground">
+    <div className="workspace customer-space flex min-h-screen bg-background text-foreground">
       <a className="sr-only focus:not-sr-only focus:fixed focus:z-50 focus:bg-card focus:p-3" href="#main">Skip to content</a>
       <CustomerSidebar
         isOpen={sidebarOpen}
@@ -57,7 +58,7 @@ export default function CustomerDashboardLayout({
         <CustomerHeader
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         />
-        <main key={user?.id} id="main" className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
+        <main key={user?.id} id="main" className="flex-1 px-4 py-7 sm:px-6 lg:p-10 max-w-6xl w-full mx-auto">
           {children}
         </main>
       </div>

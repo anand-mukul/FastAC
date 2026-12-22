@@ -227,7 +227,7 @@ async def init_db() -> None:
             Plan(
                 id="PLAN_CORE_PASS",
                 name="Core Pass",
-                description="Daily Pass • Standard AI models, 25 requests/day on 1 device",
+                description="Daily Pass • Standard AI models, 25 requests per 24-hour pass on 1 device",
                 price=2100,  # ₹21 in paise
                 currency="INR",
                 billing_interval=BillingInterval.DAY.value,

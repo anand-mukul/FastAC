@@ -15,15 +15,14 @@ import {
   Clock,
   Filter,
   ShieldCheck,
-  X,
   Copy,
   Check,
-  ChevronRight,
 } from "lucide-react";
 import { TrendPanel, Ranking } from "@/components/admin/metric-charts";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminStatCard } from "@/components/admin/admin-stat-card";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import {
   adminApi,
@@ -226,10 +225,11 @@ export default function AdminAIAnalyticsPage() {
 
       {!(activeTab === "reliability" ? failureData : costData) && (
         <p role="status" className="rounded-xl border bg-card p-6 text-sm">
-          {loading ? "Loading analytics…" : "Data unavailable for this period. Use Sync to retry."}
+          {loading ? "Loading analytics…" : "Data unavailable for this period. Refresh to try again."}
         </p>
       )}
-      {activeTab === "reliability" && failureData && (
+      {activeTab === "reliability" && failureData && !failureData.total_ai_calls && <p className="rounded-xl border bg-card p-6 text-sm" role="status">No completed AI requests in this period.</p>}
+      {activeTab === "reliability" && failureData && failureData.total_ai_calls > 0 && (
         <div className="space-y-6">
           {/* SLO & error budget */}
           <div className="rounded-xl border border-border bg-card p-5">
@@ -238,7 +238,7 @@ export default function AdminAIAnalyticsPage() {
                 <div className="flex items-center gap-2">
                   <ShieldCheck className={`size-5 ${isSloMet ? "text-success" : "text-destructive"}`} />
                   <h3 className="text-base font-semibold text-foreground">
-                    Availability SLO Target: {targetSlo}% (Rolling {days}d)
+                    Availability SLO Target: {targetSlo}% ({days} days · IST)
                   </h3>
                   <Badge
                     variant={isSloMet ? "default" : "destructive"}
@@ -248,7 +248,7 @@ export default function AdminAIAnalyticsPage() {
                   </Badge>
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Availability SLI measured end-to-end across model cascade waterfalls. Auto-healed fallbacks are counted as preserved uptime.
+                  A request that succeeds after a retry counts as successful.
                 </p>
               </div>
 
@@ -282,7 +282,7 @@ export default function AdminAIAnalyticsPage() {
                       ? "bg-amber-500"
                       : "bg-rose-500"
                   }`}
-                  style={{ width: `${Math.min(100, Math.max(4, errorBudgetConsumed))}%` }}
+                  style={{ width: `${Math.min(100, Math.max(0, errorBudgetConsumed))}%` }}
                 />
               </div>
             </div>
@@ -311,7 +311,7 @@ export default function AdminAIAnalyticsPage() {
 
             <AdminStatCard
               title="Fallback Recovery Rate"
-              value={loading ? "..." : `${(failureData?.fallback_recovery_rate_percent ?? 100).toFixed(1)}%`}
+              value={loading ? "..." : failureData.fallback_recovery_rate_percent == null ? "—" : failureData.fallback_recovery_rate_percent.toFixed(1)+"%"}
               changeLabel="Auto-healed by secondary cascade"
               icon={<RotateCcw className="size-4 text-success" />}
               subtitle={`${failureData?.recovered_fallbacks ?? 0} saved of ${failureData?.total_fallbacks ?? 0} triggered`}
@@ -327,10 +327,10 @@ export default function AdminAIAnalyticsPage() {
 
             <AdminStatCard
               title="Active Primary Engine"
-              value={loading ? "..." : (costData?.active_primary_provider || "deepseek").toUpperCase()}
-              changeLabel="Auto fallback cascade ready"
+              value={loading ? "..." : (costData?.active_primary_provider || "—").toUpperCase()}
+              changeLabel="Current provider"
               icon={<Sparkles className="size-4 text-primary" />}
-              subtitle={`Model: ${costData?.active_primary_model || "deepseek-coder"}`}
+              subtitle={`Model: ${costData?.active_primary_model || "—"}`}
             />
           </div>
 
@@ -465,13 +465,13 @@ export default function AdminAIAnalyticsPage() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-border">
               <div>
                 <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
-                  <span>Recent AI Incident Audit Feed</span>
+                  <span>Recent AI incidents</span>
                   <Badge variant="outline" className="text-xs font-mono font-normal">
-                    {filteredIncidents.length} events
+                    {filteredIncidents.length} {filteredIncidents.length === 1 ? "event" : "events"}
                   </Badge>
                 </h3>
                 <p className="text-sm text-muted-foreground">
-                  Click any incident to open the OpenTelemetry Cascade Waterfall Trace Drawer
+                  Select a request to see which models ran and where it failed.
                 </p>
               </div>
 
@@ -482,12 +482,13 @@ export default function AdminAIAnalyticsPage() {
                 {[
                   { id: "all", label: "All" },
                   { id: "failed", label: "Unrecovered" },
-                  { id: "recovered", label: "Fallback Saved" },
-                  { id: "empty", label: "Empty Content" },
+                  { id: "recovered", label: "Recovered" },
+                  { id: "empty", label: "Empty response" },
                   { id: "timeout", label: "Timeouts" },
                 ].map((f) => (
                   <button
                     key={f.id}
+                    aria-pressed={incidentFilter === f.id}
                     onClick={() => setIncidentFilter(f.id)}
                     className={`text-xs px-2.5 py-1 rounded-md transition-colors cursor-pointer border ${
                       incidentFilter === f.id
@@ -528,10 +529,16 @@ export default function AdminAIAnalyticsPage() {
                         className="hover:bg-muted/40 transition-colors cursor-pointer group"
                       >
                         <td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">
-                          {inc.timestamp.slice(11, 19)} ({inc.timestamp.slice(5, 10)})
+                          {new Date(inc.timestamp).toLocaleString("en-IN", {timeZone:"Asia/Kolkata"})} IST
                         </td>
                         <td className="py-2.5 px-3 font-sans font-medium text-foreground">
-                          {inc.feature_name.toUpperCase()}
+                          <button type="button" className="text-primary underline decoration-current/40 underline-offset-4 group-hover:decoration-current"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelectedIncident(inc);
+                            }}>
+                            <span className="sr-only">View incident for </span>{inc.feature_name.toUpperCase()}
+                          </button>
                         </td>
                         <td className="py-2.5 px-3 text-foreground font-mono">
                           {inc.model_identifier}
@@ -559,10 +566,7 @@ export default function AdminAIAnalyticsPage() {
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono text-muted-foreground group-hover:text-foreground">
-                          <span className="inline-flex items-center gap-1 justify-end">
-                            {inc.duration_ms ? `${inc.duration_ms}ms` : "-"}
-                            <ChevronRight className="size-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                          </span>
+                          {inc.duration_ms != null ? `${inc.duration_ms}ms` : "—"}
                         </td>
                       </tr>
                     ))
@@ -575,27 +579,13 @@ export default function AdminAIAnalyticsPage() {
       )}
 
       {selectedIncident && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in duration-150">
-          <div className="relative w-full max-w-2xl rounded-xl border border-border bg-card p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between border-b border-border pb-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Activity className="size-4 text-primary" />
-                  <h3 className="text-base font-semibold text-foreground">Incident Trace Inspection</h3>
-                  <Badge variant={selectedIncident.success ? "default" : "destructive"} className="text-xs">
-                    {selectedIncident.success ? "Auto-Healed" : "Terminal Failure"}
-                  </Badge>
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  OpenTelemetry GenAI Cascade Trail & Correlation Metadata
-                </p>
-              </div>
-              <button
-                onClick={() => setSelectedIncident(null)}
-                className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-              >
-                <X className="size-5" />
-              </button>
+        <Dialog open onOpenChange={(open) => { if (!open) setSelectedIncident(null); }}>
+          <DialogContent className="sm:max-w-2xl [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-3 border-b pb-4 pr-10">
+              <DialogTitle>Incident details</DialogTitle>
+              <Badge variant={selectedIncident.success ? "default" : "destructive"} className="text-xs">
+                {selectedIncident.success ? "Recovered" : "Failed"}
+              </Badge>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 rounded-lg bg-muted/30 text-xs">
@@ -609,7 +599,7 @@ export default function AdminAIAnalyticsPage() {
               </div>
               <div>
                 <span className="text-sm text-muted-foreground font-medium">Total Duration</span>
-                <p className="font-mono text-foreground">{selectedIncident.duration_ms ? `${selectedIncident.duration_ms}ms` : "-"}</p>
+                <p className="font-mono text-foreground">{selectedIncident.duration_ms != null ? `${selectedIncident.duration_ms}ms` : "-"}</p>
               </div>
               <div className="sm:col-span-2">
                 <span className="text-sm text-muted-foreground font-medium">Request ID</span>
@@ -617,6 +607,7 @@ export default function AdminAIAnalyticsPage() {
                   <span className="font-mono text-primary text-xs truncate">{selectedIncident.request_id || "N/A"}</span>
                   {selectedIncident.request_id && (
                     <button
+                      aria-label={copiedId ? "Request ID copied" : "Copy request ID"}
                       onClick={() => handleCopyRequestId(selectedIncident.request_id!)}
                       className="text-muted-foreground hover:text-foreground cursor-pointer p-0.5"
                     >
@@ -633,7 +624,7 @@ export default function AdminAIAnalyticsPage() {
 
             <div className="space-y-3">
               <h4 className="text-base font-semibold text-foreground">
-                Multi-Hop Cascade Waterfall
+                Model attempts
               </h4>
 
               {selectedIncident.cascade_trail && selectedIncident.cascade_trail.length > 0 ? (
@@ -691,8 +682,8 @@ export default function AdminAIAnalyticsPage() {
                 Close
               </Button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {activeTab === "cost" && costData && (
@@ -703,28 +694,27 @@ export default function AdminAIAnalyticsPage() {
               value={loading ? "..." : totalTokens.toLocaleString()}
               changeLabel="Prompt + Completion tokens"
               icon={<Cpu className="size-4 text-primary" />}
-              subtitle="Official rate registry accounting"
+              subtitle="Recorded token usage"
             />
             <AdminStatCard
               title="Total AI Cost (INR)"
               value={loading ? "..." : `₹${totalCostInr.toFixed(2)}`}
               changeLabel={`$${totalCostUsd.toFixed(4)} USD`}
               icon={<DollarSign className="size-4 text-success" />}
-              subtitle="Blended multi-provider cost"
+              subtitle="Estimate at ₹87 per USD"
             />
             <AdminStatCard
               title="Active Provider"
-              value={loading ? "..." : (costData?.active_primary_provider || "deepseek").toUpperCase()}
+              value={loading ? "..." : (costData?.active_primary_provider || "—").toUpperCase()}
               changeLabel="Dynamic switching enabled"
               icon={<Sparkles className="size-4 text-primary" />}
-              subtitle={`Model: ${costData?.active_primary_model || "deepseek-coder"}`}
+              subtitle={`Model: ${costData?.active_primary_model || "—"}`}
             />
             <AdminStatCard
-              title="Avg Cost / 1k Solves"
-              value={loading ? "..." : "₹1.42"}
-              changeLabel="~ $0.016 USD per 1k"
+              title="Cost per 1,000 requests"
+              value={loading ? "..." : costData.measured_requests ? "₹" + (totalCostInr * 1000 / costData.measured_requests).toFixed(2) : "—"}
               icon={<Zap className="size-4 text-warning" />}
-              subtitle="Optimized with DeepSeek"
+              subtitle={(costData.measured_requests ?? 0).toLocaleString("en-IN") + " measured requests"}
             />
           </div>
 

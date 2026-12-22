@@ -1,0 +1,87 @@
+.customer-space {
+  --panel-shadow: 0 2px 5px #102b2604, 0 8px 22px -18px #102b2614;
+  --radius: .7rem;
+}
+html:not(.dark) .customer-space {
+  --background:#f5f7f5;
+  --border:#dee6e1;
+  --input:#bccbc4;
+  --primary:#007568;
+  --muted-foreground:#536862;
+}
+.customer-rail {display:flex;flex-direction:column;min-height:100%;height:100%;background:var(--card);color:var(--foreground)}
+.customer-logo {display:flex;align-items:center;gap:9px;font-weight:650;letter-spacing:-.05em;font-size:22px;min-height:74px;padding-left:24px}
+.customer-rail nav {padding:18px 16px}
+.customer-rail nav div {margin-bottom:30px}
+.customer-rail nav p {color:var(--muted-foreground);font-size:11px;letter-spacing:.12em;font-weight:600;text-transform:uppercase;padding:0 13px 9px}
+.customer-rail nav a {display:flex;align-items:center;gap:13px;min-height:44px;border-radius:11px;padding-inline:13px;margin-block:3px;color:var(--muted-foreground);font-size:14px;font-weight:500}
+.customer-rail nav svg {stroke-width:1.7}
+.customer-rail nav a:hover {background:var(--muted);color:var(--foreground)}
+.customer-rail nav a[aria-current] {background:var(--accent);color:var(--accent-foreground);font-weight:600}
+.customer-rail nav a[aria-current]::after {content:"";margin-left:auto;width:6px;height:6px;background:currentColor;border-radius:50%}
+.customer-rail[data-compact=true] nav {padding:10px 4px}
+.customer-rail[data-compact=true] nav div {margin-bottom:14px}
+.customer-rail[data-compact=true] nav a {width:42px;min-height:42px;margin:3px auto;justify-content:center;padding:0}
+.customer-rail[data-compact=true] nav a[aria-current]::after {display:none}
+.customer-rail[data-compact=true] .customer-id {flex-direction:column;margin:0 8px;padding:12px 0}
+.customer-id {display:flex;flex-shrink:0;align-items:center;justify-content:space-between;gap:6px;margin:0 14px;padding:17px 0;border-top:1px solid var(--border);font-size:14px}
+.customer-id a {display:flex;align-items:center;min-width:0;gap:9px}
+.customer-id a span,.account-shortcuts a>span {display:grid;place-items:center;background:var(--accent);color:var(--accent-foreground);width:38px;height:38px;border-radius:12px;font-weight:600;flex-shrink:0}
+.customer-id a span {border-radius:50%}
+.customer-space main {container-type:inline-size;min-width:0}
+.customer-space main h1 {font-size:clamp(1.7rem,3.1vw,2.4rem);letter-spacing:-.05em;font-weight:590;line-height:1.15}
+.customer-space main > div > :first-child:not(.bg-card) {border:0;padding-bottom:0}
+.customer-space main > div > :first-child p {font-size:14px;margin-top:6px}
+.customer-space main .rounded-xl.bg-card,.account-panels section,.account-shortcuts a,.extension-tip {border-radius:20px;box-shadow:var(--panel-shadow)}
+.customer-space main .bg-card h2,.customer-space main .bg-card h3 {font-weight:590}
+.customer-space main :is(button,a)[data-slot=button] {border-radius:11px;min-height:40px;font-size:14px}
+.customer-space main .font-mono:not(code,pre,input,textarea) {font-family:inherit;font-variant-numeric:tabular-nums}
+.customer-space main :is(input,textarea,select) {border-radius:10px}
+.customer-space main :is(.grid>*,.flex>div) {min-width:0}
+.account-panels,.account-shortcuts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.account-panels section {display:flex;flex-direction:column;align-items:flex-start;gap:14px;min-height:259px;padding:clamp(22px,3vw,32px);font-size:14px}
+.account-panels h2,.extension-tip h2 {display:flex;align-items:center;gap:9px;font-weight:580;font-size:16px}
+.account-panels section a {display:inline-flex;align-items:center;gap:10px;font-weight:560;margin-top:auto;min-height:36px}
+.pass-panel a:is(:hover,:focus-visible) {background:#a2ffd0}
+.pass-panel {position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(112deg,#09231f 25%,#0b4941);color:#bbd9cf}
+.pass-panel>svg {position:absolute;inset:0;width:100%;height:100%;z-index:-1;stroke:#87ecba;stroke-width:.8;opacity:.32;fill:none;mask-image:linear-gradient(90deg,transparent 28%,black)}
+.pass-panel h2 {color:#a3ffd3}
+.pass-name,.quota-count strong {display:inline-block;color:white;font-size:clamp(32px,4vw,45px);line-height:1.12;letter-spacing:-.055em;font-weight:550;margin:5px 0 7px}
+.pass-panel a {padding:0 14px;border-radius:10px;background:#ebfff4;color:#0b382c}
+.quota-panel {border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}
+.quota-count strong {margin-right:6px}
+.quota-panel h2,.quota-count strong {color:var(--foreground)}
+.quota-panel :is(h2 svg,a) {color:var(--primary)}
+.meter {height:10px;width:100%;overflow:hidden;border-radius:10px;background:var(--muted);margin-block:-5px 0}
+.meter div {height:100%;background:var(--primary);border-radius:inherit}
+.account-shortcuts {grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.account-shortcuts a {display:flex;flex-direction:column;gap:4px;padding:20px;background:var(--card);border:1px solid var(--border)}
+.account-shortcuts a:is(:hover,:focus-visible) {border-color:var(--primary);background:color-mix(in srgb,var(--accent) 38%,var(--card))}
+.account-shortcuts a>span {margin-bottom:10px;background:var(--accent);color:var(--primary)}
+.account-shortcuts a:is(:hover,:focus-visible)>span {background:var(--primary);color:var(--primary-foreground)}
+@media(prefers-reduced-motion:no-preference){
+  .account-shortcuts a,.account-shortcuts a>span {transition:background-color .2s,color .2s,border-color .2s}
+}
+.account-shortcuts strong {display:flex;align-items:center;justify-content:space-between;font-size:16px;font-weight:580;letter-spacing:-.02em}
+.account-shortcuts small,.extension-tip p {font-size:13px;color:var(--muted-foreground)}
+.extension-tip {padding:22px 26px;display:flex;gap:18px;align-items:center;border:1px solid var(--border);background:var(--card)}
+.extension-tip>svg {color:var(--primary);flex-shrink:0}
+.extension-tip>div {flex:1}
+.extension-tip p {margin-top:3px}
+@container (max-width:810px) {
+  .account-shortcuts {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:640px) {
+  .account-panels {grid-template-columns:minmax(0,1fr);gap:14px}
+  .account-panels section {min-height:208px;gap:11px}
+  .account-shortcuts {gap:12px}
+  .account-shortcuts a {padding:15px}
+  .extension-tip {display:grid;grid-template-columns:auto 1fr;padding:20px}
+  .extension-tip button {grid-column:1/-1}
+  .customer-space main .bg-card.p-6 {padding:18px}
+}
+@media(max-width:480px) {
+  .customer-space main > div > :first-child {gap:10px}
+  .customer-space main > div > :first-child p {font-size:13px}
+  .customer-space main .rounded-xl.bg-card {border-radius:16px}
+}

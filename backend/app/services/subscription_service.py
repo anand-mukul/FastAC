@@ -3,17 +3,17 @@ FastAC — Subscription Service (Layer 4 Server-Side Verification)
 Handles plan lookups, active subscription lifecycle, plan switches, and subscription expiration.
 """
 
-import asyncio
 import json
 import time
-import zlib
-from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
-from sqlalchemy import select, and_, text
+from datetime import timedelta
+from typing import List, Optional, Tuple
+from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 
 from app.core.config import settings
+from app.services.access import day, CORE, lock_state, reconcile
+from app.models.access import AccessState
 from app.db.base import utc_now, ensure_utc
 from app.models.user import User
 from app.models.subscription import Plan, Subscription, UsageRecord
@@ -23,7 +23,6 @@ from app.schemas.payment import SubscriptionResponse
 
 _plans_cache: Optional[List[Plan]] = None
 _plans_cached_at: float = 0.0
-_free_sub_locks: Dict[str, asyncio.Lock] = {}
 
 
 class SubscriptionService:
@@ -142,97 +141,39 @@ class SubscriptionService:
             )
             return admin_sub, admin_plan
 
-        # Check short-TTL Redis subscription cache before querying DB
         from app.services.auth_cache import AuthCache
+        active = (select(Subscription).where(Subscription.user_id == user_id,
+                  Subscription.status == SubscriptionStatus.ACTIVE.value)
+                  .order_by(Subscription.created_at.desc()).limit(1)
+                  .execution_options(populate_existing=True))
 
-        sub = await AuthCache.get_subscription(user_id)
-        from_cache = sub is not None
-        if not from_cache:
-            query = (
-                select(Subscription)
-                .where(Subscription.user_id == user_id)
-                .order_by(Subscription.created_at.desc())
-            )
-            result = await db.execute(query)
-            sub = result.scalars().first()
+        def expired(row):
+            return (row.plan_id not in ("FREE", "FREE_TIER") and
+                    (not row.current_period_end or ensure_utc(row.current_period_end) <= now))
 
-        # Always check period expiration even when hydrated from cache (eliminates 60s expiry grace)
-        if sub and (sub.status or "").upper() == SubscriptionStatus.ACTIVE.value:
-            period_end = ensure_utc(sub.current_period_end)
-            if (sub.plan_id or "").upper() not in ("FREE", "FREE_TIER") and period_end and period_end <= now:
-                if from_cache:
-                    db_sub = (
-                        await db.execute(select(Subscription).where(Subscription.id == sub.id))
-                    ).scalars().first()
-                    if db_sub:
-                        db_sub.status = SubscriptionStatus.EXPIRED.value
-                        await db.commit()
-                else:
+        # Recheck inside the same account lock as payment activation. There must
+        # never be an intermediate commit between expiry and the fallback tier.
+        sub = await db.scalar(active)
+        if not sub or expired(sub):
+            await lock_state(db, user_id)
+            sub = await db.scalar(active.with_for_update())
+            if not sub or expired(sub):
+                if sub:
                     sub.status = SubscriptionStatus.EXPIRED.value
-                    await db.commit()
-                await AuthCache.invalidate_subscription(user_id)
-                sub = None
-
-        if not sub or (sub.status or "").upper() != SubscriptionStatus.ACTIVE.value:
-            # Serialize fallback Free subscription creation per user across async tasks and DB workers
-            if len(_free_sub_locks) > 1000:
-                _free_sub_locks.clear()
-            user_lock = _free_sub_locks.setdefault(user_id, asyncio.Lock())
-            async with user_lock:
-                bind = None
-                try:
-                    bind = db.get_bind()
-                except Exception:
-                    bind = None
-                if bind is not None and bind.dialect.name == "postgresql":
-                    lock_key = zlib.crc32(user_id.encode("utf-8")) & 0x7FFFFFFF
-                    await db.execute(text("SELECT pg_advisory_xact_lock(:lk)"), {"lk": lock_key})
-
-                recheck_res = await db.execute(
-                    select(Subscription)
-                    .where(
-                        and_(
-                            Subscription.user_id == user_id,
-                            Subscription.status == SubscriptionStatus.ACTIVE.value,
-                        )
-                    )
-                    .order_by(Subscription.created_at.desc())
-                )
-                sub = recheck_res.scalars().first()
-                if not sub:
-                    # Provision free subscription
-                    free_plan = await cls.get_plan_by_id(db, PlanTier.FREE.value)
-                    if not free_plan:
-                        free_plan = await cls.get_plan_by_id(db, "free")
-                    if not free_plan:
-                        raise HTTPException(
-                            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                            detail="Default Free plan is not seeded in database.",
-                        )
-
-                    # 10 years duration for free tier
-                    period_end = now + timedelta(days=3650)
-                    sub = Subscription(
-                        user_id=user_id,
-                        plan_id=free_plan.id,
-                        billing_provider="system",
-                        status=SubscriptionStatus.ACTIVE.value,
-                        current_period_start=now,
-                        current_period_end=period_end,
-                        cancel_at_period_end=False,
-                    )
-                    db.add(sub)
-                    await db.commit()
-                    await db.refresh(sub)
-
-        # Load associated plan
+                plan = await cls.get_plan_by_id(db, PlanTier.FREE.value)
+                if not plan:
+                    raise HTTPException(500, "Default Free plan is missing.")
+                sub = Subscription(user_id=user_id, plan_id=plan.id, billing_provider="system",
+                                   status=SubscriptionStatus.ACTIVE.value, current_period_start=now,
+                                   current_period_end=now + timedelta(days=3650), cancel_at_period_end=False)
+                await reconcile(db, user_id, plan)
+                db.add(sub)
+                await db.commit()
+                await AuthCache.invalidate_user(user_id)
+                return sub, plan
         plan = await cls.get_plan_by_id(db, sub.plan_id)
         if not plan:
-            plan = await cls.get_plan_by_id(db, PlanTier.FREE.value) or await cls.get_plan_by_id(db, "free")
-
-        if not from_cache and sub:
-            await AuthCache.set_subscription(user_id, sub)
-
+            raise HTTPException(503, "Subscription plan unavailable.")
         return sub, plan
 
     @classmethod
@@ -244,6 +185,7 @@ class SubscriptionService:
         provider: str = "razorpay",
         provider_sub_id: Optional[str] = None,
         duration_days: int = 30,
+        payment=None,
     ) -> Subscription:
         """
         Activates or upgrades a user to a target paid plan.
@@ -264,24 +206,25 @@ class SubscriptionService:
         else:
             calc_days = duration_days
 
+        state = await lock_state(db, user_id)
         # Deactivate previous active subscriptions while preserving unexpired renewal / prorated upgrade value
         old_subs_q = select(Subscription).where(
             and_(Subscription.user_id == user_id, Subscription.status == SubscriptionStatus.ACTIVE.value)
         )
         old_subs_res = await db.execute(old_subs_q)
         active_same = None
+        replaced_sub = None
         prorated_bonus_seconds = 0
         for s in old_subs_res.scalars().all():
             s_end = ensure_utc(s.current_period_end)
+            is_unexpired_paid = (
+                (s.plan_id or "").upper() not in ("FREE", "FREE_TIER")
+                and s_end is not None
+                and s_end > now
+            )
             if s.plan_id == plan.id and s_end and s_end > now:
                 active_same = s
-            elif (
-                s.plan_id != plan.id
-                and (s.plan_id or "").upper() not in ("FREE", "FREE_TIER")
-                and s_end
-                and s_end > now
-                and plan.price > 0
-            ):
+            elif is_unexpired_paid and plan.price > 0:
                 old_plan = await cls.get_plan_by_id(db, s.plan_id)
                 if old_plan and old_plan.price > 0:
                     old_int = (old_plan.billing_interval or "").upper()
@@ -295,8 +238,13 @@ class SubscriptionService:
                             prorated_bonus_seconds,
                             min(calc_days * 86400, int(credit_sec)),
                         )
+            if is_unexpired_paid and (
+                replaced_sub is None or s_end > ensure_utc(replaced_sub.current_period_end)
+            ):
+                replaced_sub = s
             s.status = SubscriptionStatus.EXPIRED.value
 
+        parent_sub = active_same or replaced_sub
         base_time = ensure_utc(active_same.current_period_end) if active_same else now
         period_end = base_time + timedelta(days=calc_days, seconds=prorated_bonus_seconds)
         new_sub = Subscription(
@@ -308,12 +256,21 @@ class SubscriptionService:
             current_period_start=now,
             current_period_end=period_end,
             cancel_at_period_end=False,
+            replaced_subscription_id=parent_sub.id if parent_sub else None,
+            replaced_plan_id=parent_sub.plan_id if parent_sub else None,
+            replaced_period_end=ensure_utc(parent_sub.current_period_end) if parent_sub else None,
         )
+        if plan.id == CORE and not active_same:
+            state.core_start, state.core_used = now, 0
+        await reconcile(db, user_id, plan)
         db.add(new_sub)
+        await db.flush()
+        if payment is not None:
+            payment.subscription_id = new_sub.id
         await db.commit()
         await db.refresh(new_sub)
         from app.services.auth_cache import AuthCache
-        await AuthCache.invalidate_subscription(user_id)
+        await AuthCache.invalidate_user(user_id)
         return new_sub
 
     @classmethod
@@ -332,8 +289,8 @@ class SubscriptionService:
 
     @classmethod
     async def get_usage_today(cls, db: AsyncSession, user_id: str) -> int:
-        """Counts all AI requests consumed by user today (UTC date)."""
-        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        """Counts all AI requests consumed by user today (IST date)."""
+        today_str = day(utc_now())
         query = select(UsageRecord).where(
             and_(UsageRecord.user_id == user_id, UsageRecord.date == today_str)
         )
@@ -354,7 +311,12 @@ class SubscriptionService:
             user = user_res.scalars().first()
         sub, plan = await cls.get_or_create_user_subscription(db, user_id, user=user)
         entitlements = json.loads(plan.feature_entitlements) if plan.feature_entitlements else []
-        usage_today = await cls.get_usage_today(db, user_id)
+        from app.services.meter import daily_count
+        usage_today = await daily_count(db, user_id, plan.id, day(utc_now()))
+        if plan.id == CORE:
+            state = await db.get(AccessState, user_id)
+            if state and state.core_start:
+                usage_today = state.core_used if utc_now() < ensure_utc(state.core_start) + timedelta(days=1) else 0
 
         if user and (user.role or "").upper() == UserRole.ADMIN.value:
             return SubscriptionResponse(
@@ -363,8 +325,8 @@ class SubscriptionService:
                 plan_name="Admin AutoPilot Pass",
                 billing_provider="internal",
                 status=SubscriptionStatus.ACTIVE.value,
-                current_period_start=sub.current_period_start,
-                current_period_end=sub.current_period_end,
+                current_period_start=ensure_utc(sub.current_period_start),
+                current_period_end=ensure_utc(sub.current_period_end),
                 cancel_at_period_end=False,
                 device_limit=999,
                 concurrent_session_limit=999,
@@ -392,8 +354,8 @@ class SubscriptionService:
             plan_name=plan.name,
             billing_provider=sub.billing_provider,
             status=sub.status,
-            current_period_start=sub.current_period_start,
-            current_period_end=sub.current_period_end,
+            current_period_start=ensure_utc(sub.current_period_start),
+            current_period_end=ensure_utc(sub.current_period_end),
             cancel_at_period_end=sub.cancel_at_period_end,
             device_limit=plan.device_limit,
             concurrent_session_limit=plan.concurrent_session_limit,

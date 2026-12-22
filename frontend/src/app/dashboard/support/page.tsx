@@ -7,7 +7,6 @@ import {
   LifeBuoy,
   Plus,
   RefreshCw,
-  ArrowRight,
 } from "lucide-react";
 import { supportApi, SupportTicketDetailItem } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -35,9 +34,10 @@ const CATEGORIES = [
 export default function CustomerSupportPage() {
   const router = useRouter();
   const [tickets, setTickets] = React.useState<SupportTicketDetailItem[]>([]);
-  const [refreshing, setRefreshing] = React.useState(false);
+  const [refreshing, setRefreshing] = React.useState(true);
+  const [failed, setFailed] = React.useState(false);
 
-  // New Ticket Modal State
+  // New ticket Modal State
   const [openModal, setOpenModal] = React.useState(false);
   const [subject, setSubject] = React.useState("");
   const [category, setCategory] = React.useState("billing_payment");
@@ -50,8 +50,9 @@ export default function CustomerSupportPage() {
       setRefreshing(true);
       const data = await supportApi.getTickets();
       setTickets(data);
-    } catch (err) {
-      console.error("Failed to load customer tickets:", err);
+      setFailed(false);
+    } catch {
+      setFailed(true);
     } finally {
       setRefreshing(false);
     }
@@ -89,9 +90,9 @@ export default function CustomerSupportPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Help & Support Desk</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Support</h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Submit support inquiries, track resolution status, and receive direct developer assistance.
+            Ask a question or check for replies from the team.
           </p>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -111,7 +112,7 @@ export default function CustomerSupportPage() {
             className="h-8 gap-1.5 text-xs shadow-xs"
           >
             <Plus className="size-3.5" />
-            <span>New Ticket</span>
+            <span>New ticket</span>
           </Button>
         </div>
       </div>
@@ -119,12 +120,12 @@ export default function CustomerSupportPage() {
       {/* Tickets List */}
       <div className="rounded-xl border border-border bg-card overflow-hidden">
         <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between">
-          <span className="font-semibold text-sm text-foreground">Your Support Inquiries</span>
-          <span className="font-mono text-sm text-muted-foreground">{tickets.length} Ticket(s)</span>
+          <span className="font-semibold text-sm text-foreground">Your tickets</span>
+          <span className="font-mono text-sm text-muted-foreground">{failed || refreshing ? "—" : tickets.length}</span>
         </div>
 
         <div className="divide-y divide-border/60">
-          {tickets.length > 0 ? (
+          {failed ? <p role="alert" className="p-5 text-sm">Tickets unavailable. Refresh to try again.</p> : refreshing ? <p role="status" className="p-5 text-sm">Loading tickets…</p> : tickets.length > 0 ? (
             tickets.map((ticket) => {
               const status = ticket.status.toLowerCase();
               let statusColor = "bg-primary/10 text-primary border-primary/20";
@@ -153,13 +154,12 @@ export default function CustomerSupportPage() {
                       <span>•</span>
                       <span className="">{ticket.category.replace(/_/g, " ")}</span>
                       <span>•</span>
-                      <span>{ticket.messages?.length || 0} message(s)</span>
+                      <span>{ticket.messages?.length || 0} {ticket.messages?.length === 1 ? "message" : "messages"}</span>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-3 text-sm text-muted-foreground font-mono self-start sm:self-auto">
-                    <span>{new Date(ticket.created_at).toLocaleDateString()}</span>
-                    <ArrowRight className="size-3.5 text-muted-foreground" />
+                    <span>{new Date(ticket.created_at).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"})}</span>
                   </div>
                 </Link>
               );
@@ -176,7 +176,7 @@ export default function CustomerSupportPage() {
         </div>
       </div>
 
-      {/* New Ticket Modal */}
+      {/* New ticket Modal */}
       <Dialog open={openModal} onOpenChange={setOpenModal}>
         <DialogContent className="sm:max-w-lg">
           <form onSubmit={handleCreateTicket}>

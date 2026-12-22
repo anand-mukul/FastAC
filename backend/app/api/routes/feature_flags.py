@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utc_now
 from app.db.session import get_db
-from app.models.feature_flag import FeatureFlag, FeatureFlagChange
+from app.models.feature_flag import FeatureFlag, FeatureFlagChange, CONFIG_KEYS
 from app.models.user import User
 from app.schemas.feature_flag import (
     FeatureFlagCreateRequest,
@@ -38,7 +38,7 @@ async def evaluate_feature_flags(
     """
     Evaluates active feature flags for the calling authenticated user based on role and rollout percentage.
     """
-    q = select(FeatureFlag)
+    q = select(FeatureFlag).where(FeatureFlag.key.notin_(CONFIG_KEYS))
     res = await db.execute(q)
     flags = res.scalars().all()
 
@@ -50,7 +50,8 @@ async def evaluate_feature_flags(
 
     evaluated = {}
     for f in flags:
-        if not f.is_enabled:
+        # No beta enrollment registry exists. Never make a private rollout public.
+        if not f.is_enabled or f.target_audience not in ("all", "internal_staff", "subscribers_only"):
             evaluated[f.key] = False
             continue
 
@@ -82,7 +83,7 @@ async def admin_list_feature_flags(
     db: AsyncSession = Depends(get_db),
 ):
     """Admin view of all server-side feature flags."""
-    q = select(FeatureFlag).order_by(FeatureFlag.created_at.desc())
+    q = select(FeatureFlag).where(FeatureFlag.key.notin_(CONFIG_KEYS)).order_by(FeatureFlag.created_at.desc())
     res = await db.execute(q)
     return res.scalars().all()
 
@@ -95,6 +96,8 @@ async def admin_create_feature_flag(
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new feature flag. Audited."""
+    if payload.key in CONFIG_KEYS:
+        raise HTTPException(400, "Reserved configuration key.")
     existing_q = select(FeatureFlag).where(FeatureFlag.key == payload.key)
     existing = (await db.execute(existing_q)).scalars().first()
     if existing:
@@ -136,7 +139,7 @@ async def admin_update_feature_flag(
     db: AsyncSession = Depends(get_db),
 ):
     """Modifies feature flag parameters, toggles state, and records change reason. Audited."""
-    q = select(FeatureFlag).where(FeatureFlag.id == flag_id)
+    q = select(FeatureFlag).where(FeatureFlag.id == flag_id, FeatureFlag.key.notin_(CONFIG_KEYS))
     res = await db.execute(q)
     flag = res.scalars().first()
     if not flag:

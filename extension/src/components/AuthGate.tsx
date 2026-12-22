@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, ExternalLink } from 'lucide-react';
+import { CircleHelp, Eye, EyeOff, ExternalLink } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AuthService, AuthRequestError } from '../services/auth-service';
 
@@ -9,12 +9,54 @@ const steps = {
   verify: ['Check your email', 'Verify email'],
   forgot: ['Forgot your password?', 'Send reset email'],
   reset: ['Set a new password', 'Update password'],
-  handoff: ['Link a web session', 'Link session'],
 } as const;
 type Step = keyof typeof steps;
 
+function SignInCodeHelp() {
+  const [mode, setMode] = useState<'closed' | 'preview' | 'pinned'>('closed');
+  const help = useRef<HTMLSpanElement>(null);
+  const open = mode !== 'closed';
+
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: PointerEvent) {
+      if (!help.current?.contains(event.target as Node)) setMode('closed');
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setMode('closed');
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+
+  return (
+    <span ref={help}
+      onPointerEnter={e => { if (e.pointerType === 'mouse' && !open) setMode('preview'); }}
+      onPointerLeave={() => { if (mode === 'preview' && !help.current?.matches(':focus-within')) setMode('closed'); }}
+    >
+      <button className="code-help" type="button" aria-label="How does web sign-in work?"
+        aria-describedby="code-help-text"
+        onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setMode('preview'); }}
+        onBlur={() => setMode('closed')}
+        onClick={() => setMode(mode === 'pinned' ? 'closed' : 'pinned')}
+      >
+        <CircleHelp size={17} aria-hidden="true" />
+      </button>
+      <span id="code-help-text" role="tooltip" hidden={!open}>
+        <strong>No code to copy</strong>
+        Sign in on the FastAC website in this browser, then choose “Connect extension”.
+        FastAC sends a one-time code here automatically. It expires in 60 seconds.
+      </span>
+    </span>
+  );
+}
+
 export function AuthGate() {
-  const { login, register, loginWithToken } = useAuth();
+  const { login, register } = useAuth();
   const [step, setStep] = useState<Step>('signin');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
@@ -83,8 +125,6 @@ export function AuthGate() {
         if (password !== confirm) throw new Error('Passwords must match.');
         await AuthService.resetPassword(code.trim(), password);
         go('signin', 'Password updated. Sign in with your new password.');
-      } else {
-        await loginWithToken(code.trim());
       }
     } catch (err) {
       if (err instanceof AuthRequestError) {
@@ -119,7 +159,6 @@ export function AuthGate() {
       {verifying && (
         <p>Open the verification link sent to <strong>{email}</strong> and confirm your address, or paste the token here.</p>
       )}
-      {step === 'handoff' && <p>Paste a single-use handoff code from your signed-in FastAC portal.</p>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       <form aria-busy={busy} onSubmit={event => { event.preventDefault(); void submit(); }}>
@@ -134,8 +173,8 @@ export function AuthGate() {
               <input type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />
             </label>
           )}
-          {(verifying || resetting || step === 'handoff') && (
-            <label>{verifying ? 'Verification token' : resetting ? 'Reset token' : 'Handoff code'}
+          {(verifying || resetting) && (
+            <label>{verifying ? 'Verification token' : 'Reset token'}
               <input required spellCheck={false} autoCapitalize="none" autoComplete="one-time-code"
                 value={code} onChange={e => setCode(e.target.value)} />
             </label>
@@ -182,8 +221,11 @@ export function AuthGate() {
         </fieldset>
       </form>
       {signingIn && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">
-          <button type="button" disabled={busy} onClick={() => go('handoff')}>Use handoff code</button>
+        <div className="code-option">
+          <a href={AuthService.getWebPortalUrl() + '/login?connect=extension'} target="_blank" rel="noopener noreferrer">
+            Connect my web account
+          </a>
+          <SignInCodeHelp />
         </div>
       )}
     </main>

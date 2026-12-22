@@ -1,0 +1,228 @@
+.plans {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.intro {
+  display: flex;
+  gap: 24px 40px;
+  justify-content: space-between;
+  align-items: end;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+}
+.intro :is(h1,h2) {
+  font-weight: 550;
+  line-height: 1.08;
+  letter-spacing: -.055em;
+  font-size: clamp(36px, 4.2vw, 64px);
+}
+.intro em {font-weight: 400; color: var(--primary)}
+.intro > div:first-child p {
+  margin-top: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.coupon {max-width: 100%}
+.coupon > div {flex-direction: column; align-items: flex-end}
+.coupon input {
+  background: var(--card);
+  border: 1px solid var(--input);
+  border-radius: 10px;
+  min-height: 44px;
+  max-width: 100%;
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--card);
+}
+.options article {
+  border: none;
+  border-radius: 21px;
+  padding: clamp(22px, 2.6vw, 40px);
+  background: transparent;
+  position: relative;
+}
+.options article:nth-child(2)::before {
+  content: "";
+  position: absolute;
+  inset: 8% auto 8% 0;
+  width: 1px;
+  background: var(--border);
+}
+.options article[data-featured=true] {
+  background: #071c19;
+  color: #f5faf6;
+  --muted-foreground: #c1d7ce;
+  --primary: #95ffce;
+  --primary-foreground: #071c19;
+  --border: #34524a;
+}
+.options article[data-selected=true] {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.options h3 {
+  font-size: 1.45rem;
+  letter-spacing: -.04em;
+  font-weight: 550;
+}
+.current {
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 550;
+}
+.price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  margin-block: 24px;
+}
+.price > span:first-child {
+  font-size: clamp(44px, 4.2vw, 64px);
+  letter-spacing: -.05em;
+  font-weight: 540;
+  line-height: 1;
+  font-variant-numeric: proportional-nums;
+}
+.price > span:first-child > span {
+  font-size: .65em;
+  vertical-align: .33em;
+  margin-inline-end: .12em;
+  letter-spacing: normal;
+}
+.price del {font-size: 16px}
+.traces {
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: min(33%, 138px);
+  border-start-end-radius: inherit;
+  color: #7bfac6;
+  opacity: .34;
+  mask-image: linear-gradient(215deg, black 15%, transparent 94%);
+  pointer-events: none;
+}
+.benefits {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font-size: 15px;
+  gap: 10px;
+  margin-bottom: 30px;
+  line-height: 1.5;
+}
+.benefits li:first-child {
+  font-size: 17px;
+  letter-spacing: -.025em;
+  font-weight: 550;
+}
+.benefits li:nth-child(2) {
+  color: var(--muted-foreground);
+  margin-top: -6px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+.options article :is(a,button) {
+  white-space: normal;
+  border-radius: 999px;
+  height: auto;
+  min-height: 46px;
+  padding-block: 10px;
+  text-align: center;
+  line-height: 1.35;
+}
+.options article:first-child a {background: transparent; border-color: var(--input)}
+.options article:first-child a:hover {background: var(--accent)}
+.options article[data-featured=true] button {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.options article[data-featured=true] button:hover {background: #c7ffe5}
+.plans summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  min-height: 52px;
+  font-size: 16px;
+  letter-spacing: -.015em;
+  color: var(--foreground);
+  cursor: pointer;
+}
+.plans summary::-webkit-details-marker {display: none}
+.plans summary::after {
+  content: "";
+  height: 30px;
+  width: 30px;
+  background: linear-gradient(currentColor 0 0) center / 13px 1.5px no-repeat,
+              linear-gradient(currentColor 0 0) center / 1.5px 13px no-repeat;
+}
+.plans details[open] summary::after {
+  background: linear-gradient(currentColor 0 0) center / 13px 1.5px no-repeat;
+}
+.plans details {border-bottom: 1px solid var(--border); padding-bottom: 10px}
+.plans details[open] {padding-bottom: 20px}
+.plans summary:is(:hover,:focus-visible) {color: var(--primary)}
+.plans table {table-layout: fixed; margin-top: 12px}
+.plans :is(th,td) {
+  padding: 14px 10px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.plans th:first-child {text-align: left; width: 30%; padding-left: 0}
+.terms, .terms > div {
+  display: flex;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  font-size: 14px;
+  color: var(--muted-foreground);
+}
+.terms p {line-height: 1.6; max-width: 80ch; text-wrap: pretty}
+.terms a {text-underline-offset: 4px; text-decoration: underline; text-decoration-color: var(--input)}
+.terms a:hover {color: var(--primary); text-decoration-color: currentColor}
+@media (min-width: 768px) and (max-width: 1150px) {
+  /* Keep allowance rows aligned when a crossed-out price needs extra room. */
+  .options:has(del) .price > span:last-child {flex-basis: 100%}
+}
+@media (max-width: 1023px) {
+  .options article {padding: 24px 18px}
+  .price > span:first-child {font-size: 40px}
+  .benefits {font-size: 14px}
+  .benefits li:first-child {font-size: 15px}
+  .coupon > div {align-items: start}
+}
+@media (max-width: 767px) {
+  .intro {gap: 20px; padding-bottom: 0}
+  .plans {gap: 18px}
+  .coupon {width: 100%}
+  .coupon > div > div {width: 100%; gap: 8px}
+  .coupon input {flex: 1; min-width: 106px; font-size: 16px}
+  .options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    background: none;
+    border: 0;
+  }
+  .options article {
+    padding: 22px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    border-radius: 18px;
+  }
+  .options article:nth-child(2)::before {display: none}
+  .options h3 {font-size: 21px}
+  .price {margin-block: 16px}
+  .benefits {margin-bottom: 20px; gap: 8px}
+  .benefits li:nth-child(2) {padding-bottom: 16px; margin-bottom: 8px}
+  .plans :is(th,td) {font-size: 12px; padding: 12px 3px; hyphens: auto}
+  .plans th:first-child {width: 28%}
+  .terms p {font-size: 13px}
+}

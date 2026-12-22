@@ -1,8 +1,7 @@
 import React from "react";
-import Link from "next/link";
 import { ShieldCheck, Lock, Eye } from "lucide-react";
 import type { Metadata } from "next";
-import { PublicPolicyShell, SUPPORT_EMAIL } from "@/components/public/policy-layout";
+import { PolicyContact, PublicPolicyShell, SUPPORT_EMAIL } from "@/components/public/policy-layout";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = buildPageMetadata({
@@ -91,7 +90,7 @@ export default function PrivacyPolicyPage() {
             <strong className="text-foreground">Account Information:</strong> When registering an account, we store your display name, email address, securely hashed password (Argon2id), and authentication method (email or Google sign-in).
           </li>
           <li>
-            <strong className="text-foreground">Device Licensing Metadata:</strong> To enforce plan device limits (1 device on Free Tier / Core Pass; 3 devices on AutoPilot Pass), we store an installation identifier, browser/OS family metadata, extension version, and last active timestamp.
+            <strong className="text-foreground">Device Licensing Metadata:</strong> To enforce plan device limits (1 device on Free Tier / Core Pass; 3 devices on AutoPilot Pass), we store an installation identifier, browser/OS family metadata, extension version, last active timestamp, public installation key, approval status and device switching limits. The private key stays in the browser profile. If you link Google, we store the Google account identifier to recognize future sign-ins.
           </li>
           <li>
             <strong className="text-foreground">Payment Audit Metadata:</strong> When purchasing a pass via Razorpay, we record order IDs, payment IDs, coupon codes, pass tier, currency, amount, and verification timestamps for billing history and refund support. We never collect, process, or store card numbers, CVVs, netbanking logins, or UPI credentials.
@@ -146,7 +145,7 @@ export default function PrivacyPolicyPage() {
         </h2>
         <p>
           You may request full account deletion or data export at any time by emailing{" "}
-          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-foreground underline underline-offset-4 decoration-border hover:text-foreground font-mono">
+          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-foreground underline underline-offset-4 decoration-border hover:text-primary">
             {SUPPORT_EMAIL}
           </a>{" "}
           from your registered email address. Account profiles, active sessions, and linked device records are permanently deleted within 48 business hours (excluding statutory transaction audit entries required by payment regulations).
@@ -169,16 +168,9 @@ export default function PrivacyPolicyPage() {
           Privacy Inquiries &amp; Digital Contact
         </h2>
         <p>
-          For privacy questions, compliance verification, or data deletion requests, reach our support desk electronically:
+          For privacy questions, compliance verification, or data deletion requests, contact our support team.
         </p>
-        <div className="p-4 rounded-xl bg-card border border-border font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-foreground underline underline-offset-4 decoration-border hover:text-foreground">
-            {SUPPORT_EMAIL}
-          </a>
-          <Link href="/contact" className="text-muted-foreground hover:text-foreground transition">
-            Open Contact Center →
-          </Link>
-        </div>
+        <PolicyContact />
       </section>
     </PublicPolicyShell>
   );
