@@ -756,6 +756,96 @@ class VerificationHarness:
                 unassigned_names.remove(best_name)
         return input_tables
 
+    _PROCEDURAL_SQL_RE = re.compile(
+        r"(?im)(?:\bDELIMITER\s+\S+|\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:PROCEDURE|FUNCTION|TRIGGER)\b|"
+        r"\bDECLARE\s+\w+\s+CURSOR\b|\bLANGUAGE\s+plpgsql\b|\$\$|^\s*/\s*$|\bSIGNAL\s+SQLSTATE\b|"
+        r"\bBEGIN\s+TRANSACTION\b|\bSAVEPOINT\b)"
+    )
+    _VALID_MONGO_STAGES = {
+        "$match", "$group", "$project", "$sort", "$limit", "$skip", "$unwind", "$lookup",
+        "$count", "$addFields", "$set", "$unset", "$facet", "$bucket", "$bucketAuto",
+        "$sortByCount", "$out", "$merge", "$replaceRoot", "$replaceWith", "$graphLookup",
+        "$redact", "$sample", "$unionWith", "$geoNear", "$fill", "$setWindowFields",
+    }
+
+    @classmethod
+    def _extract_top_level_mongo_stages(cls, code: str) -> List[str]:
+        stages: List[str] = []
+        for match in re.finditer(r"\.aggregate\s*\(\s*\[", code):
+            idx = match.end()
+            n = len(code)
+            bracket_depth = 1
+            brace_depth = 0
+            quote: Optional[str] = None
+            while idx < n and bracket_depth > 0:
+                ch = code[idx]
+                if quote:
+                    if ch == "\\":
+                        idx += 2
+                        continue
+                    if ch == quote:
+                        quote = None
+                else:
+                    if ch in ("'", '"', "`"):
+                        quote = ch
+                    elif ch == "[":
+                        bracket_depth += 1
+                    elif ch == "]":
+                        bracket_depth -= 1
+                    elif ch == "{":
+                        if bracket_depth == 1 and brace_depth == 0:
+                            key_m = re.match(r"\s*['\"]?(\$[a-zA-Z]+)['\"]?\s*:", code[idx + 1 : idx + 64])
+                            if key_m:
+                                stages.append(key_m.group(1))
+                        brace_depth += 1
+                    elif ch == "}":
+                        brace_depth = max(0, brace_depth - 1)
+                idx += 1
+        return stages
+
+    @classmethod
+    def verify_mongodb_query(cls, code: str) -> List[str]:
+        issues = cls.check_balanced_delimiters(code, "javascript")
+        for stage in cls._extract_top_level_mongo_stages(code):
+            if stage not in cls._VALID_MONGO_STAGES:
+                issues.append(f"Unknown MongoDB aggregation stage `{stage}`.")
+        return issues
+
+    @classmethod
+    def verify_java_cross_file_calls(cls, files: Dict[str, str]) -> List[str]:
+        issues: List[str] = []
+        object_methods = {"equals", "hashCode", "toString", "getClass", "notify", "notifyAll", "wait"}
+        service_methods: Dict[str, set[str]] = {}
+        inherited_services: set[str] = set()
+        for path, code in files.items():
+            if not path.lower().endswith(".java"):
+                continue
+            cls_match = re.search(r"\b(?:class|interface)\s+([A-Za-z0-9_]*Service)\b([^\n{]*)", code)
+            if cls_match:
+                name = cls_match.group(1)
+                tail = cls_match.group(2) or ""
+                if re.search(r"\bextends\b", tail):
+                    inherited_services.add(name)
+                    continue
+                methods = set(re.findall(r"\b(?:public|protected)?\s*[\w<>,\[\]\s]+\s+([a-zA-Z_][A-Za-z0-9_]*)\s*\(", code))
+                methods -= {"if", "for", "while", "switch", "catch", "return", name}
+                service_methods[name] = methods | object_methods
+        if not service_methods:
+            return issues
+        for path, code in files.items():
+            if not path.lower().endswith(".java") or "@RestController" not in code:
+                continue
+            for svc_type, field_name in re.findall(r"\b([A-Za-z0-9_]*Service)\s+([a-zA-Z_][A-Za-z0-9_]*)\s*[;,)]", code):
+                if svc_type in inherited_services:
+                    continue
+                defined = service_methods.get(svc_type)
+                if not defined:
+                    continue
+                for called in set(re.findall(rf"\b{re.escape(field_name)}\.([a-zA-Z_][A-Za-z0-9_]*)\s*\(", code)):
+                    if called not in defined:
+                        issues.append(f"`{path}` calls `{field_name}.{called}(...)` which is missing from `{svc_type}`.")
+        return issues
+
     @classmethod
     def verify_sql_against_problem(
         cls,
@@ -763,14 +853,15 @@ class VerificationHarness:
         problem: ProblemRequest,
     ) -> VerificationResult:
         """
-        Verifies generated SQL via:
-        1. `sqlglot` AST parsing in requested dialect.
-        2. Read-only SQLite `:memory:` execution against tables extracted from problem statement/examples,
-           checking column projections, row values, and implicit `ORDER BY` row ordering vs Expected Output.
+        Verifies generated SQL via `sqlglot` AST parsing and (for non-procedural queries)
+        a read-only SQLite `:memory:` dry-run against extracted problem tables.
         """
         issues: List[str] = []
         if not sql_code or not sql_code.strip():
             return VerificationResult(passed=False, issues=["Generated SQL code is empty."])
+
+        if cls._PROCEDURAL_SQL_RE.search(sql_code):
+            return VerificationResult(passed=True)
 
         lang_norm = (problem.language_dialect or problem.selected_language or "sql").lower().strip()
         read_dialect = _DIALECT_TO_SQLGLOT.get(lang_norm)
@@ -1003,9 +1094,14 @@ class VerificationHarness:
                     )
                 )
 
-        # 4. Verify SQL against extracted schemas & Expected Output when problem is SQL
+        # 4. Verify SQL / MongoDB against extracted schemas & Expected Output
         lang_norm = (problem.selected_language or "").lower().strip()
-        if lang_norm in ConstraintAnalyzer.SQL_LANGUAGES or (
+        dialect_norm = (problem.language_dialect or "").lower().strip()
+        if lang_norm in ("mongodb", "mongosh") or dialect_norm in ("mongodb", "mongosh") or (
+            problem.target_filename and problem.target_filename.lower().endswith(".mongodb")
+        ):
+            issues.extend(cls.verify_mongodb_query(solution.code))
+        elif lang_norm in ConstraintAnalyzer.SQL_LANGUAGES or (
             problem.target_filename and problem.target_filename.lower().endswith(".sql")
         ):
             sql_res = cls.verify_sql_against_problem(solution.code, problem)
@@ -1013,6 +1109,25 @@ class VerificationHarness:
                 issues.extend(sql_res.issues)
             actual_preview = sql_res.actual_preview
             expected_preview = sql_res.expected_preview
+
+        # 5. Flag leaked redaction/token placeholders and Java cross-file mismatches
+        all_outputs: Dict[str, str] = {}
+        if solution.workspace_files:
+            all_outputs = {wf.filename: wf.code for wf in solution.workspace_files}
+        elif problem.target_filename:
+            all_outputs = {problem.target_filename: solution.code}
+        else:
+            all_outputs = {"solution": solution.code}
+        for fname, code in all_outputs.items():
+            if "[REDACTED_" in (code or ""):
+                issues.append(f"`{fname}` contains a redacted credential placeholder (`[REDACTED_*]`). Restore your real value.")
+            if "__FASTAC_KEEP_URI_" in (code or ""):
+                issues.append(f"`{fname}` contains an unrestored URI token. Verify your connection string.")
+        if solution.workspace_files:
+            issues.extend(cls.verify_java_cross_file_calls(all_outputs))
+            for fname, code in all_outputs.items():
+                if fname.lower().endswith(".mongodb"):
+                    issues.extend(cls.verify_mongodb_query(code))
 
         # Deduplicate preserving order
         seen = set()

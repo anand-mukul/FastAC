@@ -35,7 +35,6 @@ from app.schemas.project import (
     ProjectResponse,
 )
 from app.ai.provider import AIProvider
-from app.ai.openrouter_provider import is_free_openrouter_model
 from app.core.security import (
     check_rate_limit_async,
     read_upload_bounded,
@@ -57,7 +56,6 @@ from app.services.entitlement_service import (
     get_authorized_provider,
     require_feature_entitlement,
     enforce_daily_quota,
-    verify_byok_entitlement,
     require_verified_email,
 )
 from app.services.analytics.event_collector import EventCollector
@@ -278,7 +276,6 @@ async def plan_task(
         Depends(verify_request_size),
         Depends(require_feature_entitlement("project_intelligence")),
         Depends(enforce_daily_quota("project_intelligence")),
-        Depends(verify_byok_entitlement),
     ],
 )
 async def generate_patches(
@@ -472,7 +469,6 @@ async def rollback_patch(
         Depends(verify_request_size),
         Depends(require_feature_entitlement("project_intelligence")),
         Depends(enforce_daily_quota("project_intelligence")),
-        Depends(verify_byok_entitlement),
     ],
 )
 async def diagnose_and_fix(
@@ -547,7 +543,6 @@ async def clear_ephemeral_context(
         Depends(verify_request_size),
         Depends(require_verified_email),
         Depends(require_feature_entitlement("project_intelligence")),
-        Depends(verify_byok_entitlement),
     ],
 )
 async def generate_ephemeral_blueprint(
@@ -722,7 +717,6 @@ def _resolve_canonical_java_package(
         Depends(require_verified_email),
         Depends(require_feature_entitlement("project_intelligence")),
         Depends(enforce_daily_quota("generate")),
-        Depends(verify_byok_entitlement),
     ],
 )
 async def complete_ephemeral_file(
@@ -1035,7 +1029,7 @@ async def complete_ephemeral_file(
             prompt=file_prompt,
             system_prompt=system_prompt,
             primary_provider=provider,
-            is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
+            is_free_tier=False,
             user_id=user.id,
             request=request,
             response=response,
@@ -1162,7 +1156,7 @@ async def complete_ephemeral_file(
                     "You are a Principal Compiler & Software Engineer. Fix syntax and duplicate symbol errors while preserving full functionality."
                 ),
                 primary_provider=provider,
-                is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
+                is_free_tier=False,
                 user_id=user.id,
                 request=request,
                 response=response,

@@ -28,7 +28,7 @@ class OpenAIProvider(AIProvider):
     ):
         raw_key = api_key.strip() if (api_key and isinstance(api_key, str)) else None
         self._api_key = raw_key or settings.OPENAI_API_KEY
-        self._model_name = model_name or settings.OPENAI_MODEL or "gpt-4o-mini"
+        self._model_name = model_name or settings.OPENAI_MODEL or "gpt-6-luna"
         self._base_url = (
             base_url
             or "https://api.openai.com/v1"
@@ -50,9 +50,7 @@ class OpenAIProvider(AIProvider):
 
     def _get_headers(self) -> Dict[str, str]:
         if not self._has_valid_key():
-            raise ValueError(
-                "OpenAI API key is not configured. Please add your key in Settings > Bring Your Own Key."
-            )
+            raise ValueError("OpenAI API key is not configured on the server.")
         return {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",

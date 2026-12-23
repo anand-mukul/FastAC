@@ -288,8 +288,7 @@ _NORMALIZED_LOGGERS = {
     "app.ai.openai_provider": "fastac.ai.openai",
     "app.ai.anthropic_provider": "fastac.ai.anthropic",
     "app.ai.deepseek_provider": "fastac.ai.deepseek",
-    "app.ai.xai_provider": "fastac.ai.xai",
-    "app.ai.openrouter_provider": "fastac.ai.openrouter",
+    "app.ai.router": "fastac.ai.router",
     "app.core.security": "fastac.security",
 }
 

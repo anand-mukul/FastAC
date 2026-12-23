@@ -30,6 +30,8 @@ import {
   interactionApi,
   ApiError,
   type PersonalOffer,
+  type TopupConfig,
+  type TopupPack,
   SubscriptionSummary,
   parseErrorMessage,
   PLAN_FREE,
@@ -42,9 +44,9 @@ import { toast } from "sonner";
 
 
 const defaults = [
-  {id: PLAN_FREE, name:"Free", price:0, duration:"Always free", solves:5, devices:1, action:"Create account", features:["Code templates", "Copy and paste solutions"]},
-  {id: PLAN_CORE_PASS, name:"Core", price:21, duration:"24 hours", solves:25, devices:1, action:"Unlock 24h Pass", features:["Insert code into Monaco", "Debug and optimize code"]},
-  {id: PLAN_AUTOPILOT_PASS, name:"AutoPilot", price:61, duration:"7 days", solves:100, devices:3, action:"Unlock AutoPilot", features:["Everything in Core", "Multi-file projects and personal API keys"]},
+  { id: PLAN_FREE, name: "Free", price: 0, duration: "Always free", solves: 3, devices: 1, tier: "Standard", action: "Create account", features: ["Code templates", "Copy and paste solutions"] },
+  { id: PLAN_CORE_PASS, name: "Core", price: 21, duration: "24 hours", solves: 25, devices: 1, tier: "High", action: "Unlock 24h Pass", features: ["Insert code into Monaco", "Debug and optimize code"] },
+  { id: PLAN_AUTOPILOT_PASS, name: "AutoPilot", price: 61, duration: "7 days", solves: 200, devices: 3, tier: "Max", action: "Unlock AutoPilot", features: ["Everything in Core", "Multi-file projects"] },
 ];
 interface PricingTableProps {
   landing?: boolean;
@@ -126,25 +128,30 @@ export function PricingTable({
 }: PricingTableProps) {
   const router = useRouter();
   const { user, isLoading } = useAuth();
-  const [snapshot, setSnapshot] = useState<{uid: string; sub: SubscriptionSummary}>();
-  const [personal, setPersonal] = useState<{uid: string; offer: PersonalOffer | null}>();
-  const [couponInput, setCouponInput] = useState<{uid?: string; value: string} | null>(null);
+  const [snapshot, setSnapshot] = useState<{ uid: string; sub: SubscriptionSummary }>();
+  const [personal, setPersonal] = useState<{ uid: string; offer: PersonalOffer | null }>();
+  const [couponInput, setCouponInput] = useState<{ uid?: string; value: string } | null>(null);
   const [checking, setChecking] = useState<string>();
   const [offerError, setOfferError] = useState<string>();
   const [guestOffer, setGuestOffer] = useState(false);
   const uid = user?.id;
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof subscriptionApi.getPlans>>>();
+  const [topups, setTopups] = useState<TopupConfig>({ enabled: false, packs: [] });
   useEffect(() => {
     let live = true;
     async function loadPlans() {
       try {
-        const prices = await subscriptionApi.getPlans();
+        const [prices, boost] = await Promise.all([
+          subscriptionApi.getPlans(),
+          paymentsApi.getTopups().catch(() => null),
+        ]);
         if (live && Array.isArray(prices)) setCatalog(prices);
+        if (live && boost) setTopups(boost);
       } catch { /* The server also verifies the price at checkout. */ }
     }
     void loadPlans();
-    window.addEventListener("focus",loadPlans);
-    return () => {live = false; window.removeEventListener("focus",loadPlans);};
+    window.addEventListener("focus", loadPlans);
+    return () => { live = false; window.removeEventListener("focus", loadPlans); };
   }, []);
   const plans = defaults.map(plan => {
     const row = catalog?.find(item => item.id === plan.id);
@@ -155,11 +162,12 @@ export function PricingTable({
       ...(permissions.includes("fix") && permissions.includes("optimize") ? ["Debug and optimize code"] :
         permissions.includes("fix") ? ["Debug code"] : permissions.includes("optimize") ? ["Optimize code"] : []),
       ...(permissions.includes("project_intelligence") ? ["Multi-file projects"] : []),
-      ...(permissions.includes("byok") ? ["Personal API keys"] : []),
     ];
-    return {...plan, features, price: row ? row.price / 100 : plan.price, available: !catalog || !!row?.active,
+    return {
+      ...plan, features, price: row ? row.price / 100 : plan.price, available: !catalog || !!row?.active,
       solves: row?.ai_usage_limit ?? plan.solves, devices: row?.device_limit ?? plan.devices,
-      permissions: row?.feature_entitlements};
+      permissions: row?.feature_entitlements
+    };
   });
   const currentSub = providedSub ?? (snapshot && snapshot.uid === uid ? snapshot.sub : null);
   const offer = personal && personal.uid === uid ? personal.offer : null;
@@ -190,7 +198,7 @@ export function PricingTable({
         return;
       }
       try {
-        const {offer: result} = await interactionApi.offer(ticket);
+        const { offer: result } = await interactionApi.offer(ticket);
         if (!live || seq !== sequence) return;
         setOfferError(undefined);
         setPersonal({ uid, offer: result });
@@ -236,7 +244,7 @@ export function PricingTable({
     if (!applied || plan.price <= 0 || (applied.plan && applied.plan !== plan.id)) return plan.price;
     return (Math.ceil(originalPaise(plan) / 2) / 100).toFixed(2);
   }
-  const setCouponCode = (value: string) => setCouponInput({uid, value});
+  const setCouponCode = (value: string) => setCouponInput({ uid, value });
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
 
   const [sandboxOrder, setSandboxOrder] = useState<SandboxOrder | null>(null);
@@ -244,7 +252,7 @@ export function PricingTable({
   async function checkBeforeRetry(orderId: string) {
     setChecking(uid);
     try {
-      const {status} = await paymentsApi.check(orderId);
+      const { status } = await paymentsApi.check(orderId);
       if (status === "ACTIVE") {
         window.location.reload();
       } else if (status === "UNPAID") {
@@ -280,15 +288,15 @@ export function PricingTable({
 
       const displayedPaise = originalPaise(plan);
       if (order.plan_id !== planId || order.currency !== "INR" ||
-          !Number.isSafeInteger(order.amount) || order.amount <= 0 ||
-          !Number.isSafeInteger(order.discount_amount) || order.discount_amount < 0 ||
-          order.amount + order.discount_amount !== displayedPaise ||
-          (applied && order.amount !== Math.round(Number(price(plan)) * 100))) {
+        !Number.isSafeInteger(order.amount) || order.amount <= 0 ||
+        !Number.isSafeInteger(order.discount_amount) || order.discount_amount < 0 ||
+        order.amount + order.discount_amount !== displayedPaise ||
+        (applied && order.amount !== Math.round(Number(price(plan)) * 100))) {
         throw new Error("The order differs from the displayed price or plan. Refresh pricing before continuing.");
       }
 
       if (applied && uid) {
-        setPersonal({uid, offer: {...applied, plan: plan.id, original_price_paise: displayedPaise}});
+        setPersonal({ uid, offer: { ...applied, plan: plan.id, original_price_paise: displayedPaise } });
       }
       const isPlaceholderKey =
         !order.key_id ||
@@ -424,19 +432,93 @@ export function PricingTable({
     }
   };
 
-  const selectedPlan = plans.find(plan=>plan.id === initialPlanId && plan.price > 0);
+  const handleTopupCheckout = async (pack: TopupPack) => {
+    const planId = `TOPUP:${pack.id}`;
+    if (!user) {
+      toast.info("Please sign in to buy a boost pack.");
+      router.push(`/login?redirect=${encodeURIComponent("/pricing")}`);
+      return;
+    }
+    try {
+      setLoadingPlan(planId);
+      const order = await paymentsApi.createOrder(planId);
+      if (order.plan_id !== planId || order.currency !== "INR" || order.amount !== pack.price_paise || order.discount_amount !== 0) {
+        throw new Error("The order differs from the displayed boost pack price. Refresh and retry.");
+      }
+      const isPlaceholderKey =
+        !order.key_id ||
+        order.key_id.startsWith("rzp_test_your_") ||
+        order.key_id.startsWith("rzp_test_fastac_sandbox") ||
+        order.key_id.includes("placeholder");
+      if (isPlaceholderKey && process.env.NODE_ENV !== "production") {
+        setSandboxOrder({
+          orderId: order.order_id,
+          planId,
+          planName: `${pack.name} (+${pack.requests} requests)`,
+          amount: order.amount,
+          currency: order.currency,
+          keyId: order.key_id,
+        });
+        return;
+      }
+      if (isPlaceholderKey) throw new Error("Checkout is unavailable. Please try again later.");
+      if (order.resumed && !(await checkBeforeRetry(order.order_id))) return;
+      const scriptReady = await loadRazorpayScript();
+      if (!scriptReady || !(window as any).Razorpay) {
+        toast.error("Razorpay checkout script could not load. Please disable adblockers and retry.");
+        return;
+      }
+      const rzp = new (window as any).Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: "FastAC",
+        description: `${pack.name} (+${pack.requests} requests)`,
+        order_id: order.order_id,
+        prefill: { name: user.display_name || "", email: user.email || "" },
+        theme: { color: "#6366f1" },
+        handler: async (response: any) => {
+          try {
+            if (response.razorpay_order_id !== order.order_id) {
+              throw new Error("Order reference mismatch.");
+            }
+            const verified = await paymentsApi.verify({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              plan_id: planId,
+            });
+            if (!verified.success) throw new Error("Payment verification incomplete.");
+            toast.success(`${pack.name} added to your credit balance.`);
+            if (onSuccess) onSuccess();
+            window.location.reload();
+          } catch {
+            await checkBeforeRetry(order.order_id);
+            setChecking(uid);
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      toast.error(parseErrorMessage(err, "Failed to initiate boost pack checkout."));
+    } finally {
+      setLoadingPlan(null);
+    }
+  };
+
+  const selectedPlan = plans.find(plan => plan.id === initialPlanId && plan.price > 0);
 
   const coupon = (
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {selectedPlan && <p role="status" className="text-sm">
-          You selected the {selectedPlan.name} pass. {autoCheckout && "Review the price before continuing."}
-        </p>}
-        <div className="flex flex-wrap items-center gap-3">
-          <label htmlFor="coupon" className="text-sm font-medium">Coupon code</label>
-          <Input type="text" id="coupon" className="w-44" autoComplete="off" placeholder="Optional" value={couponCode} onChange={e => setCouponCode(e.target.value.toUpperCase())}/>
-          {couponCode && <Button variant="ghost" onClick={()=>setCouponCode("")}>Clear</Button>}
-        </div>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      {selectedPlan && <p role="status" className="text-sm">
+        You selected the {selectedPlan.name} pass. {autoCheckout && "Review the price before continuing."}
+      </p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="coupon" className="text-sm font-medium">Coupon code</label>
+        <Input type="text" id="coupon" className="w-44" autoComplete="off" placeholder="Optional" value={couponCode} onChange={e => setCouponCode(e.target.value.toUpperCase())} />
+        {couponCode && <Button variant="ghost" onClick={() => setCouponCode("")}>Clear</Button>}
       </div>
+    </div>
   );
 
   return (
@@ -466,9 +548,15 @@ export function PricingTable({
       </p>}
       {currentSub && currentSub.plan_id !== PLAN_FREE && <p className="text-center text-sm">
         {currentSub.plan_name} · {currentSub.remaining_quota_today} of {currentSub.ai_usage_limit} requests left
+        {(currentSub.credit_balance ?? 0) > 0 && <> · +{currentSub.credit_balance} boost</>}
         {currentSub.current_period_end && <> · Expires {new Date(currentSub.current_period_end).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</>}
         <Link href="/dashboard/subscription" className="ml-3 underline">Manage pass</Link>
       </p>}
+      {currentSub && currentSub.plan_id === PLAN_FREE && (currentSub.credit_balance ?? 0) > 0 && (
+        <p className="text-center text-sm text-muted-foreground">
+          You have {currentSub.credit_balance} paused boost credits. Activate Core or AutoPilot to use them.
+        </p>
+      )}
       {!landing && coupon}
       {currentSub && currentSub.plan_id !== PLAN_FREE && (
         <p className="text-center text-sm text-muted-foreground">
@@ -501,25 +589,73 @@ export function PricingTable({
                 <span className="text-sm text-muted-foreground">{landing && plan.price > 0 ? "for " : ""}{plan.duration}</span>
               </p>
               <ul className={landing ? pricing.benefits : "my-6 flex-1 space-y-3 border-t pt-5 text-sm leading-relaxed"}>
-                {[plan.solves + (plan.id === PLAN_CORE_PASS ? " AI requests per pass" : " AI requests per day"), plan.devices+(plan.devices===1?" device":" devices"),...plan.features].map((feature, index)=>(
+                {[plan.solves + (plan.id === PLAN_FREE ? " AI requests per day" : plan.id === PLAN_CORE_PASS ? " AI requests per pass" : " AI requests per 7-day pass"), plan.devices + (plan.devices === 1 ? " device" : " devices")].map((feature, index) => (
                   <li key={feature} className="flex gap-2">
-                    {(!landing || index > 1) && <Check aria-hidden className="mt-1 size-4 shrink-0 text-primary"/>}
+                    {!landing && <Check aria-hidden className="mt-1 size-4 shrink-0 text-primary" />}
+                    {index === 1 ? (
+                      <span className={pricing.attributes}>
+                        <span><span>{plan.tier}</span> reasoning</span>
+                        <span>{feature}</span>
+                      </span>
+                    ) : feature}
+                  </li>
+                ))}
+              </ul>
+              <ul className={landing ? pricing.features : "mb-6 space-y-3 text-sm"}>
+                {plan.features.map(feature => (
+                  <li key={feature} className="flex gap-2">
+                    <Check aria-hidden className="mt-1 size-4 shrink-0 text-primary" />
                     {feature}
                   </li>
                 ))}
               </ul>
               {plan.price === 0 ? user ?
                 <p className="grid h-11 place-items-center text-sm text-muted-foreground">Included with your account</p> :
-                <Link className={buttonVariants({variant:"outline",size:"lg"})} href="/register">Create account</Link>
-              : <Button className="h-11" variant={selectedPlan && selectedPlan.id !== plan.id ? "outline" : "default"} disabled={!plan.available || isLoading || loadingPlan !== null || !!(uid && (checking === uid || personal?.uid !== uid || offerError === uid)) || !!(applied?.plan && applied.plan !== plan.id)} onClick={()=>handleCheckout(plan)}>
-                  {!plan.available ? "Unavailable" : loadingPlan === plan.id ? <><Loader2 className="animate-spin"/>Preparing order…</> : (active ? "Extend " + plan.duration : plan.action)+" (₹"+price(plan)+")"}
+                <Link className={buttonVariants({ variant: "outline", size: "lg" })} href="/register">Create account</Link>
+                : <Button className="h-11" variant={selectedPlan && selectedPlan.id !== plan.id ? "outline" : "default"} disabled={!plan.available || isLoading || loadingPlan !== null || !!(uid && (checking === uid || personal?.uid !== uid || offerError === uid)) || !!(applied?.plan && applied.plan !== plan.id)} onClick={() => handleCheckout(plan)}>
+                  {!plan.available ? "Unavailable" : loadingPlan === plan.id ? <><Loader2 className="animate-spin" />Preparing order…</> : (active ? "Extend " + plan.duration : plan.action) + " (₹" + price(plan) + ")"}
                 </Button>}
             </article>
           )
         })}
       </div>
+      {topups.enabled && topups.packs.length > 0 && (() => {
+        const hasPaidPass = Boolean(currentSub && currentSub.status === "ACTIVE" && currentSub.plan_id !== PLAN_FREE);
+        return (
+          <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold">Emergency Boost Packs</h3>
+                <p className="text-sm text-muted-foreground">
+                  Available on active Core and AutoPilot passes. Used only after pass quota hits zero. Unused credits pause when your pass ends and unlock on your next paid pass. No coupons apply.
+                </p>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {topups.packs.map((pack) => {
+                const packPlanId = `TOPUP:${pack.id}`;
+                return (
+                  <div key={pack.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4">
+                    <div>
+                      <p className="font-semibold text-sm">{pack.name}</p>
+                      <p className="text-xs text-muted-foreground">+{pack.requests} managed requests</p>
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={isLoading || loadingPlan !== null || (Boolean(uid) && !hasPaidPass)}
+                      onClick={() => handleTopupCheckout(pack)}
+                    >
+                      {loadingPlan === packPlanId ? "Preparing…" : uid && !hasPaidPass ? "Paid pass required" : `₹${pack.price_paise / 100}`}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
       {!landing && <p className="text-center text-sm text-muted-foreground">
-        Daily requests reset at midnight IST. Core includes {plans.find(plan=>plan.id === PLAN_CORE_PASS)?.solves} requests per 24-hour pass.
+        Free resets at midnight IST. Core includes {plans.find(plan => plan.id === PLAN_CORE_PASS)?.solves} requests per 24-hour pass, and AutoPilot includes {plans.find(plan => plan.id === PLAN_AUTOPILOT_PASS)?.solves} per 7-day pass.
         Each successful managed AI step counts separately. One AI request can run at a time.
       </p>}
       <details>
@@ -528,28 +664,28 @@ export function PricingTable({
           <TableHeader>
             <TableRow>
               <TableHead>Feature</TableHead>
-              {plans.map(plan=><TableHead key={plan.id}>{plan.name}</TableHead>)}
+              {plans.map(plan => <TableHead key={plan.id}>{plan.name}</TableHead>)}
             </TableRow>
           </TableHeader>
           <TableBody>
             {[
-              ["Access",...plans.map(plan=>plan.duration)],
-              ["Price",...plans.map(plan=>"₹"+price(plan))],
-              ["AI requests", ...plans.map(plan=>plan.solves + (plan.id === PLAN_CORE_PASS ? " per pass" : " per day"))],
-              ["Devices",...plans.map(plan=>String(plan.devices))],
+              ["Access", ...plans.map(plan => plan.duration)],
+              ["Price", ...plans.map(plan => "₹" + price(plan))],
+              ["Reasoning tier", ...plans.map(plan => plan.tier)],
+              ["AI requests", ...plans.map(plan => plan.solves + (plan.id === PLAN_FREE ? " per day" : plan.id === PLAN_CORE_PASS ? " per pass" : " per 7-day pass"))],
+              ["Devices", ...plans.map(plan => String(plan.devices))],
               ["Editor workflow", ...plans.map(p => {
                 if (p.permissions) return p.permissions.includes("autopilot") ? "Automatic edits"
                   : p.permissions.includes("one_click_insert") ? "Insert code" : "Clipboard";
                 return p.id === PLAN_AUTOPILOT_PASS ? "Automatic edits" : p.price ? "Insert code" : "Clipboard";
               })],
-              ["Debugging and optimization",...plans.map(p=>(p.permissions ? p.permissions.includes("fix") && p.permissions.includes("optimize") : p.price > 0) ? "Yes" : "No")],
-              ["Multi-file projects",...plans.map(p=>(p.permissions?.includes("project_intelligence") ?? (p.id === PLAN_AUTOPILOT_PASS)) ? "Yes" : "No")],
-              ["Personal API keys",...plans.map(p=>(p.permissions?.includes("byok") ?? (p.id === PLAN_AUTOPILOT_PASS)) ? "Yes" : "No")],
-              ["Auto-renewal","No","No","No"],
-            ].map(([feature,...values])=>(
+              ["Debugging and optimization", ...plans.map(p => (p.permissions ? p.permissions.includes("fix") && p.permissions.includes("optimize") : p.price > 0) ? "Yes" : "No")],
+              ["Multi-file projects", ...plans.map(p => (p.permissions?.includes("project_intelligence") ?? (p.id === PLAN_AUTOPILOT_PASS)) ? "Yes" : "No")],
+              ["Auto-renewal", "No", "No", "No"],
+            ].map(([feature, ...values]) => (
               <TableRow key={feature}>
                 <TableHead scope="row">{feature}</TableHead>
-                {values.map((value,i)=><TableCell key={plans[i].id}>{value}</TableCell>)}
+                {values.map((value, i) => <TableCell key={plans[i].id}>{value}</TableCell>)}
               </TableRow>
             ))}
           </TableBody>
@@ -558,7 +694,7 @@ export function PricingTable({
       {landing && (
         <div className={pricing.terms}>
           <p>
-            Daily limits reset at midnight IST. Core’s allowance covers the full 24 hours.
+            Free resets at midnight IST. Core covers the 24-hour pass, and AutoPilot covers the full 7-day pass.
             Each successful AI step counts separately. One request can run at a time.
           </p>
           <div>

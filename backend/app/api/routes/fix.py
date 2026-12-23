@@ -14,7 +14,6 @@ from app.services.entitlement_service import (
     get_current_user,
     require_feature_entitlement,
     enforce_daily_quota,
-    verify_byok_entitlement,
     get_authorized_provider,
     require_verified_email,
 )
@@ -33,7 +32,6 @@ router = APIRouter(prefix="/solution", tags=["Error Diagnostics & Patching"])
         Depends(require_verified_email),
         Depends(require_feature_entitlement("fix")),
         Depends(enforce_daily_quota("fix")),
-        Depends(verify_byok_entitlement),
     ],
 )
 async def fix_solution(

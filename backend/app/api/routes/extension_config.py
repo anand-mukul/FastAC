@@ -12,7 +12,6 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.openrouter_provider import DEPRECATED_FREE_MODEL_REMAPS, DEPRECATED_PAID_MODEL_REMAPS
 from app.ai.provider_manager import ProviderManager
 from app.core.config import settings
 from app.db.session import get_db
@@ -62,13 +61,17 @@ DEFAULT_DOM_SELECTORS: Dict[str, Dict[str, List[str]]] = {
 
 def get_default_model_remaps() -> Dict[str, str]:
     return {
-        **DEPRECATED_FREE_MODEL_REMAPS,
-        **DEPRECATED_PAID_MODEL_REMAPS,
+        "deepseek-chat": "deepseek-flash",
+        "deepseek-reasoner": "deepseek-v4-pro",
+        "gpt-4o-mini": "gpt-6-luna",
+        "gpt-4o": "gpt-6.1-terra",
+        "gpt-4.1": "gpt-6.1-terra",
+        "gpt-5-mini": "gpt-6-luna",
+        "gemini-4-argon": "gemini-4-carbon",
+        "gemini-3.5-flash": "gemini-3.5-flash-lite",
         "claude-3-5-sonnet-20241022": "claude-sonnet-5-5",
         "claude-3-7-sonnet-20250219": "claude-sonnet-5-5",
         "claude-3-5-haiku-20241022": "claude-haiku-5-5",
-        "grok-2": "grok-4-1-fast",
-        "grok-beta": "grok-4-1-fast",
     }
 
 

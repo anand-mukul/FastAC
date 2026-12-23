@@ -15,7 +15,7 @@ from app.core.logging import logger
 T = TypeVar("T", bound=BaseModel)
 
 
-DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
 DEPRECATED_ANTHROPIC_REMAPS: Dict[str, str] = {
     "claude-3-5-sonnet-20241022": "claude-sonnet-5-5",
     "claude-3-5-sonnet-latest": "claude-sonnet-5-5",
@@ -61,9 +61,7 @@ class AnthropicProvider(AIProvider):
 
     def _get_headers(self) -> Dict[str, str]:
         if not self._has_valid_key():
-            raise ValueError(
-                "Anthropic API key is not configured. Please add your key in Settings > Bring Your Own Key."
-            )
+            raise ValueError("Anthropic API key is not configured on the server.")
         return {
             "x-api-key": self._api_key,
             "anthropic-version": "2023-06-01",

@@ -466,6 +466,7 @@ export class PageDetector {
       [/\.c\b/, 'C'],
       [/\.go\b/, 'Go'],
       [/\.sql\b/, 'SQL'],
+      [/\.mongodb\b/, 'MongoDB'],
       [/\.html\b|\.htm\b/, 'HTML'],
       [/\.css\b|\.scss\b/, 'CSS'],
     ];
@@ -505,7 +506,11 @@ export class PageDetector {
       } else if (/#include\s*</i.test(viewLinesSnippet)) {
         language = 'C++';
         languageDetected = true;
-      } else if (/\bSELECT\b[\s\S]+\bFROM\b|\bCREATE\s+TABLE\b|\bINSERT\s+INTO\b/i.test(viewLinesSnippet)) {
+      } else if (/\bdb\.[a-zA-Z0-9_]+\.(?:find|findOne|aggregate|insertOne|insertMany|updateOne|updateMany|deleteOne|deleteMany)\s*\(/.test(viewLinesSnippet)) {
+        language = 'MongoDB';
+        languageDialect = 'mongodb';
+        languageDetected = true;
+      } else if (/\bSELECT\b[\s\S]+\bFROM\b|\bCREATE\s+TABLE\b|\bINSERT\s+INTO\b|\bCREATE\s+(?:TRIGGER|PROCEDURE|FUNCTION)\b/i.test(viewLinesSnippet)) {
         language = 'SQL';
         languageDetected = true;
       }
@@ -541,9 +546,11 @@ export class PageDetector {
     // Infer SQL dialect hints universally when UI label is generic 'SQL'
     if (language.toLowerCase().includes('sql') && (!languageDialect || languageDialect === 'sql')) {
       const pageHint = `${document.querySelector('#problem-statement')?.textContent || ''} ${viewLinesSnippet}`;
-      if (/\bpostgresql\b|\bpostgres\b|\bserial\b|\bilike\b|\bstring_agg\b/i.test(pageHint)) {
+      if (/\bpl\/sql\b|\boracle\b|\bdbms_output\b/i.test(pageHint)) {
+        languageDialect = 'plsql';
+      } else if (/\bpostgresql\b|\bpostgres\b|\bplpgsql\b|\bserial\b|\bilike\b|\bstring_agg\b/i.test(pageHint)) {
         languageDialect = 'postgresql';
-      } else if (/\bmysql\b|\bauto_increment\b|\bgroup_concat\b/i.test(pageHint)) {
+      } else if (/\bmysql\b|\bauto_increment\b|\bgroup_concat\b|\bdelimiter\s+\/\//i.test(pageHint)) {
         languageDialect = 'mysql';
       } else if (/\bsqlite\b|\bfull\s+outer\s+join\b/i.test(pageHint)) {
         languageDialect = 'sqlite';

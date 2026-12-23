@@ -85,7 +85,7 @@
   .links h2 {margin-bottom: 4px}
 }
 @media (max-width: 500px) {
-  .traces {width: 49vw; top: -6px}
+  .traces {width: min(49vw, 208px); top: -10px}
   .links {grid-template-columns: 1fr 1.15fr; gap: 20px 14px}
   .links > div:last-child {
     grid-column: 1 / -1;

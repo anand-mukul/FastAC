@@ -147,7 +147,16 @@ export default function UserSubscriptionPage() {
                 />
               </div>
               <span className="text-sm text-muted-foreground block">
-                {subscription.plan_id === "PLAN_CORE_PASS" ? subscription.ai_usage_limit + " requests per 24-hour pass." : "Resets at midnight IST."}
+                {subscription.plan_id === "PLAN_CORE_PASS"
+                  ? subscription.ai_usage_limit + " requests per 24-hour pass."
+                  : subscription.plan_id === "PLAN_AUTOPILOT_PASS"
+                  ? subscription.ai_usage_limit + " requests per 7-day pass."
+                  : "Resets at midnight IST."}
+                {(subscription.credit_balance ?? 0) > 0
+                  ? isPaid
+                    ? ` +${subscription.credit_balance} boost credits available.`
+                    : ` ${subscription.credit_balance} boost credits paused until your next paid pass.`
+                  : ""}
               </span>
             </div>
 

@@ -7,7 +7,7 @@ import { buildPageMetadata } from "@/lib/seo";
 export const metadata: Metadata = buildPageMetadata({
   title: "Privacy Policy",
   description:
-    "Official FastAC Privacy Policy. Learn how we handle account metadata, browser extension permissions, BYOK encryption, and Razorpay checkout security.",
+    "Official FastAC Privacy Policy. Learn how we handle account metadata, browser extension permissions, managed AI processing, and Razorpay checkout security.",
   path: "/privacy",
 });
 
@@ -15,7 +15,7 @@ const sections = [
   { id: "sec-1", title: "01. Introduction & Scope" },
   { id: "sec-2", title: "02. Information We Collect" },
   { id: "sec-3", title: "03. Extension Permissions & Safety" },
-  { id: "sec-4", title: "04. Bring Your Own Key (BYOK)" },
+  { id: "sec-4", title: "04. Managed AI Providers" },
   { id: "sec-5", title: "05. Data Retention & Deletion" },
   { id: "sec-6", title: "06. Security & Encryption" },
   { id: "sec-7", title: "07. Privacy Inquiries & Contact" },
@@ -47,10 +47,10 @@ export default function PrivacyPolicyPage() {
           <div className="p-4 rounded-xl bg-card border border-border space-y-1.5">
             <div className="flex items-center gap-2 text-foreground text-sm font-medium">
               <Eye className="w-4 h-4" />
-              <span>Client-Side BYOK</span>
+              <span>Managed AI Routing</span>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Personal OpenAI, Claude, Gemini, DeepSeek, and OpenRouter keys are encrypted locally using Web Crypto AES-GCM.
+              Requests run through FastAC&apos;s managed DeepSeek, OpenAI, Gemini, and Anthropic providers with automatic failover.
             </p>
           </div>
 
@@ -116,7 +116,7 @@ export default function PrivacyPolicyPage() {
           </div>
           <div className="flex items-center justify-between gap-4">
             <span className="font-mono text-foreground">storage</span>
-            <span className="text-muted-foreground text-xs text-right">Persist local session tokens, preferences, and encrypted BYOK vault</span>
+            <span className="text-muted-foreground text-xs text-right">Persist local session tokens and extension preferences</span>
           </div>
           <div className="flex items-center justify-between gap-4">
             <span className="font-mono text-foreground">clipboardRead &amp; clipboardWrite</span>
@@ -131,10 +131,10 @@ export default function PrivacyPolicyPage() {
       <section id="sec-4" className="space-y-3 scroll-mt-24">
         <h2 className="text-xl font-semibold text-foreground tracking-tight flex items-center gap-2 border-b border-border pb-2">
           <span className="text-muted-foreground font-mono text-xs tabular-nums">04.</span>
-          Bring Your Own Key (BYOK) Data Handling
+          Managed AI Providers
         </h2>
         <p>
-          AutoPilot Pass subscribers who supply personal AI provider keys (OpenAI, Anthropic, Google Gemini, DeepSeek, or OpenRouter) retain full local control. Keys are stored in Chrome extension storage encrypted with Web Crypto AES-GCM and are only relayed over TLS during active generation requests, never logged or saved on backend databases.
+          All FastAC requests are processed through server-managed AI providers (DeepSeek, OpenAI, Google Gemini, and Anthropic) over TLS with automatic failover. Problem text and submitted snippets are processed transiently and are not stored as source-code archives by FastAC.
         </p>
       </section>
 

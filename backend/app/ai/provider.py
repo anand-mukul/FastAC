@@ -126,7 +126,6 @@ class AIProvider(ABC):
     """
 
     last_usage: Optional[Dict[str, int]] = None
-    _is_byok: bool = False
 
     def is_configured(self) -> bool:
         """Checks locally whether this provider has credentials configured without firing an LLM call."""

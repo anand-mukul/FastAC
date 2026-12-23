@@ -281,65 +281,36 @@ def enforce_daily_quota(feature_name: str):
         from app.services.upstash_service import UpstashRedisService
 
         if (user.role or "").upper() in PRIVILEGED_ROLES:
+            request.state.ai_is_free_tier = False
             yield user
             return
         sub, plan = await _get_request_subscription_and_plan(request, user, db)
-        byok = bool((request.headers.get("x-fastac-api-key") or "").strip())
-        if byok:
-            await verify_byok_entitlement(request, user, db)
+        request.state.ai_is_free_tier = (plan.id or "").upper() in ("FREE", "FREE_TIER")
         uid, plan_id = user.id, plan.id
-        reservation = await reserve(db, request, user, sub, plan, byok)
+        reservation = await reserve(db, request, user, sub, plan)
         completed = False
         try:
-            if not byok:
-                cfg = await get_platform_settings(db)
-                cap = int(cfg.get("daily_ai_request_global_cap", 0) or 0)
-                if cap and UpstashRedisService._is_redis_configured():
-                    count = await UpstashRedisService.incr_with_ttl(
-                        f"fa:global_ai:{day(utc_now())}", ttl_seconds=86400)
-                    if count is not None and count > cap:
-                        raise HTTPException(503, "Platform capacity reached. Retry after midnight IST.")
+            cfg = await get_platform_settings(db)
+            cap = int(cfg.get("daily_ai_request_global_cap", 0) or 0)
+            if cap and UpstashRedisService._is_redis_configured():
+                count = await UpstashRedisService.incr_with_ttl(
+                    f"fa:global_ai:{day(utc_now())}", ttl_seconds=86400)
+                if count is not None and count > cap:
+                    raise HTTPException(503, "Platform capacity reached. Retry after midnight IST.")
             yield user
             completed = not getattr(request.state, "ai_failed", False)
         finally:
             with CancelScope(shield=True):
                 await db.rollback()
-                await settle(uid, plan_id, feature_name, reservation, completed and not byok)
+                await settle(uid, plan_id, feature_name, reservation, completed)
     return _dependency
 
 
 async def require_verified_email(
     user: User = Depends(get_current_user),
 ) -> User:
-    """Strictly enforces that the user has verified their email address before accessing AI services."""
     require_verified_account(user.email_verified)
     return user
-
-
-async def verify_byok_entitlement(
-    request: Request,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> None:
-    """Verifies that if client supplies a custom BYOK API key, active plan entitles 'byok'."""
-    user_role = (user.role or "").upper()
-    if user_role in PRIVILEGED_ROLES:
-        return
-
-    api_key = (request.headers.get("x-fastac-api-key") or "").strip()
-    if api_key:
-        sub, plan = await _get_request_subscription_and_plan(request, user, db)
-        entitlements = json.loads(plan.feature_entitlements) if plan.feature_entitlements else []
-        if "byok" not in entitlements:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "detail": "Custom API key (BYOK) access is exclusive to the AutoPilot Pass. Please upgrade to use your own keys.",
-                    "code": "FEATURE_NOT_ENTITLED",
-                    "feature": "byok",
-                    "current_plan": plan.id,
-                },
-            )
 
 
 async def resolve_authorized_provider(
@@ -348,104 +319,31 @@ async def resolve_authorized_provider(
     db: AsyncSession,
     provider_override: str | None = None,
     model_override: str | None = None,
-    api_key_override: str | None = None,
 ):
-    """
-    Resolves the appropriate AIProvider and Model based on the user's active plan.
-    - Free Tier users are strictly restricted to free models (e.g. openrouter/free).
-    - Core Pass users get managed high-speed AI.
-    - AutoPilot Pass users get full managed AI + BYOK custom keys.
-    """
     from app.ai.provider_manager import ProviderManager
+    from app.services.platform_settings import get_ai_routing_config
 
     sub, plan = await _get_request_subscription_and_plan(request, user, db)
+    is_admin = (user.role or "").upper() in PRIVILEGED_ROLES
+    request.state.ai_is_free_tier = (not is_admin) and (plan.id or "").upper() in ("FREE", "FREE_TIER")
 
-    resolved_provider_override = (
-        provider_override if provider_override is not None else request.headers.get("x-fastac-provider")
+    if is_admin and (provider_override or model_override):
+        return ProviderManager.get_provider(override=provider_override, model_override=model_override)
+
+    if settings.ENVIRONMENT == "test":
+        req_prov = (request.headers.get("x-fastac-provider") or "").lower().strip()
+        if req_prov == "mock":
+            return ProviderManager.get_provider(override="mock", model_override=model_override)
+
+    routing_cfg = await get_ai_routing_config(db)
+    priority = routing_cfg.get("priority") or ["deepseek"]
+    providers_cfg = routing_cfg.get("providers") or {}
+    first = next(
+        (pid for pid in priority if providers_cfg.get(pid, {}).get("enabled", True) and ProviderManager.is_provider_configured(pid)),
+        "deepseek",
     )
-    resolved_model_override = (
-        model_override if model_override is not None else request.headers.get("x-fastac-model")
-    )
-    raw_api_key = (
-        api_key_override if api_key_override is not None else request.headers.get("x-fastac-api-key")
-    )
-    resolved_api_key_override = (raw_api_key or "").strip() or None
-
-    # Platform administrators & privileged staff get full model access & custom BYOK
-    user_role = (user.role or "").upper()
-    if user_role in PRIVILEGED_ROLES:
-        return ProviderManager.get_provider(
-            override=resolved_provider_override,
-            model_override=resolved_model_override,
-            api_key_override=resolved_api_key_override,
-        )
-
-    # If user is on Free plan, strictly enforce zero-cost open models (No Managed Gemini, No BYOK keys)
-    if (plan.id or "").upper() in ("FREE", "FREE_TIER"):
-        if resolved_api_key_override:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Custom BYOK keys require the AutoPilot Pass. Free Tier uses OpenRouter zero-cost models.",
-            )
-        from app.core.config import settings
-        if settings.ENVIRONMENT == "test" and (resolved_provider_override or "").lower().strip() == "mock":
-            return ProviderManager.get_provider(
-                override="mock",
-                model_override=resolved_model_override,
-                api_key_override=None,
-            )
-
-        target_provider = (resolved_provider_override or "openrouter").lower().strip()
-        if target_provider in ("free", "managed"):
-            target_provider = "openrouter"
-        if target_provider != "openrouter":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "detail": f"Provider '{target_provider}' requires a paid plan. Free Tier only supports zero-cost OpenRouter models.",
-                    "code": "FEATURE_NOT_ENTITLED",
-                    "current_plan": plan.id,
-                },
-            )
-
-        from app.ai.openrouter_provider import (
-            ACTIVE_FREE_MODELS,
-            DEFAULT_FREE_MODEL,
-            is_free_openrouter_model,
-            remap_free_model,
-        )
-
-        free_allowlist = set(ACTIVE_FREE_MODELS)
-        if resolved_model_override:
-            clean_model = remap_free_model(resolved_model_override.strip())
-            if clean_model not in free_allowlist and not is_free_openrouter_model(clean_model):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "detail": f"Model '{clean_model}' is not available on the Free Tier. Upgrade for premium models.",
-                        "code": "FEATURE_NOT_ENTITLED",
-                        "current_plan": plan.id,
-                    },
-                )
-            target_model = clean_model
-        else:
-            target_model = DEFAULT_FREE_MODEL
-
-        return ProviderManager.get_provider(
-            override="openrouter",
-            model_override=target_model,
-            api_key_override=None,
-        )
-
-    # For paid passes (PLAN_CORE_PASS, PLAN_AUTOPILOT_PASS), verify BYOK entitlement if custom key provided
-    if resolved_api_key_override:
-        await verify_byok_entitlement(request=request, user=user, db=db)
-
-    return ProviderManager.get_provider(
-        override=resolved_provider_override,
-        model_override=resolved_model_override,
-        api_key_override=resolved_api_key_override,
-    )
+    model = providers_cfg.get(first, {}).get("standard_model")
+    return ProviderManager.get_provider(override=first, model_override=model)
 
 
 async def get_authorized_provider(
@@ -453,5 +351,4 @@ async def get_authorized_provider(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """FastAPI dependency resolving the authorized AIProvider from request headers."""
     return await resolve_authorized_provider(request=request, user=user, db=db)

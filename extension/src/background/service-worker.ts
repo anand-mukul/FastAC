@@ -2,7 +2,7 @@ import { installationFetch } from "../services/installation";
 /**
  * FastAC — Hardened Service Worker (background/service-worker.ts)
  * 
- * Message broker handling side panel triggers, BYOK key injection,
+ * Message broker handling side panel triggers,
  * single-flight token rotation with CryptoVault encryption, and API forwarding.
  */
 
@@ -166,7 +166,7 @@ async function clearStoredAuthState(): Promise<void> {
     'fastac_subscription_v1',
     'fastac_multifile_session_v1',
   ]);
-  await StorageService.resetAiModePreference({ clearVault: true });
+  await StorageService.resetAiModePreference();
 }
 
 async function refreshAuthTokensSingleFlight(baseUrl: string): Promise<{
@@ -461,31 +461,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const store = await chrome.storage.local.get(['fastac_auth_tokens_v1', 'fastac_auth_tokens']);
       let tokens = store.fastac_auth_tokens_v1 || store.fastac_auth_tokens;
-
-      // Enforce Managed / BYOK / Free mode header discipline with activeProvider/selectedModel fallbacks
-      try {
-        const settings = await StorageService.getSettings();
-        if (settings.aiMode !== 'managed') {
-          const effProvider = message.provider || settings.activeProvider;
-          const effModel = message.model || settings.selectedModel;
-          if (effProvider) headers['X-FastAC-Provider'] = effProvider;
-          if (effModel) headers['X-FastAC-Model'] = effModel;
-          if (settings.aiMode === 'byok') {
-            if (message.apiKey) {
-              headers['X-FastAC-API-Key'] = message.apiKey;
-            } else if (effProvider) {
-              const key = settings.byokVault?.[effProvider.toLowerCase()];
-              if (key) {
-                headers['X-FastAC-API-Key'] = key;
-              }
-            }
-          }
-        }
-      } catch {
-        if (message.provider) headers['X-FastAC-Provider'] = message.provider;
-        if (message.model) headers['X-FastAC-Model'] = message.model;
-        if (message.apiKey) headers['X-FastAC-API-Key'] = message.apiKey;
-      }
 
       if (!isPublicEndpoint && (!tokens || !tokens.access_token)) {
         clearTimeout(timeoutTimer);

@@ -70,7 +70,7 @@ export class FastACApiClient {
     endpoint: string,
     options: RequestInit = {},
     maxRetries = 2,
-    providerOverride?: string,
+    _providerOverride?: string,
     action?: ReliabilityActionType,
     context?: { problemTitle?: string; language?: string },
     timeoutMs?: number,
@@ -113,26 +113,6 @@ export class FastACApiClient {
 
           if (token) {
             headers['Authorization'] = `Bearer ${token}`;
-          }
-
-          const settings = await StorageService.getSettings();
-          if (settings.aiMode === 'managed') {
-            // In Managed AI mode, admin controls active provider & model.
-          } else if (settings.aiMode === 'byok') {
-            const activeProvider = providerOverride || settings.activeProvider;
-            headers['X-FastAC-Provider'] = activeProvider;
-            if (settings.selectedModel) {
-              headers['X-FastAC-Model'] = settings.selectedModel;
-            }
-            if (settings.byokVault[activeProvider.toLowerCase()]) {
-              headers['X-FastAC-API-Key'] = settings.byokVault[activeProvider.toLowerCase()];
-            }
-          } else {
-            const activeProvider = providerOverride || settings.activeProvider || 'openrouter';
-            headers['X-FastAC-Provider'] = activeProvider;
-            if (settings.selectedModel) {
-              headers['X-FastAC-Model'] = settings.selectedModel;
-            }
           }
         }
 

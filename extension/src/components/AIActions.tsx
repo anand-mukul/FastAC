@@ -398,15 +398,9 @@ export const AIActions: React.FC<AIActionsProps> = ({
       });
 
       const settings = await StorageService.getSettings();
-      const isManaged = settings.aiMode === 'managed';
-      const activeProvider = isManaged
-        ? undefined
-        : providerOverride || settings.activeProvider || 'openrouter';
-      const activeModel = isManaged ? undefined : settings.selectedModel || 'openrouter/free';
-      const apiKey =
-        settings.aiMode === 'byok' && activeProvider
-          ? settings.byokVault?.[activeProvider.toLowerCase()] || undefined
-          : undefined;
+      const activeProvider: string | undefined = undefined;
+      const activeModel: string | undefined = undefined;
+      const apiKey: string | undefined = undefined;
 
       const targetFileObj = multiFileSession.files?.find((f: any) => f.filename === filename);
       const initialCode =
@@ -628,15 +622,9 @@ export const AIActions: React.FC<AIActionsProps> = ({
       if (workspaceFiles && Object.keys(workspaceFiles).length >= 2) {
         const settings = await StorageService.getSettings();
         const baseUrl = settings.backendUrl;
-        const isManaged = settings.aiMode === 'managed';
-        const activeProvider = isManaged
-          ? undefined
-          : providerOverride || settings.activeProvider || 'openrouter';
-        const activeModel = isManaged ? undefined : settings.selectedModel || 'openrouter/free';
-        const apiKey =
-          settings.aiMode === 'byok' && activeProvider
-            ? settings.byokVault?.[activeProvider.toLowerCase()] || undefined
-            : undefined;
+        const activeProvider: string | undefined = undefined;
+        const activeModel: string | undefined = undefined;
+        const apiKey: string | undefined = undefined;
 
         let session = multiFileSession;
         const currentTitle = (

@@ -76,7 +76,8 @@ export default function RefundPage() {
         </p>
         <ul className="list-disc pl-5 space-y-1 text-foreground">
           <li><strong>Core Pass (₹21):</strong> 24 hours of instant digital access.</li>
-          <li><strong>AutoPilot Pass (₹61):</strong> 7 days (168 hours) of full digital access including BYOK &amp; Multi-File Orchestration.</li>
+          <li><strong>AutoPilot Pass (₹61):</strong> 7 days (168 hours) of full digital access including multi-file workspace orchestration.</li>
+          <li><strong>Optional Boost Credit Packs (when enabled):</strong> Require an active Core or AutoPilot pass to purchase and use. Credits are consumed only after pass quota hits zero, pause when your pass ends, and unlock on your next paid pass. Refunding a boost pack reverses its granted credits proportionally (or in full for a full refund).</li>
         </ul>
         <p>
           Because purchases are single one-time transactions rather than auto-renewing subscriptions, there are no hidden renewals or cancellation fees.

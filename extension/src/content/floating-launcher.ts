@@ -27,7 +27,7 @@ export class FloatingLauncher {
   private static readonly CONTAINER_ID = 'fastac-floating-launcher';
   private static isBusy = false;
   private static collapseTimeout: ReturnType<typeof setTimeout> | null = null;
-  private static currentProvider = 'openrouter';
+  private static currentProvider = 'deepseek';
   private static currentToken: string | null = null;
   private static currentUser: any = null;
   private static currentSubscription: any = null;
@@ -71,9 +71,9 @@ export class FloatingLauncher {
       // Sync provider from user settings
       try {
         const settings = await StorageService.getSettings();
-        this.currentProvider = settings.activeProvider || 'openrouter';
+        this.currentProvider = settings.activeProvider || 'deepseek';
       } catch {
-        this.currentProvider = 'openrouter';
+        this.currentProvider = 'deepseek';
       }
       this.updateLauncherUI();
     } catch (e) {
@@ -303,24 +303,10 @@ export class FloatingLauncher {
         hoverBorder: 'rgba(249, 115, 22, 0.85)',
       };
     }
-    if (p.includes('xai') || p.includes('grok')) {
+    if (p.includes('deepseek')) {
       return {
-        provider: 'xai',
-        name: 'Grok',
-        // Obsidian & Electric Violet-Magenta
-        gradient: 'linear-gradient(135deg, #8b5cf6 0%, #ec4899 30%, #3b82f6 65%, #a855f7 100%)',
-        badgeGradient: 'linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)',
-        glow: 'rgba(236, 72, 153, 0.45)',
-        border: 'rgba(236, 72, 153, 0.65)',
-        brightGlow: 'rgba(139, 92, 246, 0.65)',
-        hoverBorder: 'rgba(236, 72, 153, 0.85)',
-      };
-    }
-    if (p.includes('openrouter') || p.includes('deepseek')) {
-      return {
-        provider: 'openrouter',
-        name: 'OpenRouter / DeepSeek',
-        // Electric Cyan & Cobalt Flow
+        provider: 'deepseek',
+        name: 'DeepSeek',
         gradient: 'linear-gradient(135deg, #1d4ed8 0%, #3b82f6 25%, #06b6d4 50%, #60a5fa 75%, #1d4ed8 100%)',
         badgeGradient: 'linear-gradient(135deg, #1d4ed8 0%, #06b6d4 100%)',
         glow: 'rgba(59, 130, 246, 0.45)',
@@ -1155,9 +1141,8 @@ export class FloatingLauncher {
       }
 
       const settings = await StorageService.getSettings();
-      const isManaged = settings.aiMode === 'managed';
-      const activeProvider = isManaged ? undefined : (settings.activeProvider || undefined);
-      const activeModel = isManaged ? undefined : (settings.selectedModel || undefined);
+      const activeProvider: string | undefined = undefined;
+      const activeModel: string | undefined = undefined;
       // Content script never handles raw API keys.
       // Background service worker securely attaches keys from session vault.
       const apiKey = undefined;

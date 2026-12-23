@@ -12,7 +12,13 @@ from app.db.base import Base, TimestampMixin, generate_uuid, utc_now
 
 
 # Configuration records share the storage table but have separate admin controls.
-CONFIG_KEYS = ("global_platform_settings", "active_ai_provider", "extension_ota_config")
+CONFIG_KEYS = (
+    "global_platform_settings",
+    "active_ai_provider",
+    "ai_routing_config",
+    "topup_packs_config",
+    "extension_ota_config",
+)
 
 
 class FeatureFlag(Base, TimestampMixin):

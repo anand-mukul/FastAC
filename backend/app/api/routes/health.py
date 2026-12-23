@@ -112,31 +112,11 @@ async def readiness_check():
 
 @router.get("/ai/status", response_model=AIStatusResponse)
 async def ai_status(request: Request, db: AsyncSession = Depends(get_db)):
-    """
-    Checks status/connectivity of the configured AI provider with rate limiting,
-    authentication enforcement on paid/BYOK probes, and shared status caching.
-    """
-    provider_override = (
-        request.query_params.get("provider")
-        or request.headers.get("x-fastac-provider")
-    )
-    model_override = (
-        request.query_params.get("model")
-        or request.headers.get("x-fastac-model")
-    )
-    api_key_override = (request.headers.get("x-fastac-api-key") or "").strip() or None
-    auth_header = (request.headers.get("authorization") or "").strip()
-
-    # Never allow unauthenticated callers to use FastAC as an API-key oracle
-    if api_key_override and not auth_header:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required to supply custom API keys.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    from app.services.platform_settings import get_ai_routing_config
 
     await check_rate_limit_async(resolve_rate_limit_client_id(request))
-
+    auth_header = (request.headers.get("authorization") or "").strip()
+    is_admin = False
     if auth_header:
         parts = auth_header.split(None, 1)
         if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
@@ -152,57 +132,30 @@ async def ai_status(request: Request, db: AsyncSession = Depends(get_db)):
             x_device_id=request.headers.get("x-device-id"),
             request=request,
         )
+        is_admin = (user.role or "").upper() == "ADMIN"
+
+    if is_admin:
+        provider_override = request.query_params.get("provider") or request.headers.get("x-fastac-provider")
+        model_override = request.query_params.get("model") or request.headers.get("x-fastac-model")
         provider = await resolve_authorized_provider(
-            request=request,
-            user=user,
-            db=db,
-            provider_override=provider_override,
-            model_override=model_override,
-            api_key_override=api_key_override,
+            request=request, user=user, db=db,
+            provider_override=provider_override, model_override=model_override,
         )
     else:
-        safe_provider = provider_override
-        safe_model = model_override
-        if settings.ENVIRONMENT != "test":
-            from app.ai.openrouter_provider import DEFAULT_FREE_MODEL, is_free_openrouter_model, remap_free_model
-
-            if safe_provider:
-                norm_provider = safe_provider.lower().strip()
-                if norm_provider not in ("openrouter", "free", "managed"):
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Authentication required to probe paid AI providers.",
-                        headers={"WWW-Authenticate": "Bearer"},
-                    )
-                safe_provider = "openrouter"
-            else:
-                safe_provider = "openrouter"
-
-            if safe_model:
-                remapped = remap_free_model(safe_model.strip())
-                if not is_free_openrouter_model(remapped):
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Authentication required to probe non-free AI models.",
-                        headers={"WWW-Authenticate": "Bearer"},
-                    )
-                safe_model = remapped
-            else:
-                safe_model = DEFAULT_FREE_MODEL
-
+        routing_cfg = await get_ai_routing_config(db)
+        priority = routing_cfg.get("priority") or ["deepseek"]
+        providers_cfg = routing_cfg.get("providers") or {}
+        first = next(
+            (pid for pid in priority if providers_cfg.get(pid, {}).get("enabled", True) and ProviderManager.is_provider_configured(pid)),
+            "deepseek",
+        )
         provider = ProviderManager.get_provider(
-            override=safe_provider,
-            model_override=safe_model,
-            api_key_override=None,
+            override=first,
+            model_override=providers_cfg.get(first, {}).get("standard_model"),
         )
 
-    use_cache = (
-        settings.ENVIRONMENT != "test"
-        and not bool(api_key_override or getattr(provider, "_is_byok", False))
-        and provider.provider_name != "mock"
-    )
+    use_cache = settings.ENVIRONMENT != "test" and provider.provider_name != "mock"
     status_info = await _get_ai_status_with_cache(provider, use_cache=use_cache)
-
     return AIStatusResponse(
         provider=provider.provider_name,
         model=provider.model_name,
@@ -214,69 +167,17 @@ async def ai_status(request: Request, db: AsyncSession = Depends(get_db)):
 
 @router.get("/ai/catalog")
 async def ai_catalog():
-    """
-    Returns available AI providers, supported model profiles, and capabilities.
-    """
-    from app.ai.openrouter_provider import ACTIVE_FREE_MODELS
-
-    return {
-        "providers": {
-            "gemini": {
-                "name": "Google Gemini",
-                "enabled": True,
-                "badge": "Available",
-                "models": [
-                    "gemini-3.8-flash",
-                    "gemini-4-hydrogen",
-                    "gemini-4-neon",
-                    "gemini-4-carbon",
-                    "gemini-3.5-flash-lite",
-                ],
-            },
-            "openai": {
-                "name": "OpenAI",
-                "enabled": True,
-                "badge": "Available",
-                "models": ["gpt-5.4-mini", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-4o-mini", "gpt-4o", "o3-mini"],
-            },
-            "openrouter": {
-                "name": "OpenRouter",
-                "enabled": True,
-                "badge": "Available",
-                "models": [
-                    *ACTIVE_FREE_MODELS,
-                    "anthropic/claude-sonnet-5.5",
-                    "anthropic/claude-sonnet-4.6",
-                    "openai/gpt-5.4-mini",
-                    "openai/gpt-4o-mini",
-                    "deepseek/deepseek-v4.1-flash",
-                    "deepseek/deepseek-v4-pro",
-                    "deepseek/deepseek-r1-0528",
-                    "deepseek/deepseek-chat",
-                    "google/gemini-3.8-flash",
-                    "google/gemini-4-hydrogen",
-                    "x-ai/grok-4.7",
-                    "meta-llama/llama-3.3-70b-instruct",
-                ],
-            },
-            "anthropic": {
-                "name": "Claude",
-                "enabled": True,
-                "badge": "Available" if (settings.ANTHROPIC_API_KEY and not settings.ANTHROPIC_API_KEY.startswith("your_")) else "BYOK / Key Required",
-                "models": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
-            },
-            "deepseek": {
-                "name": "DeepSeek",
-                "enabled": True,
-                "badge": "Available" if (settings.DEEPSEEK_API_KEY and not settings.DEEPSEEK_API_KEY.startswith("your_")) else "BYOK / Key Required",
-                "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"],
-            },
-            "xai": {
-                "name": "Grok",
-                "enabled": True,
-                "badge": "Available" if (settings.XAI_API_KEY and not settings.XAI_API_KEY.startswith("your_")) else "BYOK / Key Required",
-                "models": ["grok-4-1-fast", "grok-4.7", "grok-4", "grok-4.20-reasoning-gv2"],
-            },
+    providers = {}
+    for entry in ProviderManager.get_providers_catalog():
+        providers[entry["id"]] = {
+            "name": entry["name"],
+            "enabled": entry["configured"],
+            "badge": "Available" if entry["configured"] else "Key Required",
+            "models": entry["models"],
+            "standard_models": entry["standard_models"],
+            "heavy_models": entry["heavy_models"],
+            "default_model": entry["default_model"],
+            "default_heavy_model": entry["default_heavy_model"],
         }
-    }
+    return {"providers": providers}
 

@@ -120,7 +120,7 @@ export function softwareAppJsonLd() {
       "Support for C++, Java, Python, SQL, C#, JavaScript, and TypeScript",
       "Review suggested code before copying or inserting into the editor",
       "Multi-file workspace editing and export",
-      "Bring Your Own Key (BYOK) encryption in Chrome extension storage on AutoPilot Pass",
+      "Managed multi-provider AI routing with automatic failover",
     ],
     offers: [
       {
@@ -129,7 +129,7 @@ export function softwareAppJsonLd() {
         price: "0",
         priceCurrency: "INR",
         url: `${SITE_URL}/pricing`,
-        description: "5 requests per day on 1 device.",
+        description: "3 requests per day on 1 device.",
       },
       {
         "@type": "Offer",
@@ -137,7 +137,7 @@ export function softwareAppJsonLd() {
         price: "21",
         priceCurrency: "INR",
         url: `${SITE_URL}/pricing`,
-        description: "One-time 24-hour pass with 25 requests/day on 1 device. Does not auto-renew.",
+        description: "One-time 24-hour pass with 25 requests on 1 device. Does not auto-renew.",
       },
       {
         "@type": "Offer",
@@ -145,7 +145,7 @@ export function softwareAppJsonLd() {
         price: "61",
         priceCurrency: "INR",
         url: `${SITE_URL}/pricing`,
-        description: "One-time 7-day pass with 100 requests/day, up to 3 devices, multi-file support, and BYOK. Does not auto-renew.",
+        description: "One-time 7-day pass with 200 requests, up to 3 devices, and multi-file support. Does not auto-renew.",
       },
     ],
   };

@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { PLAN_CORE_PASS, PlanItem, parseErrorMessage, subscriptionApi } from "@/lib/api";
+import { PLAN_FREE, PlanItem, parseErrorMessage, subscriptionApi } from "@/lib/api";
 import { toast } from "sonner";
 
 export default function AdminPlansPage() {
@@ -24,7 +24,7 @@ export default function AdminPlansPage() {
   const [editingPlan, setEditingPlan] = React.useState<PlanItem | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [formPriceInr, setFormPriceInr] = React.useState("0");
-  const [formQuota, setFormQuota] = React.useState("5");
+  const [formQuota, setFormQuota] = React.useState("3");
   const [formDevices, setFormDevices] = React.useState("1");
   const [formSessions, setFormSessions] = React.useState("1");
   const [formEntitlements, setFormEntitlements] = React.useState("");
@@ -141,7 +141,7 @@ export default function AdminPlansPage() {
                   {/* Resource Quota Grid */}
                   <div className="mt-5 grid grid-cols-3 gap-2 rounded-lg bg-muted/30 p-2.5 text-center text-xs border border-border">
                     <div>
-                      <span className="text-sm text-muted-foreground block">{plan.id === PLAN_CORE_PASS ? "Per pass" : "Per day"}</span>
+                      <span className="text-sm text-muted-foreground block">{plan.id === PLAN_FREE ? "Per day" : "Per pass"}</span>
                       <span className="font-mono font-bold text-foreground">{plan.ai_usage_limit}</span>
                     </div>
                     <div>
@@ -205,7 +205,7 @@ export default function AdminPlansPage() {
                 <Input type="number" step="0.01" disabled={editingPlan?.id === "FREE"} min={editingPlan?.id === "FREE" ? 0 : 2} value={formPriceInr} onChange={(e) => setFormPriceInr(e.target.value)} />
               </div>
               <div>
-                <label className="text-muted-foreground block mb-1">{editingPlan?.id === PLAN_CORE_PASS ? "Requests per pass" : "Requests per day"}</label>
+                <label className="text-muted-foreground block mb-1">{editingPlan?.id === PLAN_FREE ? "Requests per day" : "Requests per pass"}</label>
                 <Input type="number" min={1} value={formQuota} onChange={(e) => setFormQuota(e.target.value)} />
               </div>
             </div>

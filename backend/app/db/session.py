@@ -214,20 +214,20 @@ async def init_db() -> None:
             Plan(
                 id="FREE",
                 name="Free Tier",
-                description="Free models only • Manual copy-paste, 5 requests/day on 1 device",
+                description="Standard tier • 3 reliable requests/day on 1 device · copy-paste",
                 price=0,
                 currency="INR",
                 billing_interval=BillingInterval.LIFETIME.value,
                 device_limit=1,
                 concurrent_session_limit=1,
-                ai_usage_limit=5,
+                ai_usage_limit=3,
                 feature_entitlements=json.dumps(["analyze", "explain", "generate"]),
                 active=True,
             ),
             Plan(
                 id="PLAN_CORE_PASS",
                 name="Core Pass",
-                description="Daily Pass • Standard AI models, 25 requests per 24-hour pass on 1 device",
+                description="Daily Pass • High reasoning tier, 25 requests per 24-hour pass on 1 device",
                 price=2100,  # ₹21 in paise
                 currency="INR",
                 billing_interval=BillingInterval.DAY.value,
@@ -240,13 +240,13 @@ async def init_db() -> None:
             Plan(
                 id="PLAN_AUTOPILOT_PASS",
                 name="AutoPilot Pass",
-                description="Weekly Pass • Direct insertion, practice assistant & BYOK integration",
+                description="Weekly Pass • Max reasoning tier, 200 requests per 7-day pass, multi-file edits",
                 price=6100,  # ₹61 in paise
                 currency="INR",
                 billing_interval=BillingInterval.WEEK.value,
                 device_limit=3,
                 concurrent_session_limit=2,
-                ai_usage_limit=100,
+                ai_usage_limit=200,
                 feature_entitlements=json.dumps([
                     "analyze",
                     "explain",
@@ -255,7 +255,6 @@ async def init_db() -> None:
                     "fix",
                     "autopilot",
                     "one_click_insert",
-                    "byok",
                     "project_intelligence",
                 ]),
                 active=True,

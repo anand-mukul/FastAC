@@ -71,25 +71,51 @@ class AdminAIProviderInfo(BaseModel):
     id: str
     name: str
     models: List[str]
+    standard_models: List[str]
+    heavy_models: List[str]
     default_model: str
+    default_heavy_model: str
     configured: bool
     status: str
+
+
+class AdminProviderRouteConfig(BaseModel):
+    enabled: bool = True
+    standard_model: str = Field(..., min_length=1, max_length=100)
+    heavy_model: str = Field(..., min_length=1, max_length=100)
 
 
 class AdminAIProviderStatusResponse(BaseModel):
     active_provider: str
     active_model: str
+    priority: List[str]
+    providers: Dict[str, AdminProviderRouteConfig]
+    heavy_routing_enabled: bool
     available_providers: List[AdminAIProviderInfo]
 
 
 class AdminUpdateAIProviderRequest(BaseModel):
-    provider: str = Field(..., pattern=r"^(deepseek|gemini|openrouter|openai|anthropic|xai)$")
-    model: Optional[str] = Field(None, max_length=100)
+    priority: List[str] = Field(..., min_length=1, max_length=4)
+    providers: Dict[str, AdminProviderRouteConfig]
+    heavy_routing_enabled: bool = True
 
 
 class AdminTestAIProviderRequest(BaseModel):
-    provider: str = Field(..., pattern=r"^(deepseek|gemini|openrouter|openai|anthropic|xai)$")
+    provider: str = Field(..., pattern=r"^(deepseek|openai|gemini|anthropic|claude)$")
     model: Optional[str] = Field(None, max_length=100)
+
+
+class AdminTopupPackDTO(BaseModel):
+    id: str = Field(..., min_length=2, max_length=24, pattern=r"^[A-Z0-9_]+$")
+    name: str = Field(..., min_length=2, max_length=40)
+    requests: int = Field(..., ge=1, le=1000)
+    price_paise: int = Field(..., ge=100, le=500000)
+    active: bool = True
+
+
+class AdminTopupConfigDTO(BaseModel):
+    enabled: bool = False
+    packs: List[AdminTopupPackDTO] = Field(default_factory=list, max_length=6)
 
 
 class AdminPaymentSummaryDTO(BaseModel):
@@ -101,6 +127,7 @@ class AdminPaymentSummaryDTO(BaseModel):
     amount_paise: int
     refunded_amount: int = 0
     pending_refund: Optional[str] = None
+    credit_amount: int = 0
     amount_rupees: float
     currency: str
     payment_status: str

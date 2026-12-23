@@ -223,7 +223,7 @@ export class AuthService {
         'fastac_multifile_session_v1',
       ]);
     }
-    await StorageService.resetAiModePreference({ clearVault: true });
+    await StorageService.resetAiModePreference();
   }
 
   /**

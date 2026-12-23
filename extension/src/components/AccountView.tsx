@@ -745,7 +745,7 @@ export const AccountView: React.FC<AccountViewProps> = ({ onNotify, onOpenAuthMo
               <div className="p-2 fa-well flex flex-col gap-0.5">
                 <span className="text-slate-400 text-[9.5px] uppercase font-semibold">Active Model</span>
                 <span className="font-mono text-slate-200 truncate">
-                  {reliabilityMetrics?.lastModelUsed || (isAdmin || userTier > 0 ? 'Managed default' : 'openrouter/free')}
+                  {reliabilityMetrics?.lastModelUsed || 'Managed default'}
                 </span>
               </div>
               <div className="p-2 fa-well flex flex-col gap-0.5">

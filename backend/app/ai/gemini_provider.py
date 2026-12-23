@@ -43,13 +43,12 @@ class GeminiProvider(AIProvider):
     ):
         raw_key = api_key.strip() if (api_key and isinstance(api_key, str)) else None
         self._api_key = raw_key or settings.GEMINI_API_KEY
-        self._model_name = model_name or settings.GEMINI_MODEL or "gemini-3.8-flash"
+        self._model_name = model_name or settings.GEMINI_MODEL or "gemini-3.5-flash-lite"
         self._fallback_models = [
-            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
             "gemini-4-hydrogen",
             "gemini-4-neon",
             "gemini-4-carbon",
-            "gemini-3.5-flash-lite",
         ]
         self._base_url = (
             base_url

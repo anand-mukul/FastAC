@@ -65,32 +65,15 @@ async def _periodic_analytics_rollup():
 
 
 async def _init_active_ai_provider():
-    """Restores admin-configured AI provider from database on startup."""
-    import json
-    from sqlalchemy import select
+    """Warms admin-configured AI routing table on startup."""
     from app.db.session import async_session_factory
-    from app.models.feature_flag import FeatureFlag
-    from app.ai.provider_manager import ProviderManager
-    from app.services.platform_settings import publish_active_ai_provider
-
+    from app.services.platform_settings import get_ai_routing_config, publish_ai_routing_config
     try:
         async with async_session_factory() as session:
-            q = select(FeatureFlag).where(FeatureFlag.key == "active_ai_provider", FeatureFlag.is_enabled == True)
-            res = await session.execute(q)
-            flag = res.scalar_one_or_none()
-            if flag and flag.description:
-                data = json.loads(flag.description)
-                prov = data.get("provider")
-                mod = data.get("model")
-                if prov:
-                    ProviderManager.set_default_provider_name(
-                        prov,
-                        mod,
-                        clear_override=(settings.ENVIRONMENT != "test"),
-                    )
-                    await publish_active_ai_provider(prov, mod)
+            cfg = await get_ai_routing_config(session)
+            await publish_ai_routing_config(cfg)
     except Exception as e:
-        logger.warning("Could not restore active AI provider from database: %s", format_exception_detail(e))
+        logger.warning("Could not restore AI routing config: %s", format_exception_detail(e))
 
 
 @asynccontextmanager
@@ -197,7 +180,6 @@ app.add_middleware(
         "Origin",
         "X-Device-ID", "X-Install-Key", "X-Install-Time", "X-Install-Proof",
         "X-Extension-Version",
-        "X-FastAC-API-Key",
         "X-FastAC-Client",
         "X-FastAC-Model",
         "X-FastAC-Provider",
@@ -215,6 +197,7 @@ app.add_middleware(
         "X-Idempotent-Replay",
         "X-FastAC-Provider",
         "X-FastAC-Model",
+        "X-FastAC-Tier",
         "X-FastAC-Fallback-Used",
         "X-FastAC-Latency",
         "X-FastAC-Error-Category",

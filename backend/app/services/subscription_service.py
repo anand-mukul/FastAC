@@ -67,7 +67,7 @@ class SubscriptionService:
     def _create_admin_plan(cls) -> Plan:
         all_features = [
             "analyze", "explain", "generate", "optimize", "fix",
-            "autopilot", "one_click_insert", "byok", "project_intelligence", "admin"
+            "autopilot", "one_click_insert", "project_intelligence", "admin"
         ]
         return Plan(
             id="ENTERPRISE_ADMIN",
@@ -262,6 +262,8 @@ class SubscriptionService:
         )
         if plan.id == CORE and not active_same:
             state.core_start, state.core_used = now, 0
+        elif plan.id == "PLAN_AUTOPILOT_PASS" and not active_same:
+            state.auto_start, state.auto_used = now, 0
         await reconcile(db, user_id, plan)
         db.add(new_sub)
         await db.flush()
@@ -311,12 +313,17 @@ class SubscriptionService:
             user = user_res.scalars().first()
         sub, plan = await cls.get_or_create_user_subscription(db, user_id, user=user)
         entitlements = json.loads(plan.feature_entitlements) if plan.feature_entitlements else []
-        from app.services.meter import daily_count
+        from app.services.meter import daily_count, get_credit_balance
+        credit_balance = await get_credit_balance(db, user_id)
         usage_today = await daily_count(db, user_id, plan.id, day(utc_now()))
         if plan.id == CORE:
             state = await db.get(AccessState, user_id)
             if state and state.core_start:
                 usage_today = state.core_used if utc_now() < ensure_utc(state.core_start) + timedelta(days=1) else 0
+        elif plan.id == "PLAN_AUTOPILOT_PASS":
+            state = await db.get(AccessState, user_id)
+            if state and state.auto_start:
+                usage_today = state.auto_used if utc_now() < ensure_utc(state.auto_start) + timedelta(days=7) else 0
 
         if user and (user.role or "").upper() == UserRole.ADMIN.value:
             return SubscriptionResponse(
@@ -333,6 +340,7 @@ class SubscriptionService:
                 ai_usage_limit=999999,
                 usage_today=usage_today,
                 remaining_quota_today=999999,
+                credit_balance=credit_balance,
                 entitlements=[
                     "analyze",
                     "explain",
@@ -340,9 +348,9 @@ class SubscriptionService:
                     "optimize",
                     "fix",
                     "one_click_insert",
-                    "byok",
                     "fast_model",
                     "autopilot",
+                    "project_intelligence",
                 ],
             )
 
@@ -362,5 +370,6 @@ class SubscriptionService:
             ai_usage_limit=plan.ai_usage_limit,
             usage_today=usage_today,
             remaining_quota_today=remaining,
+            credit_balance=credit_balance,
             entitlements=entitlements,
         )

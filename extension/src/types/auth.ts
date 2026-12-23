@@ -77,6 +77,7 @@ export interface SubscriptionSummary {
   ai_usage_limit: number;
   usage_today: number;
   remaining_quota_today: number;
+  credit_balance?: number;
   entitlements: string[];
 }
 

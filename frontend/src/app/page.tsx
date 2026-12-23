@@ -109,10 +109,10 @@ const questions: FaqItem[] = [
     action: <Link href="/privacy">Read the privacy policy</Link>,
   },
   {
-    id: "byok",
+    id: "managed-ai",
     question: "Do I need my own AI API key?",
     answer:
-      "No. All plans include AI requests. With AutoPilot, you can also connect your own key and use your provider’s billing and limits.",
+      "No. FastAC connects to the AI provider for you. Each plan includes AI requests, and paid passes offer deeper reasoning for harder problems.",
   },
   {
     id: "billing",

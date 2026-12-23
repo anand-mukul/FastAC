@@ -353,7 +353,7 @@ export const SolutionPreview: React.FC<SolutionPreviewProps> = ({
                 className="fa-btn-secondary text-[11px] font-medium px-2.5 py-1 flex items-center gap-1.5 cursor-pointer text-indigo-300"
               >
                 <Settings className="w-3 h-3" />
-                <span>Switch Model / BYOK</span>
+                <span>Settings</span>
               </button>
             )}
           </div>
@@ -614,9 +614,36 @@ export const SolutionPreview: React.FC<SolutionPreviewProps> = ({
       )}
 
       {warnings && warnings.length > 0 && !isLoading && !error && (
-        <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300">
-          <span className="font-semibold">Note: </span>
-          {warnings.join(' • ')}
+        <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300 space-y-1">
+          {warnings.map((w, idx) => {
+            const urlMatch = w.match(/https:\/\/[^\s)]+/);
+            if (!urlMatch || urlMatch.index === undefined) {
+              return (
+                <p key={idx}>
+                  {idx === 0 && <span className="font-semibold">Note: </span>}
+                  {w}
+                </p>
+              );
+            }
+            const cleanUrl = urlMatch[0].replace(/[.,;:!?]+$/, '');
+            const before = w.slice(0, urlMatch.index);
+            const after = w.slice(urlMatch.index + cleanUrl.length);
+            return (
+              <p key={idx}>
+                {idx === 0 && <span className="font-semibold">Note: </span>}
+                {before}
+                <a
+                  href={cleanUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline text-amber-200 hover:text-white"
+                >
+                  {cleanUrl}
+                </a>
+                {after}
+              </p>
+            );
+          })}
         </div>
       )}
     </div>

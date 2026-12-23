@@ -71,6 +71,7 @@ class Payment(Base):
     provider_payment_id: Mapped[Optional[str]] = mapped_column(String(100), unique=True, index=True, nullable=True)
     refunded_amount: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     pending_refund: Mapped[Optional[str]] = mapped_column(String(100))
+    credit_amount: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(10), nullable=False, default="INR")
     payment_status: Mapped[str] = mapped_column(SQLEnum(PaymentStatus, name="payment_status_enum", values_callable=lambda x: [e.value for e in x]), nullable=False, default=PaymentStatus.CREATED.value)

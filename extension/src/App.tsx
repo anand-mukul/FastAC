@@ -54,8 +54,8 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
 
   // Backend & AI Status
   const [backendOnline, setBackendOnline] = useState<boolean>(false);
-  const [activeProvider, setActiveProvider] = useState<string>('openrouter');
-  const [aiMode, setAiMode] = useState<AIMode>('free');
+  const [activeProvider, setActiveProvider] = useState<string>('deepseek');
+  const [aiMode, setAiMode] = useState<AIMode>('managed');
   const [aiStatus, setAiStatus] = useState<AIStatusResponseDTO | null>(null);
 
   // In-flow settings drawer
@@ -241,8 +241,8 @@ const AppContent: React.FC<AppProps> = ({ isSidePanel = false }) => {
         return 'Gemini Ready';
       case 'openai':
         return 'OpenAI Ready';
-      case 'openrouter':
-        return 'OpenRouter Ready';
+      case 'anthropic':
+        return 'Claude Ready';
       default:
         return 'Connected';
     }

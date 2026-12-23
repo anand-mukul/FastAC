@@ -13,12 +13,13 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.provider import AIProvider
-from app.ai.openrouter_provider import FREE_MODEL_CASCADE, is_free_openrouter_model
+from app.ai.provider_manager import ALLOWED_PROVIDERS, PROVIDER_MODELS, ProviderManager
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.metrics import metrics
 from app.services.analytics.event_collector import EventCollector
 from app.services.analytics.failure_classifier import classify_ai_error, classify_otel_error
+from app.services.platform_settings import get_ai_routing_config
 from app.services.pricing_registry import ModelPricingRegistry
 
 T = TypeVar("T", bound=BaseModel)
@@ -103,67 +104,48 @@ class AIGateway:
         cls,
         primary_provider: Optional[AIProvider],
         is_free_tier: bool = False,
-        is_byok: bool = False,
+        allow_heavy: bool = False,
+        routing_cfg: Optional[Dict[str, Any]] = None,
     ) -> List[AIProvider]:
-        """
-        Builds an ordered waterfall of AIProvider candidates for the request.
-        - BYOK: strictly isolates execution to the user's supplied provider instance.
-        - Free Tier: strictly routes to zero-cost open models.
-        - Paid Tiers (Core / AutoPilot / Admin): cascades across configured high-speed models:
-          Primary -> DeepSeek -> Gemini -> OpenRouter.
-        """
-        candidates: List[AIProvider] = []
-        if primary_provider is not None:
-            candidates.append(primary_provider)
-
+        """Builds an ordered provider chain from admin routing config (deepseek, openai, gemini, anthropic)."""
         primary_name = (getattr(primary_provider, "provider_name", "") or "").lower().strip()
-        primary_model = (getattr(primary_provider, "model_name", "") or "").lower().strip()
-
-        # Never cascade test mock / timeout providers onto live external LLM APIs
         if primary_name in ("mock", "timeout_mock") or primary_name.endswith("_mock"):
-            return candidates
+            return [primary_provider] if primary_provider is not None else []
 
-        # BYOK requests must never fall back onto server-paid provider keys
-        if is_byok or bool(getattr(primary_provider, "_is_byok", False)):
-            return candidates
-
-        # Free tier constraint: never cascade onto paid models (DeepSeek, Gemini, paid OpenRouter)
-        if is_free_tier or is_free_openrouter_model(primary_model):
-            if settings.OPENROUTER_API_KEY and not settings.OPENROUTER_API_KEY.startswith("your_"):
+        candidates: List[AIProvider] = []
+        if routing_cfg:
+            use_heavy = bool(routing_cfg.get("heavy_routing_enabled", True)) and allow_heavy and not is_free_tier
+            providers_cfg = routing_cfg.get("providers") or {}
+            seen = set()
+            for raw_pid in routing_cfg.get("priority") or ALLOWED_PROVIDERS:
+                pid = "anthropic" if raw_pid == "claude" else str(raw_pid).lower().strip()
+                if pid not in ALLOWED_PROVIDERS or pid in seen or not ProviderManager.is_provider_configured(pid):
+                    continue
+                seen.add(pid)
+                entry = providers_cfg.get(pid) or {}
+                if not entry.get("enabled", True):
+                    continue
+                meta = PROVIDER_MODELS[pid]
+                model = (
+                    entry.get("heavy_model") or meta["default_heavy_model"]
+                    if use_heavy
+                    else entry.get("standard_model") or meta["default_model"]
+                )
                 try:
-                    from app.ai.openrouter_provider import OpenRouterProvider
-                    for alt_model in FREE_MODEL_CASCADE:
-                        if alt_model.lower() != primary_model:
-                            candidates.append(OpenRouterProvider(model_name=alt_model))
+                    candidates.append(ProviderManager.get_provider(override=pid, model_override=model))
                 except Exception as e:
-                    logger.debug("Failed initializing OpenRouter free candidate: %s", e)
-            return candidates
+                    logger.debug("Skipping provider %s: %s", pid, e)
 
-        # Paid Tiers: Cascade across available platform models configured in settings (.env)
-        # 1. Fall back to DeepSeek if not already primary
-        if primary_name != "deepseek" and settings.DEEPSEEK_API_KEY and not settings.DEEPSEEK_API_KEY.startswith("your_"):
-            try:
-                from app.ai.deepseek_provider import DeepSeekProvider
-                candidates.append(DeepSeekProvider(model_name=settings.DEEPSEEK_MODEL))
-            except Exception as e:
-                logger.debug("Failed initializing DeepSeek fallback candidate: %s", e)
-
-        # 2. Fall back to Gemini if not already primary
-        if primary_name != "gemini" and settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("your_"):
-            try:
-                from app.ai.gemini_provider import GeminiProvider
-                candidates.append(GeminiProvider(model_name=settings.GEMINI_MODEL))
-            except Exception as e:
-                logger.debug("Failed initializing Gemini fallback candidate: %s", e)
-
-        # 3. Fall back to OpenRouter if not already primary
-        if primary_name != "openrouter" and settings.OPENROUTER_API_KEY and not settings.OPENROUTER_API_KEY.startswith("your_"):
-            try:
-                from app.ai.openrouter_provider import OpenRouterProvider
-                candidates.append(OpenRouterProvider(model_name=settings.OPENROUTER_MODEL))
-            except Exception as e:
-                logger.debug("Failed initializing OpenRouter fallback candidate: %s", e)
-
+        if not candidates:
+            if primary_provider is not None:
+                candidates.append(primary_provider)
+            for pid in ALLOWED_PROVIDERS:
+                if pid != primary_name and ProviderManager.is_provider_configured(pid):
+                    meta = PROVIDER_MODELS[pid]
+                    try:
+                        candidates.append(ProviderManager.get_provider(override=pid, model_override=meta["default_model"]))
+                    except Exception as e:
+                        logger.debug("Skipping fallback %s: %s", pid, e)
         return candidates
 
     @classmethod
@@ -244,19 +226,17 @@ class AIGateway:
         Core cascade execution runner shared across structured and text generation workflows.
         Captures attempt trail, provider-reported token usage, cost, and correlation headers.
         """
-        request_has_byok = bool(
-            request is not None
-            and getattr(request, "headers", None)
-            and (request.headers.get("x-fastac-api-key") or "").strip()
+        routing_cfg = await get_ai_routing_config(db)
+        req_state = getattr(request, "state", None) if request is not None else None
+        allow_heavy = bool(getattr(req_state, "ai_heavy_tier", False)) and not is_free_tier
+        candidates = cls.resolve_cascade_waterfall(
+            primary_provider,
+            is_free_tier=is_free_tier,
+            allow_heavy=allow_heavy,
+            routing_cfg=routing_cfg,
         )
-        is_byok_request = request_has_byok or bool(getattr(primary_provider, "_is_byok", False))
-        if is_byok_request:
-            candidates = [primary_provider] if primary_provider is not None else []
-        else:
-            candidates = cls.resolve_cascade_waterfall(
-                primary_provider,
-                is_free_tier=is_free_tier,
-            )
+        if response is not None:
+            response.headers["X-FastAC-Tier"] = "heavy" if (allow_heavy and routing_cfg.get("heavy_routing_enabled", True)) else "standard"
         if not candidates:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -576,15 +556,14 @@ class AIGateway:
         event_name: str = "code_generated",
     ) -> AsyncIterator[str]:
         """Streams token chunks through the first healthy provider candidate, aborting on client disconnect."""
-        request_has_byok = bool(
-            request is not None
-            and getattr(request, "headers", None)
-            and (request.headers.get("x-fastac-api-key") or "").strip()
-        )
-        is_byok_request = request_has_byok or bool(getattr(primary_provider, "_is_byok", False))
-        candidates = (
-            [primary_provider] if (is_byok_request and primary_provider is not None)
-            else ([] if is_byok_request else cls.resolve_cascade_waterfall(primary_provider, is_free_tier=is_free_tier))
+        routing_cfg = await get_ai_routing_config(db)
+        req_state = getattr(request, "state", None) if request is not None else None
+        allow_heavy = bool(getattr(req_state, "ai_heavy_tier", False)) and not is_free_tier
+        candidates = cls.resolve_cascade_waterfall(
+            primary_provider,
+            is_free_tier=is_free_tier,
+            allow_heavy=allow_heavy,
+            routing_cfg=routing_cfg,
         )
         if not candidates:
             raise HTTPException(

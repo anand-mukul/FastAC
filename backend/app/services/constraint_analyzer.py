@@ -13,7 +13,8 @@ class ConstraintAnalyzer:
     and complexity guidance across CP, SQL, Web, and OOP/Backend domains.
     """
 
-    SQL_LANGUAGES = {"sql", "mysql", "postgresql", "postgres", "sqlite", "sqlite3", "mssql", "oracle", "plsql"}
+    SQL_LANGUAGES = {"sql", "mysql", "postgresql", "postgres", "plpgsql", "sqlite", "sqlite3", "mssql", "oracle", "plsql"}
+    NOSQL_LANGUAGES = {"mongodb", "mongosh"}
     WEB_LANGUAGES = {"html", "css"}
 
     @classmethod
@@ -35,6 +36,9 @@ class ConstraintAnalyzer:
 
         if lang in cls.SQL_LANGUAGES or fname.endswith(".sql"):
             return "SQL"
+
+        if lang in cls.NOSQL_LANGUAGES or fname.endswith(".mongodb"):
+            return "NOSQL"
 
         if lang in cls.WEB_LANGUAGES or fname.endswith((".html", ".htm", ".css", ".scss", ".jsx", ".tsx", ".vue")):
             return "WEB_FRONTEND"
@@ -223,6 +227,8 @@ class ConstraintAnalyzer:
         test_cases_context: str = "",
         archetype: str = "",
         language: str = "cpp",
+        starter_code: str = "",
+        workspace_files: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
         Deterministically distills explicit question demands, API/HTTP status contracts,
@@ -331,6 +337,27 @@ class ConstraintAnalyzer:
                 "- SQL CONTRACT: Match exact column names, aliases, join semantics (`LEFT`/`FULL OUTER JOIN` null preservation), and deterministic `ORDER BY` matching Expected Output row order."
             )
 
+        from app.services.db_uri_policy import classify_db_uri_context, extract_json_doc_schemas
+        db_ctx = classify_db_uri_context(
+            files=workspace_files,
+            statement=stmt,
+            test_cases_context=tests_txt,
+            starter_code=starter_code,
+        )
+        if db_ctx["directives"]:
+            directives.append("- DATABASE & URI CONTRACT:")
+            directives.extend(f"  * {line}" for line in db_ctx["directives"])
+
+        json_schemas = extract_json_doc_schemas(combined_corpus)
+        if json_schemas:
+            directives.append("- SAMPLE JSON DOCUMENT SCHEMAS (USE EXACT FIELD PATHS):")
+            directives.extend(f"  * {sig}" for sig in json_schemas)
+
+        if re.search(r"(?i)\b(?:CREATE\s+(?:TRIGGER|PROCEDURE|FUNCTION)|DELIMITER\s+//|DECLARE\s+\w+\s+CURSOR|PL/SQL|LANGUAGE\s+plpgsql)\b", combined_corpus):
+            directives.append("- PROCEDURAL SQL / ADBMS CONTRACT: Follow the exact requested dialect syntax (`DELIMITER`, `BEGIN ... END`, `NEW`/`OLD`, cursors, or `PL/pgSQL`) without simplifying to SQLite.")
+        elif re.search(r"(?i)\b(?:aggregation|aggregate\s*\(|\$lookup|\$group|\$unwind|\$match)\b", combined_corpus):
+            directives.append("- MONGODB AGGREGATION CONTRACT: Emit valid `mongosh` pipeline stages matching exact collection and dotted field names from the sample documents.")
+
         if cons.strip():
             directives.append(f"- EXPLICIT CONSTRAINTS SUMMARY: {cls.compact_problem_statement(cons.strip(), max_chars=1800)}")
         if out_fmt.strip():
@@ -349,5 +376,6 @@ class ConstraintAnalyzer:
             "prompt_block": "\n".join(directives),
             "route_specs": route_specs,
             "explicit_delete_statuses": sorted(delete_statuses),
+            "db_uri_warnings": db_ctx["warnings"],
         }
 

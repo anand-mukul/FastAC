@@ -53,79 +53,113 @@ class PaymentService:
         Creates a Razorpay Order based strictly on server-side plan pricing.
         Rejects client-supplied prices entirely. Supports promotional discount coupons.
         """
-        # Checkout uses the current database price even when other workers cache plan metadata.
-        plan = await db.get(Plan, plan_id.strip().upper(), populate_existing=True)
-        if not plan or not plan.active:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid or inactive plan '{plan_id}'.",
+        normalized_plan_id = plan_id.strip().upper()
+        is_topup = normalized_plan_id.startswith("TOPUP:")
+        credit_amount = 0
+        if is_topup:
+            from app.services.platform_settings import get_topup_packs_config
+            topup_cfg = await get_topup_packs_config(db)
+            if not topup_cfg.get("enabled"):
+                raise HTTPException(403, "Top-up credits are currently unavailable.")
+            if (coupon_code or "").strip():
+                raise HTTPException(400, "Coupons cannot be applied to top-up packs.")
+            pack_id = normalized_plan_id.split(":", 1)[1]
+            pack = next((p for p in topup_cfg.get("packs", []) if p.get("id") == pack_id and p.get("active", True)), None)
+            if not pack:
+                raise HTTPException(400, f"Invalid or inactive top-up pack '{pack_id}'.")
+            plan_key = normalized_plan_id
+            plan_name = pack["name"]
+            plan_currency = "INR"
+            plan_price = int(pack["price_paise"])
+            credit_amount = int(pack["requests"])
+            if plan_price < 100 or credit_amount < 1:
+                raise HTTPException(400, "Invalid top-up pack configuration.")
+            final_price = plan_price
+            discount_paise = 0
+            applied_code = None
+            reward = None
+            state = await lock_state(db, user.id)
+            active_paid = await db.scalar(
+                select(Subscription.id).where(
+                    Subscription.user_id == user.id,
+                    Subscription.status == SubscriptionStatus.ACTIVE.value,
+                    Subscription.current_period_end > utc_now(),
+                    Subscription.plan_id.in_(("PLAN_CORE_PASS", "PLAN_AUTOPILOT_PASS")),
+                )
             )
-
-        if plan.price <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot create a payment order for a free plan.",
-            )
-
-        # Calculate pricing with coupon if provided
-        final_price = plan.price
-        discount_paise = 0
-        applied_code = None
-        reward = None
-        clean = (coupon_code or "").strip().upper()
-        state = await lock_state(db, user.id)
-        if clean.startswith("FX-"):
-            reward = state
-            if not reward.reward or reward.reward != clean or plan.id not in ("PLAN_CORE_PASS", "PLAN_AUTOPILOT_PASS"):
-                raise HTTPException(400, "Invalid personal offer.")
-            if reward.reward_order:
-                previous = await db.scalar(select(Payment).where(
-                    Payment.user_id == user.id, Payment.provider_order_id == reward.reward_order))
-                if not previous or previous.payment_status in ("CAPTURED", "REFUNDED"):
-                    raise HTTPException(409, "Offer already used.")
-                if previous.plan_id != plan.id:
-                    raise HTTPException(409, "Offer reserved for the original pass. Resume that checkout.")
-                # Reserved personal offers stay locked to their original order amount even if plan pricing changes.
-                return CreateOrderResponse(order_id=previous.provider_order_id, amount=previous.amount,
-                    currency=previous.currency, key_id=settings.RAZORPAY_KEY_ID, plan_id=plan.id,
-                    plan_name=plan.name, discount_amount=previous.discount_amount, coupon_applied=clean, resumed=True)
-            applied_code = clean
-            discount_paise = plan.price // 2
-            final_price = plan.price - discount_paise
-        elif clean:
-            promo_model = await PromoService.get_promo_model(db, coupon_code)
-            validation = PromoService.validate_code(coupon_code, plan.price, promo_model=promo_model, target_plan_id=plan.id)
-            if await db.scalar(select(PromoRedemption.id).where(
-                    PromoRedemption.user_id == user.id, PromoRedemption.promo_code_id == promo_model.id)):
-                raise HTTPException(409, "This account already used that coupon.")
-            discount_paise = validation["discount_paise"]
-            final_price = validation["final_price"]
-            applied_code = validation["code"]
-            if validation.get("is_free") or final_price <= 0:
+            if not active_paid:
+                raise HTTPException(403, "Boost packs require an active Core or AutoPilot pass.")
+        else:
+            # Checkout uses the current database price even when other workers cache plan metadata.
+            plan = await db.get(Plan, normalized_plan_id, populate_existing=True)
+            if not plan or not plan.active:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Promo code '{applied_code}' grants a 100% free pass. Redeem it directly without Razorpay checkout.",
+                    detail=f"Invalid or inactive plan '{plan_id}'.",
                 )
-            # Razorpay strictly requires order amount >= 100 paise (₹1 INR)
-            if 0 < final_price < 100:
-                final_price = 100
-                discount_paise = max(0, plan.price - final_price)
+            if plan.price <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot create a payment order for a free plan.",
+                )
+            plan_key = plan.id
+            plan_name = plan.name
+            plan_currency = plan.currency
+            plan_price = plan.price
+            final_price = plan.price
+            discount_paise = 0
+            applied_code = None
+            reward = None
+            clean = (coupon_code or "").strip().upper()
+            state = await lock_state(db, user.id)
+            if clean.startswith("FX-"):
+                reward = state
+                if not reward.reward or reward.reward != clean or plan.id not in ("PLAN_CORE_PASS", "PLAN_AUTOPILOT_PASS"):
+                    raise HTTPException(400, "Invalid personal offer.")
+                if reward.reward_order:
+                    previous = await db.scalar(select(Payment).where(
+                        Payment.user_id == user.id, Payment.provider_order_id == reward.reward_order))
+                    if not previous or previous.payment_status in ("CAPTURED", "REFUNDED"):
+                        raise HTTPException(409, "Offer already used.")
+                    if previous.plan_id != plan.id:
+                        raise HTTPException(409, "Offer reserved for the original pass. Resume that checkout.")
+                    return CreateOrderResponse(order_id=previous.provider_order_id, amount=previous.amount,
+                        currency=previous.currency, key_id=settings.RAZORPAY_KEY_ID, plan_id=plan.id,
+                        plan_name=plan.name, discount_amount=previous.discount_amount, coupon_applied=clean, resumed=True)
+                applied_code = clean
+                discount_paise = plan.price // 2
+                final_price = plan.price - discount_paise
+            elif clean:
+                promo_model = await PromoService.get_promo_model(db, coupon_code)
+                validation = PromoService.validate_code(coupon_code, plan.price, promo_model=promo_model, target_plan_id=plan.id)
+                if await db.scalar(select(PromoRedemption.id).where(
+                        PromoRedemption.user_id == user.id, PromoRedemption.promo_code_id == promo_model.id)):
+                    raise HTTPException(409, "This account already used that coupon.")
+                discount_paise = validation["discount_paise"]
+                final_price = validation["final_price"]
+                applied_code = validation["code"]
+                if validation.get("is_free") or final_price <= 0:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Promo code '{applied_code}' grants a 100% free pass. Redeem it directly without Razorpay checkout.",
+                    )
+                if 0 < final_price < 100:
+                    final_price = 100
+                    discount_paise = max(0, plan.price - final_price)
 
         # Collapse simultaneous requests and retries after a lost response.
         pending = select(Payment).where(
             Payment.user_id == user.id, Payment.coupon_code == applied_code,
             Payment.payment_status.in_(["CREATED", "FAILED", "AUTHORIZED"]))
         if not applied_code:
-            pending = pending.where(Payment.plan_id == plan.id,
+            pending = pending.where(Payment.plan_id == plan_key,
                                     Payment.created_at >= utc_now() - timedelta(minutes=15))
         previous = await db.scalar(pending.order_by(Payment.created_at.desc()).limit(1))
         if previous:
-            if previous.plan_id != plan.id or previous.amount != final_price or previous.currency != plan.currency:
-                # If a regular unpaid order conflicts after a price change, only supersede it once
-                # Razorpay confirms there are zero non-failed payment attempts.
+            if previous.plan_id != plan_key or previous.amount != final_price or previous.currency != plan_currency:
                 can_supersede = (
                     not applied_code
-                    and previous.plan_id == plan.id
+                    and previous.plan_id == plan_key
                     and previous.payment_status in ("CREATED", "FAILED")
                     and settings.is_razorpay_configured
                 )
@@ -141,8 +175,8 @@ class PaymentService:
                 await db.flush()
             else:
                 return CreateOrderResponse(order_id=previous.provider_order_id, amount=previous.amount,
-                    currency=previous.currency, key_id=settings.RAZORPAY_KEY_ID, plan_id=plan.id,
-                    plan_name=plan.name, discount_amount=previous.discount_amount, coupon_applied=applied_code, resumed=True)
+                    currency=previous.currency, key_id=settings.RAZORPAY_KEY_ID, plan_id=plan_key,
+                    plan_name=plan_name, discount_amount=previous.discount_amount, coupon_applied=applied_code, resumed=True)
 
         has_live_rzp = settings.ENVIRONMENT != "test" and settings.is_razorpay_configured
         if settings.ENVIRONMENT != "test" and not has_live_rzp:
@@ -158,10 +192,10 @@ class PaymentService:
                 client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
                 order_payload = {
                     "amount": final_price,
-                    "currency": (plan.currency or "INR").upper(),
+                    "currency": (plan_currency or "INR").upper(),
                     "receipt": f"rcpt_{uuid.uuid4().hex}",
                     "payment_capture": True,
-                    "notes": {"plan_id": plan.id},
+                    "notes": {"plan_id": plan_key},
                 }
                 rzp_order = await asyncio.wait_for(
                     asyncio.to_thread(client.order.create, data=order_payload),
@@ -174,17 +208,17 @@ class PaymentService:
             except Exception:
                 raise HTTPException(502, "Payment gateway unavailable. Please retry.") from None
 
-        # Record payment order in database
         payment_record = Payment(
             user_id=user.id,
-            plan_id=plan.id,
+            plan_id=plan_key,
             provider="razorpay",
             provider_order_id=order_id,
             amount=final_price,
-            currency=plan.currency,
+            currency=plan_currency,
             payment_status=PaymentStatus.CREATED.value,
             coupon_code=applied_code,
             discount_amount=discount_paise,
+            credit_amount=credit_amount,
         )
         if reward:
             reward.reward_order = order_id
@@ -194,10 +228,10 @@ class PaymentService:
         return CreateOrderResponse(
             order_id=order_id,
             amount=final_price,
-            currency=plan.currency,
+            currency=plan_currency,
             key_id=settings.RAZORPAY_KEY_ID,
-            plan_id=plan.id,
-            plan_name=plan.name,
+            plan_id=plan_key,
+            plan_name=plan_name,
             discount_amount=discount_paise,
             coupon_applied=applied_code,
         )
@@ -277,6 +311,53 @@ class PaymentService:
             raise HTTPException(409, "Payment details do not match. Contact support before retrying.")
         payment.refunded_amount = max(payment.refunded_amount, refunded)
 
+    @staticmethod
+    def _is_topup(payment: Payment) -> bool:
+        return (payment.plan_id or "").upper().startswith("TOPUP:")
+
+    @classmethod
+    async def _grant_topup_credits(cls, db: AsyncSession, payment: Payment) -> None:
+        if payment.credit_amount <= 0:
+            raise HTTPException(409, "Invalid top-up credit amount. Contact support.")
+        from app.models.access import CreditLedger
+        if db.get_bind().dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        await db.execute(insert(CreditLedger).values(
+            id=str(uuid.uuid4()), user_id=payment.user_id, delta=payment.credit_amount,
+            entry_type="TOPUP_PURCHASE", payment_id=payment.id,
+            idempotency_key=f"topup_cap:{payment.id}", note=payment.plan_id, created_at=utc_now(),
+        ).on_conflict_do_nothing(index_elements=["idempotency_key"]))
+
+    @classmethod
+    async def _clawback_topup_credits(cls, db: AsyncSession, payment: Payment, *, full: bool = False) -> None:
+        if payment.credit_amount <= 0 or payment.amount <= 0:
+            return
+        from sqlalchemy import func
+        from app.models.access import CreditLedger
+        already_clawed = -int(await db.scalar(
+            select(func.coalesce(func.sum(CreditLedger.delta), 0)).where(
+                CreditLedger.payment_id == payment.id, CreditLedger.entry_type == "REFUND_CLAWBACK"
+            )
+        ) or 0)
+        target = payment.credit_amount if full else min(
+            payment.credit_amount, round(payment.credit_amount * payment.refunded_amount / payment.amount)
+        )
+        to_claw = target - already_clawed
+        if to_claw <= 0:
+            return
+        idem = f"clawback_full:{payment.id}" if full else f"clawback_part:{payment.id}:{target}"
+        if db.get_bind().dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        await db.execute(insert(CreditLedger).values(
+            id=str(uuid.uuid4()), user_id=payment.user_id, delta=-to_claw,
+            entry_type="REFUND_CLAWBACK", payment_id=payment.id,
+            idempotency_key=idem, note=payment.plan_id, created_at=utc_now(),
+        ).on_conflict_do_nothing(index_elements=["idempotency_key"]))
+
     @classmethod
     async def _activate(cls, db, payment, payment_id):
         if payment.payment_status in ("CAPTURED", "REFUNDED"):
@@ -286,6 +367,12 @@ class PaymentService:
         payment.provider_payment_id = payment_id
         payment.payment_status = PaymentStatus.CAPTURED.value
         payment.verified_at = utc_now()
+        if cls._is_topup(payment):
+            await cls._grant_topup_credits(db, payment)
+            await db.commit()
+            from app.services.auth_cache import AuthCache
+            await AuthCache.invalidate_user(payment.user_id)
+            return
         await cls._record_coupon_redemption_once(db, payment)
         await SubscriptionService.activate_subscription(
             db=db, user_id=payment.user_id, plan_id=payment.plan_id, provider="razorpay",
@@ -319,6 +406,9 @@ class PaymentService:
         now = utc_now()
         pay_rec.payment_status = PaymentStatus.REFUNDED.value
         pay_rec.pending_refund = None
+        if cls._is_topup(pay_rec):
+            await cls._clawback_topup_credits(db, pay_rec, full=True)
+            return None
         target_plan: Optional[Plan] = None
         restored_sub_id: Optional[str] = None
 
@@ -450,9 +540,12 @@ class PaymentService:
         if pay.refunded_amount == pay.amount and pay.payment_status != PaymentStatus.REFUNDED.value:
             restored_sub_id = await cls._apply_full_refund(db, pay)
             full_refund_applied = True
-        elif pay.payment_status == PaymentStatus.REFUNDED.value and pay.pending_refund:
-            pay.pending_refund = None
-            cleared_pending = True
+        else:
+            if cls._is_topup(pay) and pay.refunded_amount > prev_refunded:
+                await cls._clawback_topup_credits(db, pay, full=False)
+            if pay.payment_status == PaymentStatus.REFUNDED.value and pay.pending_refund:
+                pay.pending_refund = None
+                cleared_pending = True
 
         if pay.payment_status == PaymentStatus.REFUNDED.value:
             reconciled_status = "REFUNDED"
@@ -518,6 +611,8 @@ class PaymentService:
                     return {"status": "UNPAID"}
         if payment.payment_status == "REFUNDED":
             return {"status": "REFUNDED"}
+        if cls._is_topup(payment):
+            return {"status": "ACTIVE"}
         if not payment.subscription_id:
             return {"status": "REVIEW"}
         current = await SubscriptionService.get_subscription_summary(db, user.id)
@@ -568,7 +663,7 @@ class PaymentService:
         if (payment.payment_status or "").upper() == PaymentStatus.CAPTURED.value:
             if payment.provider_payment_id == razorpay_payment_id:
                 current = await SubscriptionService.get_subscription_summary(db, user.id)
-                if payment.subscription_id and current.id == payment.subscription_id and current.status == "ACTIVE":
+                if cls._is_topup(payment) or (payment.subscription_id and current.id == payment.subscription_id and current.status == "ACTIVE"):
                     return current
                 raise HTTPException(409, "Payment previously recorded. Review your pass in Billing.")
             raise HTTPException(
@@ -752,6 +847,9 @@ class PaymentService:
                     pay_rec.pending_refund = None
                 if is_full:
                     await cls._apply_full_refund(db, pay_rec)
+                    refund_invalidated_user = pay_rec.user_id
+                elif cls._is_topup(pay_rec):
+                    await cls._clawback_topup_credits(db, pay_rec, full=False)
                     refund_invalidated_user = pay_rec.user_id
 
         elif event_type == "subscription.halted":

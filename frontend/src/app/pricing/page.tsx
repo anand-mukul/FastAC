@@ -6,7 +6,7 @@ import { breadcrumbJsonLd, buildPageMetadata, faqPageJsonLd, serializeJsonLd } f
 export const metadata = buildPageMetadata({
   title: "Pricing — One-time INR passes",
   description:
-    "Compare FastAC plans: Free Tier (5 AI requests/day), Core Pass (INR 21 for 24 hours), and AutoPilot Pass (INR 61 for 7 days with BYOK). One-time payments, no auto-renewal.",
+    "Compare FastAC plans: Free Tier (3 AI requests/day), Core Pass (INR 21 for 24 hours, 25 requests), and AutoPilot Pass (INR 61 for 7 days, 200 requests). One-time payments, no auto-renewal.",
   path: "/pricing",
 });
 

@@ -43,6 +43,7 @@ from app.schemas.admin import (
     AdminAIProviderStatusResponse,
     AdminUpdateAIProviderRequest,
     AdminTestAIProviderRequest,
+    AdminTopupConfigDTO,
     AdminAddUserNoteRequest,
     AdminPaymentSummaryDTO,
     AdminRefundRequest,
@@ -524,29 +525,30 @@ async def delete_admin_coupon(
 
 # DYNAMIC AI PROVIDER GOVERNANCE & SWITCHING
 
+def _build_routing_response(cfg: dict) -> AdminAIProviderStatusResponse:
+    catalog_raw = ProviderManager.get_providers_catalog()
+    priority = cfg["priority"]
+    providers = cfg["providers"]
+    first = next((pid for pid in priority if providers.get(pid, {}).get("enabled", True)), priority[0])
+    active_model = providers[first]["standard_model"]
+    return AdminAIProviderStatusResponse(
+        active_provider=first,
+        active_model=active_model,
+        priority=priority,
+        providers=providers,
+        heavy_routing_enabled=bool(cfg.get("heavy_routing_enabled", True)),
+        available_providers=[AdminAIProviderInfo(**c) for c in catalog_raw],
+    )
+
+
 @router.get("/ai-provider", response_model=AdminAIProviderStatusResponse)
 async def get_admin_ai_provider_status(
     admin: User = Depends(require_admin_permission(AdminPermission.VIEW_ANALYTICS)),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Returns the currently active default AI provider and model,
-    along with the complete catalog of supported providers and their configuration status.
-    """
-    active_provider = ProviderManager.get_default_provider_name()
-    active_model = ProviderManager.get_default_model_name()
-    if not active_model:
-        prov = ProviderManager.get_provider()
-        active_model = getattr(prov, "model_name", "default")
-
-    catalog_raw = ProviderManager.get_providers_catalog()
-    catalog = [AdminAIProviderInfo(**c) for c in catalog_raw]
-
-    return AdminAIProviderStatusResponse(
-        active_provider=active_provider,
-        active_model=active_model,
-        available_providers=catalog,
-    )
+    from app.services.platform_settings import get_ai_routing_config
+    cfg = await get_ai_routing_config(db)
+    return _build_routing_response(cfg)
 
 
 @router.put("/ai-provider", response_model=AdminAIProviderStatusResponse)
@@ -555,48 +557,48 @@ async def update_admin_ai_provider(
     admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_FEATURE_FLAGS)),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Switches the platform default AI provider and model dynamically.
-    Probes provider connectivity before committing the switch.
-    Persists configuration in the database and audit trail.
-    """
-    target_provider = payload.provider.lower().strip()
-    target_model = payload.model.strip() if payload.model else None
+    from app.ai.provider_manager import ALLOWED_PROVIDERS, PROVIDER_MODELS
+    from app.services.platform_settings import publish_ai_routing_config
 
-    # 1. Probe connectivity to target provider
-    try:
-        test_prov = ProviderManager.get_provider(override=target_provider, model_override=target_model)
-        health = await test_prov.check_connection()
-        if not health.get("available"):
-            err_msg = health.get("error", "Provider connection check failed")
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot switch to '{target_provider}': {err_msg}",
-            )
-        resolved_model = target_model or getattr(test_prov, "model_name", "default")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Provider verification failed for '{target_provider}': {str(exc)}",
-        )
+    priority = []
+    for raw in payload.priority:
+        pid = "anthropic" if raw == "claude" else raw.strip().lower()
+        if pid not in ALLOWED_PROVIDERS:
+            raise HTTPException(400, f"Unsupported provider '{raw}'.")
+        if pid not in priority:
+            priority.append(pid)
+    for pid in ALLOWED_PROVIDERS:
+        if pid not in priority:
+            priority.append(pid)
 
-    # 2. Update ProviderManager in-memory and propagate via Redis across workers
-    from app.services.platform_settings import publish_active_ai_provider
-    ProviderManager.set_default_provider_name(target_provider, resolved_model)
-    await publish_active_ai_provider(target_provider, resolved_model)
+    normalized_providers = {}
+    enabled_configured = 0
+    for pid in ALLOWED_PROVIDERS:
+        if pid not in payload.providers:
+            raise HTTPException(400, f"Missing routing configuration for '{pid}'.")
+        entry = payload.providers[pid]
+        meta = PROVIDER_MODELS[pid]
+        allowed_models = {*meta["standard_models"], *meta["heavy_models"]}
+        if entry.standard_model not in allowed_models or entry.heavy_model not in allowed_models:
+            raise HTTPException(400, f"Invalid model selected for '{pid}'.")
+        if entry.enabled and ProviderManager.is_provider_configured(pid):
+            enabled_configured += 1
+        normalized_providers[pid] = entry.model_dump()
 
-    # 3. Persist setting in FeatureFlag table for restart persistence
-    flag_q = select(FeatureFlag).where(FeatureFlag.key == "active_ai_provider")
-    flag_res = await db.execute(flag_q)
-    flag = flag_res.scalar_one_or_none()
-    new_state = json.dumps({"provider": target_provider, "model": resolved_model})
+    if enabled_configured == 0:
+        raise HTTPException(400, "Enable at least one configured provider before saving.")
 
+    new_cfg = {
+        "priority": priority,
+        "providers": normalized_providers,
+        "heavy_routing_enabled": payload.heavy_routing_enabled,
+    }
+    new_state = json.dumps(new_cfg)
+    flag = (await db.execute(select(FeatureFlag).where(FeatureFlag.key == "ai_routing_config"))).scalar_one_or_none()
     if not flag:
         flag = FeatureFlag(
-            key="active_ai_provider",
-            name="Active Default AI Provider",
+            key="ai_routing_config",
+            name="AI Routing & Failover Config",
             description=new_state,
             is_enabled=True,
             target_audience="all",
@@ -604,37 +606,78 @@ async def update_admin_ai_provider(
         )
         db.add(flag)
     else:
-        prev_state = flag.description
+        prev_state = flag.description or "{}"
         flag.description = new_state
         flag.updated_at = utc_now()
-        change = FeatureFlagChange(
+        db.add(FeatureFlagChange(
             flag_id=flag.id,
             admin_user_id=admin.id,
-            previous_state_json=prev_state or "{}",
+            previous_state_json=prev_state,
             new_state_json=new_state,
-            reason=f"Admin switched default AI provider to {target_provider} ({resolved_model})",
-        )
-        db.add(change)
-
-    # 4. Audit Log
-    audit = AdminAuditLog(
+            reason="Updated AI routing priority and model tiers",
+        ))
+    db.add(AdminAuditLog(
         admin_user_id=admin.id,
-        action="SWITCH_DEFAULT_AI_PROVIDER",
+        action="UPDATE_AI_ROUTING",
         resource_type="AI_SYSTEM",
-        resource_id=target_provider,
+        resource_id="ai_routing_config",
         details_json=new_state,
-    )
-    db.add(audit)
+    ))
     await db.commit()
+    merged = await publish_ai_routing_config(new_cfg)
+    return _build_routing_response(merged)
 
-    catalog_raw = ProviderManager.get_providers_catalog()
-    catalog = [AdminAIProviderInfo(**c) for c in catalog_raw]
 
-    return AdminAIProviderStatusResponse(
-        active_provider=target_provider,
-        active_model=resolved_model,
-        available_providers=catalog,
+@router.get("/topups", response_model=AdminTopupConfigDTO)
+async def get_admin_topups(
+    admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_SUBSCRIPTIONS)),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.platform_settings import get_topup_packs_config
+    cfg = await get_topup_packs_config(db)
+    return AdminTopupConfigDTO(**cfg)
+
+
+@router.put("/topups", response_model=AdminTopupConfigDTO)
+async def update_admin_topups(
+    payload: AdminTopupConfigDTO,
+    request: Request,
+    admin: User = Depends(require_admin_permission(AdminPermission.MANAGE_SUBSCRIPTIONS)),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.platform_settings import publish_topup_packs_config
+
+    ids = [p.id for p in payload.packs]
+    if len(ids) != len(set(ids)):
+        raise HTTPException(400, "Duplicate top-up pack IDs are not allowed.")
+    new_cfg = payload.model_dump()
+    new_json = json.dumps(new_cfg)
+    flag = (await db.execute(select(FeatureFlag).where(FeatureFlag.key == "topup_packs_config"))).scalar_one_or_none()
+    if not flag:
+        db.add(FeatureFlag(
+            key="topup_packs_config",
+            name="Emergency Top-Up Packs",
+            description=new_json,
+            is_enabled=payload.enabled,
+            target_audience="all",
+            created_by_id=admin.id,
+        ))
+    else:
+        flag.description = new_json
+        flag.is_enabled = payload.enabled
+        flag.updated_at = utc_now()
+    await db.commit()
+    await publish_topup_packs_config(new_cfg)
+    await AuditService.log_admin_action(
+        db=db,
+        admin_user=admin,
+        action="UPDATE_TOPUP_PACKS",
+        resource_type="billing",
+        resource_id="topup_packs_config",
+        details=new_cfg,
+        request=request,
     )
+    return payload
 
 
 @router.post("/ai-provider/test")
@@ -731,6 +774,7 @@ async def get_admin_user_details(
             "provider_payment_id": p.provider_payment_id,
             "coupon_code": None if (p.coupon_code or "").startswith("FX-") else p.coupon_code,
             "refunded_amount": p.refunded_amount,
+            "credit_amount": p.credit_amount,
             "created_at": ensure_utc(p.created_at).isoformat(),
         }
         for p in payments_rows
@@ -784,6 +828,21 @@ async def get_admin_user_details(
     usage_q = select(func.coalesce(func.sum(UsageRecord.request_count), 0)).where(UsageRecord.user_id == user_id)
     ai_requests_count = (await db.execute(usage_q)).scalar_one() or 0
 
+    from app.models.access import CreditLedger
+    from app.services.meter import get_credit_balance
+    credit_balance = await get_credit_balance(db, user_id)
+    ledger_q = select(CreditLedger).where(CreditLedger.user_id == user_id).order_by(CreditLedger.created_at.desc()).limit(50)
+    credit_ledger = [
+        {
+            "id": entry.id,
+            "delta": entry.delta,
+            "reason": entry.reason,
+            "payment_id": entry.payment_id,
+            "created_at": ensure_utc(entry.created_at).isoformat(),
+        }
+        for entry in (await db.execute(ledger_q)).scalars().all()
+    ]
+
     return {
         "user": {
             "id": target.id,
@@ -802,6 +861,8 @@ async def get_admin_user_details(
         "sessions": sessions,
         "notes": notes,
         "ai_requests_count": ai_requests_count,
+        "credit_balance": credit_balance,
+        "credit_ledger": credit_ledger,
     }
 
 
@@ -1066,6 +1127,7 @@ async def list_admin_payments(
                 amount_paise=pay.amount,
                 refunded_amount=pay.refunded_amount,
                 pending_refund=pay.pending_refund,
+                credit_amount=pay.credit_amount,
                 amount_rupees=round(pay.amount / 100.0, 2),
                 currency=pay.currency,
                 payment_status=pay.payment_status,
@@ -1152,10 +1214,13 @@ async def refund_payment(
     # Live balances change only on a signed refund notification or explicit reconciliation.
     full_refund_applied = False
     if not is_live_razorpay:
+        from app.services.payment_service import PaymentService
         pay.refunded_amount += refund_amount
         if pay.refunded_amount == pay.amount:
-            from app.services.payment_service import PaymentService
             await PaymentService._apply_full_refund(db, pay)
+            full_refund_applied = True
+        elif PaymentService._is_topup(pay):
+            await PaymentService._clawback_topup_credits(db, pay, full=False)
             full_refund_applied = True
 
     await db.commit()

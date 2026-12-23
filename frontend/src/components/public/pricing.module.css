@@ -36,26 +36,29 @@
 .options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid var(--border);
-  border-radius: 22px;
-  background: var(--card);
+  column-gap: clamp(12px, 1.45vw, 22px);
 }
 .options article {
-  border: none;
-  border-radius: 21px;
-  padding: clamp(22px, 2.6vw, 40px);
-  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: clamp(20px, 2.2vw, 34px);
+  background: var(--card);
   position: relative;
 }
-.options article:nth-child(2)::before {
-  content: "";
-  position: absolute;
-  inset: 8% auto 8% 0;
-  width: 1px;
-  background: var(--border);
+.attributes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  font-size: 14px;
+}
+.attributes > span:last-child::before {
+  content: "·";
+  margin-right: 10px;
 }
 .options article[data-featured=true] {
-  background: #071c19;
+  background: radial-gradient(ellipse at top right, #104536, transparent 57%), #071c19;
+  --ring: #95ffce;
   color: #f5faf6;
   --muted-foreground: #c1d7ce;
   --primary: #95ffce;
@@ -80,7 +83,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px 10px;
-  margin-block: 24px;
+  margin-block: 18px 22px;
 }
 .price > span:first-child {
   font-size: clamp(44px, 4.2vw, 64px);
@@ -90,9 +93,8 @@
   font-variant-numeric: proportional-nums;
 }
 .price > span:first-child > span {
-  font-size: .65em;
-  vertical-align: .33em;
-  margin-inline-end: .12em;
+  font-size: .72em;
+  margin-inline-end: .06em;
   letter-spacing: normal;
 }
 .price del {font-size: 16px}
@@ -107,23 +109,29 @@
   pointer-events: none;
 }
 .benefits {
-  flex: 1;
   display: flex;
   flex-direction: column;
   font-size: 15px;
   gap: 10px;
-  margin-bottom: 30px;
   line-height: 1.5;
 }
+.features {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  font-size: 15px;
+  margin: 8px 0 26px;
+}
 .benefits li:first-child {
+  text-wrap: balance;
   font-size: 17px;
   letter-spacing: -.025em;
   font-weight: 550;
 }
 .benefits li:nth-child(2) {
   color: var(--muted-foreground);
-  margin-top: -6px;
-  padding-bottom: 22px;
+  margin-top: -5px;
+  padding-bottom: 20px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 10px;
 }
@@ -188,14 +196,29 @@
 .terms p {line-height: 1.6; max-width: 80ch; text-wrap: pretty}
 .terms a {text-underline-offset: 4px; text-decoration: underline; text-decoration-color: var(--input)}
 .terms a:hover {color: var(--primary); text-decoration-color: currentColor}
-@media (min-width: 768px) and (max-width: 1150px) {
-  /* Keep allowance rows aligned when a crossed-out price needs extra room. */
-  .options:has(del) .price > span:last-child {flex-basis: 100%}
+@media (min-width: 768px) {
+  /* Share title, price, allowance, feature and action rows across all plans. */
+  .options article {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 6;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .benefits {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 2;
+    gap: 0;
+  }
+  .benefits li:nth-child(2) {margin: 5px 0 10px}
+  .options article > :last-child {align-self: stretch}
 }
 @media (max-width: 1023px) {
   .options article {padding: 24px 18px}
   .price > span:first-child {font-size: 40px}
-  .benefits {font-size: 14px}
+  .benefits, .features {font-size: 14px}
+  .attributes {gap: 2px 6px; font-size: 13px}
+  .attributes > span:last-child::before {margin-right: 6px}
   .benefits li:first-child {font-size: 15px}
   .coupon > div {align-items: start}
 }
@@ -217,10 +240,10 @@
     background: var(--card);
     border-radius: 18px;
   }
-  .options article:nth-child(2)::before {display: none}
   .options h3 {font-size: 21px}
-  .price {margin-block: 16px}
-  .benefits {margin-bottom: 20px; gap: 8px}
+  .price {margin-block: 10px 14px}
+  .benefits {gap: 8px}
+  .features {margin: 6px 0 18px}
   .benefits li:nth-child(2) {padding-bottom: 16px; margin-bottom: 8px}
   .plans :is(th,td) {font-size: 12px; padding: 12px 3px; hyphens: auto}
   .plans th:first-child {width: 28%}

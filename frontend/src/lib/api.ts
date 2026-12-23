@@ -50,6 +50,7 @@ export interface SubscriptionSummary {
   concurrent_session_limit: number;
   entitlements: string[];
   feature_entitlements?: string[];
+  credit_balance?: number;
 }
 
 export interface DeviceItem {
@@ -99,15 +100,40 @@ export interface AIProviderInfo {
   id: string;
   name: string;
   models: string[];
+  standard_models: string[];
+  heavy_models: string[];
   default_model: string;
+  default_heavy_model: string;
   configured: boolean;
   status: string;
+}
+
+export interface ProviderRouteConfig {
+  enabled: boolean;
+  standard_model: string;
+  heavy_model: string;
 }
 
 export interface AIProviderStatusResponse {
   active_provider: string;
   active_model: string;
+  priority: string[];
+  providers: Record<string, ProviderRouteConfig>;
+  heavy_routing_enabled: boolean;
   available_providers: AIProviderInfo[];
+}
+
+export interface TopupPack {
+  id: string;
+  name: string;
+  requests: number;
+  price_paise: number;
+  active: boolean;
+}
+
+export interface TopupConfig {
+  enabled: boolean;
+  packs: TopupPack[];
 }
 
 export interface SupportTicketItem {
@@ -206,11 +232,20 @@ export interface AdminUserDetails {
   }>;
   notes: AdminUserNote[];
   ai_requests_count?: number;
+  credit_balance?: number;
+  credit_ledger?: Array<{
+    id: string;
+    delta: number;
+    reason: string;
+    payment_id: string | null;
+    created_at: string;
+  }>;
 }
 
 export interface AdminPaymentItem {
   refunded_amount?: number;
   pending_refund?: string | null;
+  credit_amount?: number;
   id: string;
   user_id?: string;
   user_email?: string;
@@ -788,6 +823,10 @@ export const paymentsApi = {
   async getHistory() {
     return fetchWithAuth<CustomerPaymentItem[]>('/api/payments/history');
   },
+
+  async getTopups() {
+    return fetchWithAuth<TopupConfig>('/api/payments/topups');
+  },
 };
 
 export const sessionsApi = {
@@ -882,10 +921,25 @@ export const adminApi = {
     return fetchWithAuth<AIProviderStatusResponse>('/api/admin/ai-provider');
   },
 
-  async updateAIProvider(provider: string, model?: string) {
+  async updateAIProvider(payload: {
+    priority: string[];
+    providers: Record<string, ProviderRouteConfig>;
+    heavy_routing_enabled: boolean;
+  }) {
     return fetchWithAuth<AIProviderStatusResponse>('/api/admin/ai-provider', {
       method: 'PUT',
-      body: JSON.stringify({ provider, model }),
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getTopups() {
+    return fetchWithAuth<TopupConfig>('/api/admin/topups');
+  },
+
+  async updateTopups(payload: TopupConfig) {
+    return fetchWithAuth<TopupConfig>('/api/admin/topups', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     });
   },
 

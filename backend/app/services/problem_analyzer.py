@@ -10,7 +10,7 @@ from fastapi import Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.provider import AIProvider
 from app.ai.provider_manager import ProviderManager
-from app.ai.openrouter_provider import is_free_openrouter_model
+from app.ai.router import is_tough_problem
 from app.services.ai_gateway.gateway import AIGateway
 from app.core.security import (
     sanitize_untrusted_text,
@@ -99,7 +99,9 @@ class ProblemAnalyzerService:
             f"Provide your complete analysis in pure JSON matching the ProblemAnalysis schema."
         )
 
-        is_free = is_free_openrouter_model(getattr(provider, "model_name", None))
+        is_free = bool(getattr(getattr(request, "state", None), "ai_is_free_tier", False))
+        if request is not None and not is_free and is_tough_problem(problem, action="analyze"):
+            request.state.ai_heavy_tier = True
 
         return await AIGateway.execute_structured(
             prompt=user_prompt,
@@ -162,7 +164,9 @@ class ProblemAnalyzerService:
             f"Output pure JSON matching the ProblemExplanation schema."
         )
 
-        is_free = is_free_openrouter_model(getattr(provider, "model_name", None))
+        is_free = bool(getattr(getattr(request, "state", None), "ai_is_free_tier", False))
+        if request is not None and not is_free and is_tough_problem(problem, action="analyze"):
+            request.state.ai_heavy_tier = True
 
         return await AIGateway.execute_structured(
             prompt=user_prompt,

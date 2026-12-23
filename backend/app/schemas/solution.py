@@ -92,7 +92,7 @@ class SolutionResponse(BaseModel):
         default_factory=list, description="Walkthrough of how the code handles sample examples"
     )
     warnings: List[str] = Field(default_factory=list, description="Any caveats or precision warnings")
-    provider: str = Field(default="gemini", description="AI provider that generated the response ('gemini', 'openrouter', 'openai')")
+    provider: str = Field(default="deepseek", description="AI provider that generated the response ('deepseek', 'openai', 'gemini', 'anthropic')")
     model: str = Field(default="default", description="Model identifier used")
 
     @field_validator("problem_summary", mode="before")

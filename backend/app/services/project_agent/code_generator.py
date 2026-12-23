@@ -88,8 +88,43 @@ class CodeGenerator:
                 logger.warning("CodeGenerator fallback: no provider configured (%s)", err)
                 return cls.generate_patches_for_task(task_description, plan, files_by_path)
 
-        # In mock/unit-test environments without a real code-patching LLM response, keep safe fast synthesis
         is_mock = getattr(provider, "provider_name", "") == "mock"
+        from app.services.constraint_analyzer import ConstraintAnalyzer
+        from app.services.db_uri_policy import (
+            classify_db_uri_context,
+            extract_stack_facts,
+            fix_reversed_mongo_fallback,
+            restore_uri_tokens,
+            swap_credentialed_uris,
+        )
+
+        from app.services.project_indexer.secret_scanner import SecretScanner
+        raw_map = {p: (rec.get("content", "") or "") for p, rec in files_by_path.items()}
+        uri_tokens: Dict[str, str] = {}
+        for p in list(raw_map.keys()):
+            swapped, uri_tokens = swap_credentialed_uris(raw_map[p], uri_tokens)
+            raw_map[p], _ = SecretScanner.scan_and_redact(swapped)
+        req_contract = ConstraintAnalyzer.extract_requirement_contract(statement=task_description)
+        stack_facts = extract_stack_facts(raw_map)
+        db_ctx = classify_db_uri_context(files=raw_map, statement=task_description)
+        sig_lines: List[str] = []
+        for p, text in raw_map.items():
+            sigs = re.findall(
+                r"^\s*(?:public\s+|export\s+|async\s+|def\s+|@(?:Get|Post|Put|Delete|Patch|Request)Mapping\b)[^\n{]{3,110}",
+                text,
+                re.MULTILINE,
+            )
+            if sigs:
+                sig_lines.append(f"{p}: " + " | ".join(s.strip() for s in sigs[:8]))
+        sig_summary = "\n".join(sig_lines)[:3500]
+        extra_rules = "\n".join(
+            part for part in (
+                req_contract["prompt_block"],
+                "STACK FACTS:\n" + "\n".join(f"- {f}" for f in stack_facts) if stack_facts else "",
+                "DB / URI RULES:\n" + "\n".join(f"- {d}" for d in db_ctx["directives"]) if db_ctx["directives"] else "",
+            ) if part
+        )
+
         patches: List[Dict] = []
         resolved_context = ""
 
@@ -99,6 +134,7 @@ class CodeGenerator:
                 continue
 
             orig_content = file_record.get("content", "")
+            safe_orig = raw_map.get(file_path, orig_content)
             orig_hash = file_record.get("content_hash", "")
             modified_content = orig_content
             explanation = f"Updated {file_path} for task: {task_description}"
@@ -106,18 +142,21 @@ class CodeGenerator:
             if not is_mock and orig_content:
                 prompt = (
                     f"Implement the following task on project file '{file_path}'.\n\n"
+                    f"{extra_rules}\n\n"
                     f"TASK DESCRIPTION:\n{task_description}\n\n"
-                    f"SHARED RESOLVED CONTEXT:\n{resolved_context[:2500] or 'None'}\n\n"
-                    f"ORIGINAL FILE CONTENT ({file_path}):\n```\n{orig_content}\n```\n\n"
+                    f"CROSS-FILE SIGNATURES:\n{sig_summary or 'None'}\n\n"
+                    f"SHARED RESOLVED CONTEXT:\n{resolved_context[:4000] or 'None'}\n\n"
+                    f"ORIGINAL FILE CONTENT ({file_path}):\n```\n{safe_orig}\n```\n\n"
                     f"Return ONLY the complete updated content for '{file_path}' inside a single markdown code block preserving imports, package declarations, and signatures."
                 )
                 try:
-                    from app.ai.openrouter_provider import is_free_openrouter_model
+                    if request is not None:
+                        request.state.ai_heavy_tier = True
                     raw = await AIGateway.execute_text(
                         prompt=prompt,
                         system_prompt="You are a senior software engineer producing surgical multi-file code patches. Return only valid updated code inside triple backticks.",
                         primary_provider=provider,
-                        is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
+                        is_free_tier=False,
                         user_id=user_id,
                         request=request,
                         response=response,
@@ -127,8 +166,8 @@ class CodeGenerator:
                     )
                     candidate = cls._extract_code_block(raw)
                     if candidate and len(candidate) >= 15 and "Mock Explanation" not in candidate:
-                        modified_content = candidate
-                        resolved_context += f"\n--- {file_path} ---\n{modified_content[:1200]}\n"
+                        modified_content = restore_uri_tokens(fix_reversed_mongo_fallback(candidate), uri_tokens)
+                        resolved_context += f"\n--- {file_path} ---\n{candidate[:1200]}\n"
                 except Exception as err:
                     logger.warning("CodeGenerator AI synthesis skipped for '%s': %s", file_path, err)
 

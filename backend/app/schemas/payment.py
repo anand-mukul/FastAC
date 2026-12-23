@@ -39,6 +39,7 @@ class SubscriptionResponse(BaseModel):
     ai_usage_limit: int
     usage_today: int
     remaining_quota_today: int
+    credit_balance: int = 0
     entitlements: List[str]
 
 
@@ -86,6 +87,7 @@ class PaymentHistoryItem(BaseModel):
     provider_payment_id: Optional[str] = None
     amount: int
     refunded_amount: int = 0
+    credit_amount: int = 0
     currency: str
     payment_status: str
     created_at: datetime

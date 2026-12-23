@@ -19,7 +19,7 @@ from app.ai.parsers.response_parser import (
 )
 from app.ai.provider import AIProvider
 from app.ai.provider_manager import ProviderManager
-from app.ai.openrouter_provider import is_free_openrouter_model
+from app.ai.router import is_tough_problem
 from app.core.security import (
     sanitize_untrusted_text,
     with_prompt_security_boundary,
@@ -98,6 +98,8 @@ class SolutionGeneratorService:
             test_cases_context=tests_ctx,
             archetype=archetype,
             language=problem.selected_language,
+            starter_code=problem.starter_code or "",
+            workspace_files=problem.workspace_files,
         )
         graph_taxonomy = (
             ConstraintAnalyzer.analyze_graph_taxonomy(safe_title, safe_statement)
@@ -337,6 +339,12 @@ class SolutionGeneratorService:
         if problem.selected_language.lower() in ("java", "csharp", "cs") and not any(k in (problem.title or "").lower() for k in ("test", "tests", "testcase")):
             solution.code = StarterFidelityEngine.strip_test_methods(solution.code)
 
+        from app.services.db_uri_policy import classify_db_uri_context, fix_reversed_mongo_fallback
+        solution.code = fix_reversed_mongo_fallback(solution.code)
+        if solution.workspace_files:
+            for wf in solution.workspace_files:
+                wf.code = fix_reversed_mongo_fallback(wf.code)
+
         _, warnings = ResponseValidator.validate_solution(
             solution,
             problem.selected_language,
@@ -346,6 +354,15 @@ class SolutionGeneratorService:
         )
         if warnings:
             solution.warnings.extend(warnings)
+        db_ctx = classify_db_uri_context(
+            files=problem.workspace_files,
+            statement=problem.problem_statement or "",
+            test_cases_context=getattr(problem, "test_cases_context", "") or "",
+            starter_code=problem.starter_code or "",
+        )
+        for msg in db_ctx["warnings"]:
+            if msg not in solution.warnings:
+                solution.warnings.append(msg)
         return solution
 
     @classmethod
@@ -450,8 +467,13 @@ class SolutionGeneratorService:
             except Exception as mf_err:
                 logger.warning(f"Sequential multi-file pipeline warning: {mf_err}. Falling back to standard pipeline...")
 
-        system_prompt, user_prompt = cls._build_generate_prompts(problem)
-        is_free = is_free_openrouter_model(getattr(provider, "model_name", None))
+        from app.services.db_uri_policy import restore_uri_tokens, swap_credentialed_uris
+        safe_starter_code, single_uri_tokens = swap_credentialed_uris(problem.starter_code or "")
+        safe_problem = problem.model_copy(update={"starter_code": safe_starter_code}) if single_uri_tokens else problem
+        system_prompt, user_prompt = cls._build_generate_prompts(safe_problem)
+        is_free = bool(getattr(getattr(request, "state", None), "ai_is_free_tier", False))
+        if request is not None and not is_free and is_tough_problem(problem, action="generate"):
+            request.state.ai_heavy_tier = True
 
         solution = await AIGateway.execute_structured(
             prompt=user_prompt,
@@ -466,6 +488,8 @@ class SolutionGeneratorService:
             feature_name="generate",
             event_name="code_generated",
         )
+        if single_uri_tokens:
+            solution.code = restore_uri_tokens(solution.code, single_uri_tokens)
         finalized = cls._finalize_solution(solution, problem)
         return await cls._verify_and_repair_solution(
             finalized,
@@ -497,7 +521,9 @@ class SolutionGeneratorService:
             f"{system_prompt}\n\nYou MUST respond ONLY with a valid JSON object matching this schema:\n"
             f"{SolutionResponse.model_json_schema()}"
         )
-        is_free = is_free_openrouter_model(getattr(provider, "model_name", None))
+        is_free = bool(getattr(getattr(request, "state", None), "ai_is_free_tier", False))
+        if request is not None and not is_free and is_tough_problem(problem, action="generate"):
+            request.state.ai_heavy_tier = True
 
         buffer: list[str] = []
         async for chunk in AIGateway.stream_text(
@@ -575,12 +601,37 @@ class SolutionGeneratorService:
             sanitize_workspace_filename,
             sort_workspace_files_topologically,
         )
+        from app.services.db_uri_policy import (
+            classify_db_uri_context,
+            extract_stack_facts,
+            fix_reversed_mongo_fallback,
+            restore_uri_tokens,
+            swap_credentialed_uris,
+        )
         from app.services.project_indexer.secret_scanner import SecretScanner
 
+        uri_tokens: dict[str, str] = {}
         redacted_raw: dict[str, str] = {}
         for rk, rv in raw_files.items():
-            red_v, _ = SecretScanner.scan_and_redact(rv or "")
+            swapped, uri_tokens = swap_credentialed_uris(rv or "", uri_tokens)
+            red_v, _ = SecretScanner.scan_and_redact(swapped)
             redacted_raw[rk] = red_v
+        stack_facts = extract_stack_facts(raw_files)
+        stack_block = (
+            "DETECTED STACK & BUILD FACTS:\n" + "\n".join(f"- {f}" for f in stack_facts) + "\n\n"
+            if stack_facts
+            else ""
+        )
+        mf_db_ctx = classify_db_uri_context(
+            files=redacted_raw,
+            statement=problem.problem_statement or "",
+            test_cases_context=getattr(problem, "test_cases_context", "") or "",
+        )
+        db_block = (
+            "DATABASE & URI RULES:\n" + "\n".join(f"- {d}" for d in mf_db_ctx["directives"]) + "\n\n"
+            if mf_db_ctx["directives"]
+            else ""
+        )
 
         sorted_files = sort_workspace_files_topologically(redacted_raw)
         compact_stmt_mf = ConstraintAnalyzer.compact_problem_statement(problem.problem_statement, max_chars=24000)
@@ -699,6 +750,8 @@ class SolutionGeneratorService:
                 f"You are an expert {framework_desc} engineer.\n\n"
                 f"TASK: Complete ONLY the single project file '{sanitize_untrusted_text(fname, max_chars=200)}'.\n\n"
                 f"{course_context}"
+                f"{stack_block}"
+                f"{db_block}"
                 f"{mf_contract['prompt_block']}\n\n"
                 f"PROBLEM / FEATURE REQUIREMENTS:\n{safe_title}\n{wrapped_statement}\n\n"
                 f"SHARED PROJECT CONTEXT (ALREADY RESOLVED FILES):\n{memory_context or 'None'}\n\n"
@@ -748,7 +801,7 @@ class SolutionGeneratorService:
                     prompt=file_prompt,
                     system_prompt=system_prompt,
                     primary_provider=provider,
-                    is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
+                    is_free_tier=bool(getattr(getattr(request, "state", None), "ai_is_free_tier", False)),
                     user_id=user_id,
                     request=request,
                     response=response,
@@ -787,7 +840,7 @@ class SolutionGeneratorService:
                                 ),
                                 system_prompt=with_prompt_security_boundary("You are a compiler repair engineer. Output pure fixed code."),
                                 primary_provider=provider,
-                                is_free_tier=is_free_openrouter_model(getattr(provider, "model_name", None)),
+                                is_free_tier=bool(getattr(getattr(request, "state", None), "ai_is_free_tier", False)),
                                 user_id=user_id,
                                 request=request,
                                 response=response,
@@ -813,6 +866,9 @@ class SolutionGeneratorService:
                 logger.warning(f"Error completing file '{fname}': {err}. Keeping original code.")
                 completed_files[fname] = orig_code
 
+        for fname, fcode in list(completed_files.items()):
+            completed_files[fname] = restore_uri_tokens(fix_reversed_mongo_fallback(fcode), uri_tokens)
+
         # Primary completed file selection
         primary_code = next(
             (
@@ -825,6 +881,7 @@ class SolutionGeneratorService:
         )
 
         ws_list = [WorkspaceFile(filename=k, code=v) for k, v in completed_files.items()]
+        mf_warnings = list(mf_db_ctx["warnings"])
 
         return SolutionResponse(
             success=True,
@@ -838,6 +895,7 @@ class SolutionGeneratorService:
                 time=ComplexityItem(notation="O(1)", explanation="Component lifecycle and state operations run in standard time"),
                 space=ComplexityItem(notation="O(N)", explanation="Application state and data structures scale linearly with entities")
             ),
+            warnings=mf_warnings,
             explanation=f"Completed multi-file {framework_desc} project sequentially with shared context, fulfilling all requirements.",
         )
 
@@ -894,7 +952,9 @@ class SolutionGeneratorService:
             f"Provide improved source code in {request.current_language} and pure JSON matching OptimizationResponse."
         )
 
-        is_free = is_free_openrouter_model(getattr(provider, "model_name", None))
+        is_free = bool(getattr(getattr(http_request, "state", None), "ai_is_free_tier", False))
+        if http_request is not None and not is_free and is_tough_problem(problem, action="optimize"):
+            http_request.state.ai_heavy_tier = True
 
         optimization: OptimizationResponse = await AIGateway.execute_structured(
             prompt=user_prompt,
@@ -1004,7 +1064,9 @@ class SolutionGeneratorService:
             f"Return pure JSON adhering to the SolutionFixResponse schema."
         )
 
-        is_free = is_free_openrouter_model(getattr(provider, "model_name", None))
+        is_free = bool(getattr(getattr(http_request, "state", None), "ai_is_free_tier", False))
+        if http_request is not None and not is_free and is_tough_problem(problem, action="fix", error_context=request.error_message):
+            http_request.state.ai_heavy_tier = True
 
         fix_response: SolutionFixResponse = await AIGateway.execute_structured(
             prompt=user_prompt,

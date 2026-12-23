@@ -16,7 +16,6 @@ from app.services.entitlement_service import (
     get_current_user,
     require_feature_entitlement,
     enforce_daily_quota,
-    verify_byok_entitlement,
     get_authorized_provider,
     require_verified_email,
 )
@@ -35,7 +34,6 @@ router = APIRouter(prefix="/solution", tags=["Solution Generation"])
         Depends(require_verified_email),
         Depends(require_feature_entitlement("generate")),
         Depends(enforce_daily_quota("generate")),
-        Depends(verify_byok_entitlement),
     ],
 )
 async def generate_solution(
@@ -77,7 +75,6 @@ async def generate_solution(
         Depends(require_verified_email),
         Depends(require_feature_entitlement("generate")),
         Depends(enforce_daily_quota("generate")),
-        Depends(verify_byok_entitlement),
     ],
 )
 async def stream_solution(

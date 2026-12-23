@@ -271,7 +271,7 @@ export default function AdminSettingsPage() {
                 className="font-mono text-xs"
               />
               <span className="text-sm text-muted-foreground">
-                Counts managed requests through Redis when configured. Resets at midnight IST. Personal API keys are excluded.
+                Counts managed requests through Redis when configured. Resets at midnight IST.
               </span>
             </div>
 

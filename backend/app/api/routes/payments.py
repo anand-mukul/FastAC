@@ -105,6 +105,18 @@ async def handle_razorpay_webhook(
     )
 
 
+@router.get("/topups")
+async def get_topup_packs(db: AsyncSession = Depends(get_db)):
+    from app.services.platform_settings import get_topup_packs_config
+    cfg = await get_topup_packs_config(db)
+    if not cfg.get("enabled"):
+        return {"enabled": False, "packs": []}
+    return {
+        "enabled": True,
+        "packs": [p for p in cfg.get("packs", []) if p.get("active", True)],
+    }
+
+
 @router.get("/history", response_model=List[PaymentHistoryItem])
 async def get_payment_history(
     user: User = Depends(get_current_user),

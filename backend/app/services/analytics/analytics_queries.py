@@ -383,8 +383,12 @@ class AnalyticsQueries:
                 p = "gemini"
             elif "gpt" in m.lower() or m.lower().startswith("o3"):
                 p = "openai"
-            elif "openrouter" in m.lower() or "/" in m:
-                p = "openrouter"
+            elif "deepseek" in m.lower():
+                p = "deepseek"
+            elif "gpt" in m.lower():
+                p = "openai"
+            elif "claude" in m.lower():
+                p = "anthropic"
             else:
                 p = "deepseek"
 

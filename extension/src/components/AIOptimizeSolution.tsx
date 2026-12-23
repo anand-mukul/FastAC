@@ -235,7 +235,7 @@ export const AIOptimizeSolution: React.FC<AIOptimizeSolutionProps> = ({
           )}
           {error.toLowerCase().includes('quota') && (
             <p className="text-[10.5px] text-slate-300 pl-6 leading-relaxed">
-              Daily quota limit reached. Switch to Free Models or add a personal key (BYOK) in Settings.
+              Pass quota limit reached. Extend your pass or upgrade in Account.
             </p>
           )}
           <div className="flex items-center justify-end pt-1">

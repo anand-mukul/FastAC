@@ -68,37 +68,33 @@ class Settings(BaseSettings):
     )
 
     # Extension OTA Release & Config Metadata
-    LATEST_EXTENSION_VERSION: str = Field(default="1.0.4", description="Latest released extension semver")
+    LATEST_EXTENSION_VERSION: str = Field(default="1.0.0", description="Latest released extension semver")
     MIN_SUPPORTED_EXTENSION_VERSION: str = Field(default="1.0.0", description="Minimum supported extension semver")
     EXTENSION_DOWNLOAD_URL: Optional[str] = Field(
         default=None,
         description="Optional override download URL for latest sideloaded ZIP / CWS listing",
     )
 
-    # AI Provider Configuration (Admin configured: deepseek, openai, gemini, openrouter)
     AI_PROVIDER: str = Field(
         default="deepseek",
-        description="Active AI Provider configured by admin: 'deepseek', 'gemini', 'openai', 'openrouter'",
+        description="Base AI provider: 'deepseek', 'openai', 'gemini', 'anthropic'",
     )
     AI_MODEL: str = Field(default="deepseek-flash", description="Target model name")
     AI_API_KEY: Optional[str] = Field(default=None, description="API Key for the chosen provider")
     AI_BASE_URL: Optional[str] = Field(default=None, description="Custom API Base URL if applicable")
     GEMINI_API_KEY: Optional[str] = Field(default=None, description="Google Gemini API Key")
-    GEMINI_MODEL: Optional[str] = Field(default="gemini-3.8-flash", description="Google Gemini model name")
+    GEMINI_MODEL: Optional[str] = Field(default="gemini-3.5-flash-lite", description="Google Gemini model name")
     OPENAI_API_KEY: Optional[str] = Field(default=None, description="OpenAI API Key")
-    OPENAI_MODEL: Optional[str] = Field(default=None, description="OpenAI model name")
-    OPENROUTER_API_KEY: Optional[str] = Field(default=None, description="OpenRouter API Key")
-    OPENROUTER_MODEL: Optional[str] = Field(default="meta-llama/llama-3.3-70b-instruct", description="OpenRouter model")
-    OPENROUTER_BASE_URL: Optional[str] = Field(default="https://openrouter.ai/api/v1", description="OpenRouter API Base URL")
+    OPENAI_MODEL: Optional[str] = Field(default="gpt-6-luna", description="OpenAI model name")
     ANTHROPIC_API_KEY: Optional[str] = Field(default=None, description="Anthropic Claude API Key")
-    ANTHROPIC_MODEL: Optional[str] = Field(default="claude-sonnet-5-5", description="Claude model")
+    ANTHROPIC_MODEL: Optional[str] = Field(default="claude-haiku-5-5", description="Claude model")
     ANTHROPIC_BASE_URL: Optional[str] = Field(default="https://api.anthropic.com/v1", description="Claude API Base URL")
     DEEPSEEK_API_KEY: Optional[str] = Field(default=None, description="DeepSeek API Key")
     DEEPSEEK_MODEL: Optional[str] = Field(default="deepseek-flash", description="DeepSeek model (deepseek-flash, deepseek-v4-pro)")
     DEEPSEEK_BASE_URL: Optional[str] = Field(default="https://api.deepseek.com", description="DeepSeek Base URL")
     DEEPSEEK_DISABLE_THINKING: bool = Field(
         default=True,
-        description="Whether to disable DeepSeek-V4.1-Flash reasoning thinking scratchpad for rapid CP code generation"
+        description="Disable reasoning scratchpad for rapid CP code generation on standard tier"
     )
     DEEPSEEK_EFFORT: Optional[str] = Field(
         default="low",
@@ -108,11 +104,8 @@ class Settings(BaseSettings):
         default=16384,
         ge=512,
         le=65536,
-        description="Max output tokens for DeepSeek completions (covers reasoning + final JSON output)"
+        description="Max output tokens for DeepSeek completions"
     )
-    XAI_API_KEY: Optional[str] = Field(default=None, description="xAI Grok API Key")
-    XAI_MODEL: Optional[str] = Field(default="grok-4-1-fast", description="Grok model")
-    XAI_BASE_URL: Optional[str] = Field(default="https://api.x.ai/v1", description="xAI Base URL")
     AI_TEMPERATURE: float = Field(default=0.2, ge=0.0, le=1.0, description="Model generation temperature")
     AI_MAX_OUTPUT_TOKENS: int = Field(default=8192, ge=256, le=65536, description="Max output tokens")
     AI_TIMEOUT_SECONDS: float = Field(default=60.0, ge=5.0, le=120.0, description="HTTP request timeout in seconds")
@@ -345,11 +338,11 @@ class Settings(BaseSettings):
     @field_validator("AI_PROVIDER")
     @classmethod
     def validate_provider(cls, v: str) -> str:
-        valid = {"gemini", "openai", "openrouter", "anthropic", "claude", "deepseek", "xai", "mock"}
+        valid = {"gemini", "openai", "anthropic", "claude", "deepseek", "mock"}
         v_clean = v.strip().lower()
         if v_clean not in valid:
             raise ValueError(f"Unsupported AI_PROVIDER '{v}'. Must be one of: {sorted(valid)}")
-        return v_clean
+        return "anthropic" if v_clean == "claude" else v_clean
 
     @model_validator(mode="after")
     def resolve_provider_credentials(self) -> "Settings":
@@ -392,12 +385,8 @@ class Settings(BaseSettings):
             self.AI_MODEL = self.GEMINI_MODEL
         elif provider == "openai" and self.OPENAI_MODEL:
             self.AI_MODEL = self.OPENAI_MODEL
-        elif provider == "openrouter" and self.OPENROUTER_MODEL:
-            self.AI_MODEL = self.OPENROUTER_MODEL
         elif provider in ("anthropic", "claude") and self.ANTHROPIC_MODEL:
             self.AI_MODEL = self.ANTHROPIC_MODEL
-        elif provider in ("xai", "grok") and self.XAI_MODEL:
-            self.AI_MODEL = self.XAI_MODEL
 
         # Resolve Upstash REST configuration from REDIS_URL if not explicitly set
         if self.REDIS_URL:

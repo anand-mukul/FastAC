@@ -6,7 +6,6 @@
  * Works identically on unpacked, sideloaded ZIP, and Chrome Web Store installations.
  */
 
-import { ProviderRegistryService } from './provider-registry';
 import { registerRemoteModelRemaps } from './storage';
 
 export const OTA_CACHE_KEY = 'fastac_ota_config_v1';
@@ -78,9 +77,7 @@ export class RemoteConfigService {
     if (cfg.model_remaps && typeof cfg.model_remaps === 'object') {
       registerRemoteModelRemaps(cfg.model_remaps);
     }
-    if (cfg.providers && typeof cfg.providers === 'object') {
-      ProviderRegistryService.applyRemoteCatalog(cfg.providers);
-    }
+    // Remote routing config is enforced server-side.
   }
 
   public static async getCachedConfig(): Promise<RemoteExtensionConfig | null> {

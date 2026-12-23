@@ -289,6 +289,42 @@ export default function AdminUserDetailPage() {
           ) : (
             <p className="text-sm text-muted-foreground">Customer is on the Free tier.</p>
           )}
+          {((data.credit_balance ?? 0) !== 0 || (data.credit_ledger?.length ?? 0) > 0) && (
+            <div className="space-y-3 border-t border-border pt-4">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-semibold text-foreground">Top-Up Credit Ledger</h4>
+                <Badge variant="outline" className="font-mono text-xs">
+                  Balance: {data.credit_balance ?? 0}
+                </Badge>
+              </div>
+              {data.credit_ledger?.length ? (
+                <div className="overflow-x-auto rounded-lg border border-border">
+                  <table className="w-full text-xs text-left">
+                    <thead className="border-b border-border bg-muted/40 font-mono text-muted-foreground">
+                      <tr>
+                        <th className="p-2.5">Reason</th>
+                        <th className="p-2.5">Delta</th>
+                        <th className="p-2.5">Payment</th>
+                        <th className="p-2.5">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {data.credit_ledger.map((entry) => (
+                        <tr key={entry.id}>
+                          <td className="p-2.5 font-mono text-foreground">{entry.reason}</td>
+                          <td className={`p-2.5 font-mono font-semibold ${entry.delta > 0 ? "text-success" : "text-destructive"}`}>
+                            {entry.delta > 0 ? `+${entry.delta}` : entry.delta}
+                          </td>
+                          <td className="p-2.5 font-mono text-muted-foreground">{entry.payment_id || "—"}</td>
+                          <td className="p-2.5 font-mono text-muted-foreground">{formatAdminDate(entry.created_at, "full")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
       )}
 

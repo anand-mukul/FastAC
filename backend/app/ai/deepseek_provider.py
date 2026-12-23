@@ -29,7 +29,6 @@ class DeepSeekProvider(OpenAIProvider):
     SUPPORTED_MODELS: List[str] = [
         "deepseek-flash",
         "deepseek-v4-pro",
-        "deepseek-chat",
     ]
 
     def __init__(
@@ -55,9 +54,7 @@ class DeepSeekProvider(OpenAIProvider):
 
     def _get_headers(self) -> Dict[str, str]:
         if not self._has_valid_key():
-            raise ValueError(
-                "DeepSeek API key is not configured. Please enter your API key in Settings."
-            )
+            raise ValueError("DeepSeek API key is not configured on the server.")
         return {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",

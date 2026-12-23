@@ -79,10 +79,10 @@ export default function TermsPage() {
           FastAC grants you a limited, non-exclusive, non-transferable, revocable digital license for individual software engineering and learning workflows strictly within active plan limits:
         </p>
         <ul className="list-disc pl-5 space-y-1.5 text-foreground">
-          <li><strong>Free Tier (₹0):</strong> 5 managed AI requests per IST day, 1 registered Chromium device.</li>
+          <li><strong>Free Tier (₹0):</strong> 3 managed AI requests per IST day, 1 registered Chromium device.</li>
           <li><strong>Core Pass (₹21):</strong> 25 managed AI requests per 24-hour pass, 1 registered browser device, 24-hour digital validity window.</li>
-          <li><strong>AutoPilot Pass (₹61):</strong> 100 managed AI requests per IST day plus unlimited personal BYOK dispatches, up to 3 registered devices, 7-day (168-hour) digital validity window.</li>
-          <li>Daily limits reset at midnight IST. Each successful managed AI step counts as a request. Core renewals add another 24-hour window with 25 requests when the current window ends.</li>
+          <li><strong>AutoPilot Pass (₹61):</strong> 200 managed AI requests per 7-day (168-hour) pass, up to 3 registered devices, multi-file workspace support.</li>
+          <li>Free limits reset at midnight IST. Core and AutoPilot allowances apply to the active pass window. Each successful managed AI step counts as a request. Optional boost credit packs, when offered, require an active Core or AutoPilot pass to purchase and use, are consumed only after regular pass quota reaches zero, and pause automatically when your pass ends until you activate another paid pass.</li>
           <li>One AI request can run at a time. New extension installations require email approval. You can replace one installation per 24 hours. Repeated attempts to exceed these limits may pause AI access and device registration for two hours. Contact support if you need help.</li>
         </ul>
       </section>

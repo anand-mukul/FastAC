@@ -41,7 +41,6 @@ export default function CustomerUsagePage() {
   const features = [
     ["generate","Generate solutions"], ["fix","Debug code"], ["optimize","Optimize code"],
     ["one_click_insert","Insert code into the editor"], ["project_intelligence","Multi-file projects"],
-    ["byok","Use your own API key"],
   ];
 
   return (
