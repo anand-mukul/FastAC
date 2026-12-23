@@ -83,6 +83,7 @@ function Form({ mode }: { mode: Mode }) {
       : "",
   );
   const [message, setMessage] = useState("");
+  const [canSwitchDevice, setCanSwitchDevice] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -328,10 +329,11 @@ function Form({ mode }: { mode: Mode }) {
   }
 
   if (connect && user && !isLoading) {
-    const linkSession = async () => {
+    const linkSession = async (replaceOldest = false) => {
       if (busy) return;
       setBusy(true);
       setError("");
+      if (!replaceOldest) setCanSwitchDevice(false);
       try {
         if (document.documentElement.dataset.fastacExtension !== "ready") {
           setError(
@@ -341,6 +343,7 @@ function Form({ mode }: { mode: Mode }) {
         }
         const result = await authApi.createHandoffCode();
         let connectionError = "Could not connect. Check that your extension is up to date and retry.";
+        let hitDeviceLimit = false;
         const connected = await new Promise<boolean>((resolve) => {
           const timer = window.setTimeout(() => {
             window.removeEventListener("message", onAck);
@@ -356,24 +359,32 @@ function Form({ mode }: { mode: Mode }) {
             window.clearTimeout(timer);
             window.removeEventListener("message", onAck);
             switch (event.data?.reason) {
-              case "APPROVE": connectionError = "Check your email to approve this browser, then click Connect extension again."; break;
-              case "DEVICES": connectionError = "Open Devices in your dashboard and remove the old installation, then try again."; break;
-              case "COOLDOWN": connectionError = "You can replace one installation every 24 hours. Contact support if you need help."; break;
+              case "APPROVE": connectionError = "You reached your 2 free device switches for today. Check your email to approve this browser, then click Connect extension again."; break;
+              case "DEVICES":
+                hitDeviceLimit = true;
+                connectionError = "Device limit reached. Switch to this browser to sign out your oldest device, or manage devices in Dashboard.";
+                break;
+              case "DEVICE_KEY_CHANGED":
+                connectionError = "Browser security key changed. Remove this device in Dashboard → Devices, then connect again.";
+                break;
+              case "COOLDOWN": connectionError = "Device switch limit reached for today. Check your email or contact support."; break;
               case "PAUSED": connectionError = "AI access and device changes are paused for two hours. Check your security email."; break;
             }
             resolve(event.data?.success === true);
           }
           window.addEventListener("message", onAck);
           window.postMessage(
-            { type: "FASTAC_WEB_AUTH_SYNC", handoff_code: result.handoff_code },
+            { type: "FASTAC_WEB_AUTH_SYNC", handoff_code: result.handoff_code, replace_oldest: replaceOldest },
             location.origin,
           );
         });
         if (!connected) {
           setSentToExtension(false);
+          setCanSwitchDevice(hitDeviceLimit);
           setError(connectionError);
           return;
         }
+        setCanSwitchDevice(false);
         setSentToExtension(true);
       } catch (err) {
         setError(
@@ -393,14 +404,25 @@ function Form({ mode }: { mode: Mode }) {
         {sentToExtension && (
           <p role="status">Connected. Open the FastAC side panel to check your account.</p>
         )}
-        <button
-          type="button"
-          className={styles.primary}
-          disabled={busy}
-          onClick={linkSession}
-        >
-          {busy ? "Connecting…" : sentToExtension ? "Send again" : "Connect extension"}
-        </button>
+        {canSwitchDevice ? (
+          <button
+            type="button"
+            className={styles.primary}
+            disabled={busy}
+            onClick={() => void linkSession(true)}
+          >
+            {busy ? "Switching…" : "Switch to this browser"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={styles.primary}
+            disabled={busy}
+            onClick={() => void linkSession(false)}
+          >
+            {busy ? "Connecting…" : sentToExtension ? "Send again" : "Connect extension"}
+          </button>
+        )}
         <Link href="/dashboard">Go to dashboard</Link>
       </section>
     );

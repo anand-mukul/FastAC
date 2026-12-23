@@ -22,6 +22,7 @@ class UserLoginRequest(BaseModel):
     browser_name: Optional[str] = Field(default="Chrome", max_length=50)
     browser_version: Optional[str] = Field(default=None, max_length=50)
     extension_version: Optional[str] = Field(default="1.0.0", max_length=50)
+    replace_oldest: bool = False
 
 
 class GoogleLoginRequest(BaseModel):
@@ -31,6 +32,7 @@ class GoogleLoginRequest(BaseModel):
     browser_name: Optional[str] = Field(default="Chrome", max_length=50)
     browser_version: Optional[str] = Field(default=None, max_length=50)
     extension_version: Optional[str] = Field(default="1.0.0", max_length=50)
+    replace_oldest: bool = False
 
 
 class UserResponse(BaseModel):
@@ -150,4 +152,5 @@ class HandoffCreateResponse(BaseModel):
 class HandoffExchangeRequest(BaseModel):
     handoff_code: str = Field(min_length=1, max_length=256)
     device_id: str = Field(default="web_portal", min_length=1, max_length=64)
+    replace_oldest: bool = False
 

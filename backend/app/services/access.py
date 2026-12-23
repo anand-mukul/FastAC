@@ -21,6 +21,22 @@ from app.services.notification_service import NotificationService
 IST = timezone(timedelta(hours=5, minutes=30))
 CORE = "PLAN_CORE_PASS"
 WEB = "web_portal"
+FREE_SWAPS_PER_DAY = 2
+STRIKE_HOLD_THRESHOLD = 8
+
+
+def active_swap_count(state, now):
+    if not state.swaps_since or now - ensure_utc(state.swaps_since) >= timedelta(hours=24):
+        return 0
+    return int(state.swaps_count or 0)
+
+
+def record_swap(state, now):
+    if not state.swaps_since or now - ensure_utc(state.swaps_since) >= timedelta(hours=24):
+        state.swaps_since = now
+        state.swaps_count = 1
+    else:
+        state.swaps_count = int(state.swaps_count or 0) + 1
 
 
 def day(now):
@@ -57,7 +73,7 @@ async def reject_device(db, state, user, device_id, code, message):
         state.last_attempt = device_id
         state.strikes += 1
     email = user.email
-    if state.strikes >= 4:
+    if state.strikes >= STRIKE_HOLD_THRESHOLD:
         state.hold_until = now + timedelta(hours=2)
         state.strikes = 0
         await db.commit()
@@ -110,7 +126,7 @@ async def approve_installation(db, user, device_id, encoded):
     now = utc_now()
     key = await db.get(Installation, (user.id, device_id))
     if key and key.public_key != encoded:
-        raise AuthError(403, "DEVICES", "Installation key changed. Remove the old device in the dashboard first.")
+        raise AuthError(403, "DEVICE_KEY_CHANGED", "Installation key changed. Remove the old device in the dashboard first.")
     if key and key.approved:
         return
     if not key:
@@ -131,6 +147,29 @@ async def approve_installation(db, user, device_id, encoded):
         if not sent:
             raise HTTPException(503, "Approval email unavailable. Retry in two minutes.")
     raise AuthError(403, "APPROVE", "Approve this installation using the email we sent, then sign in again.")
+
+
+async def validate_or_auto_approve(db, user, device_id, encoded, require_email_approval=False):
+    """Auto-approve low-risk installs and step up to email only past the swap threshold."""
+    if require_email_approval:
+        await approve_installation(db, user, device_id, encoded)
+        return False
+    try:
+        parse_key(encoded)
+    except (ValueError, TypeError):
+        raise HTTPException(403, "Update the FastAC extension and sign in again.") from None
+    key = await db.get(Installation, (user.id, device_id))
+    if key and key.public_key != encoded:
+        raise AuthError(403, "DEVICE_KEY_CHANGED", "Installation key changed. Remove the old device in the dashboard first.")
+    if key and key.approved:
+        return False
+    if not key:
+        db.add(Installation(user_id=user.id, device_id=device_id, public_key=encoded, approved=True))
+    else:
+        key.approved = True
+        key.approval_hash = None
+        key.expires = None
+    return True
 
 
 async def verify_proof(request, db, uid, session):

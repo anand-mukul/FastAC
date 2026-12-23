@@ -55,7 +55,7 @@ export function ExtensionModal({ children }: { children?: ReactElement }) {
             <span role="status" className="text-muted-foreground">{copyStatus}</span>
           </li>
           <li className="pl-1">Choose <strong>Load unpacked</strong> and select the folder containing <code>manifest.json</code>.</li>
-          <li className="pl-1">Open a CodeChef practice problem, sign in from the FastAC side panel and check your email to approve the installation.</li>
+          <li className="pl-1">Open a CodeChef practice problem and sign in from the FastAC side panel.</li>
         </ol>
       </DialogContent>
     </Dialog>

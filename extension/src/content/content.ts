@@ -302,10 +302,14 @@ import {
     let pending = false;
     window.addEventListener('message', async (event) => {
       if (event.source !== window || event.origin !== portal) return;
-      const { type, handoff_code } = event.data ?? {};
+      const { type, handoff_code, replace_oldest } = event.data ?? {};
       try {
         if (type === 'FASTAC_WEB_AUTH_SYNC' && typeof handoff_code === 'string') {
-          const result = await chrome.runtime.sendMessage({ type: 'EXCHANGE_PORTAL_HANDOFF', handoff_code });
+          const result = await chrome.runtime.sendMessage({
+            type: 'EXCHANGE_PORTAL_HANDOFF',
+            handoff_code,
+            replace_oldest: replace_oldest === true,
+          });
           window.postMessage(
             { type: 'FASTAC_WEB_AUTH_SYNC_RESULT', success: Boolean(result?.success), reason: result?.reason },
             portal

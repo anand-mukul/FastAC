@@ -11,7 +11,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -213,6 +213,7 @@ async def login_user(
     payload: UserLoginRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     x_forwarded_for: Optional[str] = Header(default=None),
 ):
@@ -223,7 +224,7 @@ async def login_user(
     email = normalize_email(payload.email)
     client_ip = resolve_rate_limit_client_id(request)
     email_bucket = hash_token(email)[:16]
-    await enforce_scoped_rate_limit("auth_login_ip", client_ip, limit=10, window_seconds=60)
+    await enforce_scoped_rate_limit("auth_login_ip", client_ip, limit=60, window_seconds=60)
     await enforce_scoped_rate_limit("auth_login_email", email_bucket, limit=5, window_seconds=60, apply_test_multiplier=False)
 
     query = select(User).where(User.email == email).with_for_update()
@@ -254,7 +255,13 @@ async def login_user(
         browser_version=payload.browser_version,
         extension_version=payload.extension_version or "1.0.0",
     )
-    await DeviceService.register_device(db, user, dev_request, commit=False, public_key=request.headers.get("x-install-key"))
+    deferred_actions = []
+    await DeviceService.register_device(
+        db, user, dev_request, commit=False,
+        public_key=request.headers.get("x-install-key"),
+        replace_oldest=payload.replace_oldest,
+        deferred_actions=deferred_actions,
+    )
 
     ip_hash = hash_token(client_ip)[:16]
     user_agent = request.headers.get("user-agent", "")
@@ -270,6 +277,7 @@ async def login_user(
 
     user.last_login_at = utc_now()
     await db.commit()
+    await DeviceService.run_post_commit_actions(deferred_actions, background_tasks)
 
     if device_id == "web_portal":
         _set_web_auth_cookies(response, access_token, raw_refresh_token)
@@ -438,6 +446,7 @@ async def login_with_google(
     payload: GoogleLoginRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     x_forwarded_for: Optional[str] = Header(default=None),
 ):
@@ -488,7 +497,13 @@ async def login_with_google(
         browser_version=payload.browser_version,
         extension_version=payload.extension_version or "1.0.0",
     )
-    await DeviceService.register_device(db, user, dev_request, commit=False, public_key=request.headers.get("x-install-key"))
+    deferred_actions = []
+    await DeviceService.register_device(
+        db, user, dev_request, commit=False,
+        public_key=request.headers.get("x-install-key"),
+        replace_oldest=payload.replace_oldest,
+        deferred_actions=deferred_actions,
+    )
 
     client_ip = resolve_rate_limit_client_id(request)
     ip_hash = hash_token(client_ip)[:16]
@@ -505,6 +520,7 @@ async def login_with_google(
 
     user.last_login_at = utc_now()
     await db.commit()
+    await DeviceService.run_post_commit_actions(deferred_actions, background_tasks)
 
     if web:
         response.delete_cookie("gsi_challenge", path="/api/auth/google")
@@ -774,6 +790,7 @@ async def exchange_auth_handoff(
     payload: HandoffExchangeRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     x_forwarded_for: Optional[str] = Header(default=None),
 ):
@@ -782,7 +799,7 @@ async def exchange_auth_handoff(
     Enforces replay protection and immediately consumes the code.
     """
     client_ip = resolve_rate_limit_client_id(request)
-    await enforce_scoped_rate_limit("auth_handoff_exchange_ip", client_ip, limit=10, window_seconds=60)
+    await enforce_scoped_rate_limit("auth_handoff_exchange_ip", client_ip, limit=60, window_seconds=60)
     user_id, source_id = await HandoffService.consume_handoff_code(payload.handoff_code)
     user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
     if not user or user.account_status != AccountStatus.ACTIVE.value:
@@ -800,10 +817,13 @@ async def exchange_auth_handoff(
     if (web == (source_device == "web_portal")
             or (not web and (payload.device_id.startswith("web_") or payload.device_id == "admin_web_portal"))):
         raise HTTPException(status_code=400, detail="Invalid handoff destination.")
+    deferred_actions = []
     await DeviceService.register_device(
         db, user, DeviceRegisterRequest(
             device_id=payload.device_id, device_name="Web portal" if web else "Chrome Extension"
         ), commit=False, public_key=request.headers.get("x-install-key"),
+        replace_oldest=payload.replace_oldest,
+        deferred_actions=deferred_actions,
     )
     session, access_token, raw_refresh_token = await SessionService.create_session(
         db=db, user=user, device_id=payload.device_id,
@@ -813,6 +833,7 @@ async def exchange_auth_handoff(
 
     user.last_login_at = utc_now()
     await db.commit()
+    await DeviceService.run_post_commit_actions(deferred_actions, background_tasks)
 
     if web:
         _set_web_auth_cookies(response, access_token, raw_refresh_token)

@@ -110,7 +110,7 @@ export default function CustomerDevicesPage() {
           <h3 className="text-base font-semibold text-foreground">Connecting a new browser</h3>
         </div>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Approve each new browser profile by email, then sign in again. Disconnect an old installation before replacing it. One replacement is allowed every 24 hours. Repeated switching attempts can pause AI access for two hours.
+          Your first browser signs in right away. If you hit your device limit, use Switch to this browser (2 free switches per 24 hours). Switching a third time in 24 hours requires email approval. Repeated blocked switching attempts pause AI access for two hours.
         </p>
       </div>
 

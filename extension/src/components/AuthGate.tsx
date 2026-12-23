@@ -67,6 +67,7 @@ export function AuthGate() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [canSwitchDevice, setCanSwitchDevice] = useState(false);
   const [retryAt, setRetryAt] = useState(0);
   const [now, setNow] = useState(Date.now);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -92,6 +93,7 @@ export function AuthGate() {
     setStep(next);
     setNotice(message);
     setError('');
+    setCanSwitchDevice(false);
     setPassword('');
     setConfirm('');
     setVisible(false);
@@ -99,11 +101,12 @@ export function AuthGate() {
     setRetryAt(0);
   }
 
-  async function submit(resend = false) {
+  async function submit(resend = false, replaceOldest = false) {
     if (busy) return;
     setBusy(true);
     setNotice('');
     setError('');
+    if (!replaceOldest) setCanSwitchDevice(false);
     const address = email.trim();
     try {
       if (resend) {
@@ -114,7 +117,7 @@ export function AuthGate() {
         await register(address, password, name.trim());
         go('verify');
       } else if (signingIn) {
-        await login(address, password);
+        await login(address, password, replaceOldest);
       } else if (verifying) {
         await AuthService.verifyEmail(code.trim());
         go('signin', 'Email verified. Sign in to continue.');
@@ -135,6 +138,9 @@ export function AuthGate() {
         if (err.code === 'EMAIL_DELIVERY_FAILED' && signingUp) {
           go('verify', 'Email delivery failed. Try sending the message again.');
           return;
+        }
+        if (err.code === 'DEVICES' && signingIn) {
+          setCanSwitchDevice(true);
         }
         if (err.retryAfter && resend) {
           const timestamp = Date.now();
@@ -161,6 +167,11 @@ export function AuthGate() {
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
+      {canSwitchDevice && signingIn && (
+        <button type="button" disabled={busy} onClick={() => void submit(false, true)}>
+          {busy ? 'Switching…' : 'Switch to this browser'}
+        </button>
+      )}
       <form aria-busy={busy} onSubmit={event => { event.preventDefault(); void submit(); }}>
         <fieldset disabled={busy}>
           {signingUp && (

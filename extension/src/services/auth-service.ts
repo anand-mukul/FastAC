@@ -377,7 +377,7 @@ export class AuthService {
     });
   }
 
-  public static async login(email: string, password: string): Promise<AuthTokens> {
+  public static async login(email: string, password: string, replaceOldest = false): Promise<AuthTokens> {
     const deviceId = await this.getDeviceId();
     const data = await this.fetchAuth<AuthTokens>('/api/auth/login', {
       method: 'POST',
@@ -388,13 +388,14 @@ export class AuthService {
         device_name: 'Chrome Extension',
         browser_name: 'Chrome',
         extension_version: (typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : undefined) || '1.0.0',
+        replace_oldest: replaceOldest,
       }),
     });
     await this.saveTokens(data);
     return data;
   }
 
-  public static async loginWithToken(handoffCode: string): Promise<UserProfile> {
+  public static async loginWithToken(handoffCode: string, replaceOldest = false): Promise<UserProfile> {
     const cleanCode = handoffCode.trim();
     if (!cleanCode) throw new Error('Session token cannot be empty.');
 
@@ -402,7 +403,7 @@ export class AuthService {
 
     const tokens = await this.fetchAuth<AuthTokens>('/api/auth/handoff/exchange', {
       method: 'POST',
-      body: JSON.stringify({ handoff_code: cleanCode, device_id: deviceId }),
+      body: JSON.stringify({ handoff_code: cleanCode, device_id: deviceId, replace_oldest: replaceOldest }),
     });
     await this.saveTokens(tokens);
     return tokens.user;

@@ -18,8 +18,8 @@ export interface AuthContextType {
   plans: SubscriptionPlan[];
   isLoading: boolean;
   error: string | null;
-  login: (email: string, pwd: string) => Promise<void>;
-  loginWithToken: (token: string) => Promise<void>;
+  login: (email: string, pwd: string, replaceOldest?: boolean) => Promise<void>;
+  loginWithToken: (token: string, replaceOldest?: boolean) => Promise<void>;
   register: (email: string, pwd: string, name?: string) => Promise<void>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
@@ -227,11 +227,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await Promise.all([refreshSubscription(), refreshDevices(), refreshSessions()]);
   };
 
-  const login = (email: string, pwd: string) =>
-    startSession(async () => (await AuthService.login(email, pwd)).user);
+  const login = (email: string, pwd: string, replaceOldest = false) =>
+    startSession(async () => (await AuthService.login(email, pwd, replaceOldest)).user);
 
-  const loginWithToken = (token: string) =>
-    startSession(() => AuthService.loginWithToken(token));
+  const loginWithToken = (token: string, replaceOldest = false) =>
+    startSession(() => AuthService.loginWithToken(token, replaceOldest));
 
   const register = async (email: string, pwd: string, name?: string) => {
     setError(null);

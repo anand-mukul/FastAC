@@ -258,7 +258,7 @@ function queueRefresh(base: string) {
   return result;
 }
 
-function synchronizePortal(type: string, code?: string) {
+function synchronizePortal(type: string, code?: string, replaceOldest = false) {
   queuedRefresh = null;
   const task = portalSync.then(async () => {
     const base = getDefaultApiBaseUrl();
@@ -266,12 +266,12 @@ function synchronizePortal(type: string, code?: string) {
     if (type === 'EXCHANGE_PORTAL_HANDOFF') {
       if (typeof code !== 'string' || !/^fa_ho_[a-zA-Z0-9_-]{20,128}$/.test(code)) return { success: false };
       try {
-        await AuthService.loginWithToken(code);
+        await AuthService.loginWithToken(code, replaceOldest);
         return { success: true };
       } catch (error) {
         // Forward only safe connection states to the portal, never service responses or tokens.
         if (error instanceof AuthRequestError && error.code &&
-            ['PAUSED', 'APPROVE', 'DEVICES', 'COOLDOWN'].includes(error.code)) {
+            ['PAUSED', 'APPROVE', 'DEVICES', 'DEVICE_KEY_CHANGED', 'COOLDOWN'].includes(error.code)) {
           return { success: false, reason: error.code };
         }
         return { success: false };
@@ -372,7 +372,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ success: false });
       return false;
     }
-    synchronizePortal(message.type, message.handoff_code)
+    synchronizePortal(message.type, message.handoff_code, message.replace_oldest === true)
       .then(sendResponse)
       .catch(() => sendResponse({ success: false }));
     return true;

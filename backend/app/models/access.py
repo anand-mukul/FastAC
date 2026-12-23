@@ -16,6 +16,8 @@ class AccessState(Base):
     lease: Mapped[str | None] = mapped_column(String(36))
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     replacement_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    swaps_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    swaps_count: Mapped[int] = mapped_column(default=0)
     strikes_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     strikes: Mapped[int] = mapped_column(default=0)
     last_attempt: Mapped[str | None] = mapped_column(String(64))
